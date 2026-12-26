@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * End-to-end tests: on a tilted map the handles of the selection are grabbed in the middle of
- * where they are drawn, told by the cursor
+ * End-to-end tests: on a tilted map, and on a globe with terrain, the handles of the selection are
+ * grabbed in the middle of where they are drawn, told by the cursor
  */
 
 import type { Browser } from 'playwright-core';
@@ -23,12 +23,7 @@ import {
   settle,
 } from './harness.js';
 
-const ZOOM = 14;
 const [LNG, LAT] = [139.7, 35.7];
-const WEST = LNG - 0.008;
-const EAST = LNG + 0.008;
-const SOUTH = LAT - 0.006;
-const NORTH = LAT + 0.004;
 
 let browser: Browser;
 let bundle: Bundle;
@@ -41,51 +36,93 @@ afterAll(async () => {
   await browser?.close();
 });
 
-describe('the handles of an area on a tilted map', () => {
-  for (const pitch of [45, 60]) {
-    it(`are grabbed where they are drawn, at a pitch of ${pitch}`, {
+/** What the page gives of the test terrain (`dem-fixture.ts`) */
+interface TerrainWindow extends E2EWindow {
+  e2e: {
+    terrain: {
+      addTestTerrain(
+        map: import('maplibre-gl').Map,
+        exaggeration: number,
+        options: { flat: boolean },
+      ): Promise<void>;
+    };
+  };
+}
+
+interface Scene {
+  name: string;
+  zoom: number;
+  pitch: number;
+  /** A globe with a flat terrain at 0 m, where the frame drawn is where `map.project` puts it */
+  globe: boolean;
+}
+
+const SCENES: Scene[] = [
+  { name: 'a map at a pitch of 45', zoom: 14, pitch: 45, globe: false },
+  { name: 'a map at a pitch of 60', zoom: 14, pitch: 60, globe: false },
+  { name: 'a globe with terrain', zoom: 7, pitch: 0, globe: true },
+  { name: 'a globe with terrain at a pitch of 45', zoom: 7, pitch: 45, globe: true },
+];
+
+describe('the handles of an area', () => {
+  for (const { name, zoom, pitch, globe } of SCENES) {
+    it(`are grabbed where they are drawn on ${name}`, {
       timeout: browserTimeout(60_000),
     }, async () => {
-      const camera = { center: [LNG, LAT] as [number, number], zoom: ZOOM, pitch };
+      const camera = { center: [LNG, LAT] as [number, number], zoom, pitch };
       const page = await openMapPage(browser, bundle, camera);
+      // About the same size on the screen at every zoom
+      const unit = 0.002 * 2 ** (14 - zoom);
+      const [west, east] = [LNG - 4 * unit, LNG + 4 * unit];
+      const [south, north] = [LAT - 3 * unit, LAT + 2 * unit];
+      if (globe) {
+        await page.evaluate(async () => {
+          const { map, e2e } = window as unknown as TerrainWindow;
+          map.setProjection({ type: 'globe' });
+          await e2e.terrain.addTestTerrain(map, 1, { flat: true });
+        });
+      }
       await page.evaluate(
-        ([west, south, east, north]) => {
+        ([w, s, e, n]) => {
           const { draw } = window as unknown as E2EWindow;
-          const ring = [
-            [west, south],
-            [east, south],
-            [east, north],
-            [west, north],
-            [west, south],
-          ] as [number, number][];
-          const geometry = { type: 'Polygon' as const, coordinates: [ring] };
-          const area = draw.features.create({ type: 'Polygon', geometry });
-          if (area) draw.selection.set('feature', [area.id]);
+          const geometry = {
+            type: 'LineString' as const,
+            coordinates: [
+              [w, s],
+              [e, s],
+              [e, n],
+            ] as [number, number][],
+          };
+          const line = draw.features.create({ type: 'LineString', geometry });
+          if (line) draw.selection.set('feature', [line.id]);
         },
-        [WEST, SOUTH, EAST, NORTH],
+        [west, south, east, north],
       );
       await settle(page);
 
       const { boundingBox, rotateHandle } = DEFAULT_SELECTION_CONFIG;
+      const center: Coordinate = [LNG, (north + south) / 2];
       const frame = {
         ...applyMarginToBoundingBox(
           {
-            topLeft: [WEST, NORTH],
-            topRight: [EAST, NORTH],
-            bottomRight: [EAST, SOUTH],
-            bottomLeft: [WEST, SOUTH],
+            topLeft: [west, north],
+            topRight: [east, north],
+            bottomRight: [east, south],
+            bottomLeft: [west, south],
           },
           boundingBox.margin,
-          ZOOM,
+          zoom,
         ),
-        center: [LNG, (NORTH + SOUTH) / 2] as Coordinate,
+        center,
       };
       const drawn: Record<string, Coordinate> = {
-        grab: computeRotateHandle(frame, rotateHandle.distance, ZOOM).position,
+        grab: computeRotateHandle(frame, rotateHandle.distance, zoom).position,
         'nw-resize': frame.topLeft,
         'ne-resize': frame.topRight,
         'se-resize': frame.bottomRight,
         'sw-resize': frame.bottomLeft,
+        // Inside the frame, away from the line
+        move: [west + unit, north - unit],
       };
       const cursors: Record<string, string> = {};
       for (const [cursor, place] of Object.entries(drawn)) {

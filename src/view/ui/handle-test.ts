@@ -22,12 +22,7 @@ import type {
   AuxiliaryHandleContext,
   AuxiliaryHandleHit,
 } from './auxiliary-handles.js';
-import {
-  computeCombinedGeoBoundingBox,
-  computeFeatureGeoBoundingBox,
-  isPointInGeoBoundingBox,
-  widenBox,
-} from './bounds.js';
+import { isInsideFrames, isPointInGeoBoundingBox, widenBox } from './bounds.js';
 import type { VisibleHandleSet } from './handle-thinning.js';
 import { resolveMidpointCoordinate, resolveVertexCoordinate } from './handle-thinning.js';
 import type { HandleInfo } from './handles.js';
@@ -537,19 +532,7 @@ export function hitTestHandles(
   }
   transform = alignToPointer(transform, screenPoint);
 
-  // Compute the bbox with the margin in geographic coordinates (for the move test)
   const { lng, lat } = transform.unproject(screenPoint);
-  const place = { zoom, pointerLng: lng };
-  const geoBbox = computeCombinedGeoBoundingBox(
-    features,
-    transform,
-    config,
-    place,
-    scope.extensions,
-  );
-  if (!geoBbox) {
-    return null;
-  }
 
   // Compute the bbox without the margin (for computing the handle positions), as the frame is drawn
   const rawBbox = frames
@@ -561,7 +544,7 @@ export function hitTestHandles(
 
   // The bbox after the margin is applied (for computing the handle positions)
   const margin = config.boundingBox.margin;
-  const marginedBbox = widenBox(rawBbox, margin, place);
+  const marginedBbox = widenBox(rawBbox, margin, { zoom, pointerLng: lng });
 
   const params: HitTestParams = {
     screenPoint,
@@ -627,21 +610,18 @@ export function hitTestHandles(
     }
   }
 
-  // 6. Inside of the bounding box (move)
-  if (!isOnMap(screenPoint, transform, { lng, lat })) return null;
-  const isInside = (box: BoundingBoxCoords | null) =>
-    box !== null && isPointInGeoBoundingBox([lng, lat], box);
-  if (isInside(geoBbox)) return { type: 'move' };
-  // On a globe the box of several features is that of their coordinates, and the frame drawn
-  // around the marker of an outer point sticks out of it
-  if (transform.isGlobe?.() && features.length > 1) {
-    const isInOne = features.some((feature) =>
-      isInside(computeFeatureGeoBoundingBox(feature, transform, config, place, scope.extensions)),
+  // 6. Inside of the frames (move)
+  const isInside =
+    isOnMap(screenPoint, transform, { lng, lat }) &&
+    isInsideFrames(
+      { lngLat: [lng, lat], zoom },
+      features,
+      marginedBbox,
+      transform,
+      config,
+      scope.extensions,
     );
-    if (isInOne) return { type: 'move' };
-  }
-
-  return null;
+  return isInside ? { type: 'move' } : null;
 }
 
 /**

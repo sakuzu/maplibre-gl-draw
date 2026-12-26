@@ -359,7 +359,8 @@ export function buildFrameState(input: FrameBuildInput): FrameState {
       elevationQuery: map,
       zoom,
       elevationScale: terrainState.elevationScale,
-      mainMatrix: mainMatrixArray,
+      // The matrix of a globe takes places of the unit sphere: MapLibre's project is used there
+      mainMatrix: (defaultProjectionData.projectionTransition ?? 0) > 0 ? null : mainMatrixArray,
       offsetUniforms: boxOffsetUniforms,
       width: viewport.width,
       height: viewport.height,

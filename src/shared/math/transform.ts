@@ -231,7 +231,8 @@ export function expandQuad(
  * Every edge moves outward by the margin ({@link expandQuad}). How many degrees one pixel amounts
  * to is derived from the latitude of the center and the zoom. It does not go through the screen
  * and back, which gives other places: with terrain the way back meets the ground, and the far
- * side of the globe comes back as the near side. The frames are drawn and hit with this one.
+ * side of the globe comes back as the near side. The frames of what has an extent are drawn
+ * and hit with this one.
  *
  * @param coords Coordinates of the 4 corners of the bounding box
  *   [topLeft, topRight, bottomRight, bottomLeft]

@@ -13,12 +13,14 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_SELECTION_CONFIG } from '../../shared/config/selection.js';
 import type { CoordinateTransform } from '../../shared/math/index.js';
 import { wrapLongitude } from '../../shared/math/longitude.js';
-import type { Feature } from '../../store/types.js';
+import type { Coordinate, Feature } from '../../store/types.js';
 import {
-  computeCombinedGeoBoundingBox,
   computeFeatureGeoBoundingBox,
+  isInsideFrames,
   isPointInGeoBoundingBox,
+  widenBox,
 } from './bounds.js';
+import { computeCombinedBoundingBox } from './selection-ui/index.js';
 
 /** A planar transform where 1 degree = 100px (for the tests) */
 const transform: CoordinateTransform = {
@@ -51,6 +53,20 @@ function expectFiniteBbox(bbox: ReturnType<typeof computeFeatureGeoBoundingBox>)
   }
   expect(Number.isFinite(bbox.center[0])).toBe(true);
   expect(Number.isFinite(bbox.center[1])).toBe(true);
+}
+
+/** Whether a place is inside a frame of the features, at a zoom */
+function takesAt(
+  lngLat: Coordinate,
+  features: Feature[],
+  on: CoordinateTransform,
+  zoom: number,
+): boolean {
+  const { margin } = DEFAULT_SELECTION_CONFIG.boundingBox;
+  const bbox = computeCombinedBoundingBox(features);
+  if (!bbox) return false;
+  const whole = widenBox(bbox, margin, { zoom, pointerLng: lngLat[0] });
+  return isInsideFrames({ lngLat, zoom }, features, whole, on, DEFAULT_SELECTION_CONFIG);
 }
 
 describe('computeFeatureGeoBoundingBox the zero-area path', () => {
@@ -91,8 +107,8 @@ describe('computeFeatureGeoBoundingBox the zero-area path', () => {
   });
 });
 
-describe('computeCombinedGeoBoundingBox', () => {
-  it('returns a finite bbox for a multi-selection including a single-point MultiPoint', () => {
+describe('isInsideFrames', () => {
+  it('takes a selection of several with a single-point MultiPoint', () => {
     const multiPoint = makeFeature({
       type: 'MultiPoint',
       geometry: { type: 'MultiPoint', coordinates: [[139.74, 35.73]] },
@@ -107,13 +123,10 @@ describe('computeCombinedGeoBoundingBox', () => {
         ],
       },
     });
-    const bbox = computeCombinedGeoBoundingBox(
-      [multiPoint, line],
-      transform,
-      DEFAULT_SELECTION_CONFIG,
-      PLACE,
-    );
-    expectFiniteBbox(bbox);
+    // Inside the frame of both, and beside the marker, out of that frame
+    expect(takesAt([139.71, 35.725], [multiPoint, line], transform, 7)).toBe(true);
+    expect(takesAt([139.74 + 0.11, 35.73], [multiPoint, line], transform, 7)).toBe(true);
+    expect(takesAt([141, 35.73], [multiPoint, line], transform, 7)).toBe(false);
   });
 });
 
@@ -150,11 +163,8 @@ describe('on a globe', () => {
       },
     });
   /** Whether a press at a place is inside the frame of features */
-  const takes = (features: Feature[], lng: number, lat: number): boolean => {
-    const place = { zoom: 2, pointerLng: lng };
-    const box = computeCombinedGeoBoundingBox(features, globe, DEFAULT_SELECTION_CONFIG, place);
-    return box !== null && isPointInGeoBoundingBox([lng, lat], box);
-  };
+  const takes = (features: Feature[], lng: number, lat: number): boolean =>
+    takesAt([lng, lat], features, globe, 2);
 
   it('a point of the far side has no box, and one of the near side has', () => {
     expect(takes([pointAt(170, 10)], 170, 10)).toBe(false);

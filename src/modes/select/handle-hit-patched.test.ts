@@ -129,7 +129,7 @@ function cursorOver(instance: Instance, box: BoundingBoxCoords): string {
 }
 
 /** The corner at the south west of a box with the margin of the frame, where its handle is */
-function southWestHandle(_instance: Instance, box: BoundingBoxCoords): Point {
+function southWestHandle(box: BoundingBoxCoords): Point {
   const { margin } = DEFAULT_SELECTION_CONFIG.boundingBox;
   const { bottomLeft } = applyMarginToBoundingBox(box, margin, ZOOM);
   return [bottomLeft[0], bottomLeft[1]];
@@ -191,7 +191,7 @@ for (const [kind, edit] of [
 
     it('resize the feature from the box drawn when a corner of it is pressed', () => {
       const { instance } = patched();
-      const at = southWestHandle(instance, drawn);
+      const at = southWestHandle(drawn);
       const drag = createSyntheticDrag(instance.engine);
       drag.start(at);
       drag.move([at[0] - 0.3, at[1] - 0.3]);

@@ -107,7 +107,11 @@ export function setAnchorFrame(
     elevationQuery?: TerrainElevationQuery | null;
     zoom: number;
     elevationScale: number;
-    mainMatrix: number[];
+    /**
+     * The matrix that takes Mercator coordinates to the clip space. null while the map is drawn as
+     * a globe: the elevations are given, and `projectAnchor` returns null
+     */
+    mainMatrix: number[] | null;
     offsetUniforms: OffsetUniforms;
     width: number;
     height: number;
@@ -150,7 +154,8 @@ export function clearAnchorFrame(context: TerrainContext): void {
 }
 
 /**
- * Whether the anchor is active (the terrain is enabled and the frame state is established)
+ * Whether the anchor projection is active (the terrain is enabled, the frame state is
+ * established and the map is not drawn as a globe)
  *
  * @internal
  */
@@ -214,8 +219,8 @@ export function drawnLongitude(context: TerrainContext, lng: number): number {
  * Maps an anchor (longitude/latitude + ground elevation) to screen coordinates
  *
  * It goes through the same branch, the same matrix and the same elevation as the vertex
- * shader. It returns null when the terrain is disabled or the frame state has not been
- * established (the caller then falls back to MapLibre's project).
+ * shader. It returns null when the terrain is disabled, the frame state has not been
+ * established or the map is drawn as a globe (the caller then falls back to MapLibre's project).
  *
  * The context is that of the draw instance whose map the point is projected onto, so several
  * rendering instances on a page (the screen + a thumbnail + a preview + printing) are
@@ -242,8 +247,8 @@ export function projectAnchor(
  *
  * @param elevationMeters The elevation in meters (the exaggeration included, as
  *   {@link anchorElevationMeters} gives it)
- * @returns null when the terrain is disabled, the frame state has not been established or the
- *   position is behind the camera
+ * @returns null when the terrain is disabled, the frame state has not been established, the map
+ *   is drawn as a globe or the position is behind the camera
  * @internal
  */
 export function projectAnchorAt(

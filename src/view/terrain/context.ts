@@ -192,7 +192,7 @@ export interface AnchorFrame {
   /** The factor from meters to Mercator z (represented by the latitude of the screen
    * center) */
   elevationScale: number;
-  /** The projection matrix being handed to the vertex shader */
+  /** The projection matrix being handed to the vertex shader, null while the map is a globe */
   mainMatrix: number[] | null;
   /** The uniforms of offset mode (the center of the linearization) */
   offsetUniforms: OffsetUniforms | null;

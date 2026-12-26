@@ -303,6 +303,13 @@ application and an extension of 2.x change.
   selection are grabbed where they are drawn. At a pitch of 60 degrees the
   place they were grabbed at was off by so much that a press on the middle
   of a handle could miss it.
+- On a globe with terrain, the handles and the vertices of the selection
+  can be grabbed.
+- Of several features selected, what is grabbed is the frame drawn around
+  them, all of it, and the frame of each. With features more than half the
+  world apart, a part of the frame did not grab, and places outside it
+  did.
+- A press beside the globe no longer grabs a selected point near its edge.
 - The rotate handle of the selection stands off the frame by
   `selectionStyle.rotateHandle.distance` CSS pixels on a map seen from
   above, as the option says. It stood about twice as far at the equator,

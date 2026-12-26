@@ -65,6 +65,41 @@ const AREA: Feature = {
   style: {},
 };
 
+describe('the frame of several features', () => {
+  it('is taken everywhere inside, when they are more than half the world apart', () => {
+    const areaOf = (west: number, south: number, east: number, north: number): Feature => ({
+      ...AREA,
+      id: `${west}`,
+      geometry: {
+        type: 'Polygon',
+        coordinates: [
+          [
+            [west, south],
+            [east, south],
+            [east, north],
+            [west, north],
+            [west, south],
+          ],
+        ],
+      },
+    });
+    const transform = tilted(0);
+    const areas = [areaOf(-125, 25, -67, 49), areaOf(113, -39, 154, -11)];
+    const hit = (lng: number) =>
+      hitTestHandles(
+        transform.project([lng, 0]),
+        areas,
+        transform,
+        DEFAULT_SELECTION_CONFIG,
+        ZOOM,
+        createSelectionScope(),
+      )?.type ?? null;
+    for (const lng of [-124, -63, 0, 60, 109, 153]) expect(hit(lng), `${lng}`).toBe('move');
+    expect(hit(-130)).toBeNull();
+    expect(hit(160)).toBeNull();
+  });
+});
+
 describe('the handles of a frame on a tilted map', () => {
   const bbox = computeBoundingBox(AREA);
   if (!bbox) throw new Error('no box');

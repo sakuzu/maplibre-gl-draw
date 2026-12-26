@@ -21,7 +21,6 @@ import type { Coordinate, Feature } from '../../store/types.js';
 import {
   type BoundingBoxCoords,
   computeBoundingBox,
-  computeCombinedBoundingBox,
   hasZeroArea,
   resolvePointFrameCornersWith,
   type SelectionExtensionRegistry,
@@ -107,67 +106,34 @@ export function computeFeatureGeoBoundingBox(
 }
 
 /**
- * Compute the combined geographic bounding box of several features (with a margin)
+ * Whether a place is inside a frame drawn for the features selected
  *
- * @param features The array of target features
+ * The frames are the one around each feature and, of several, the one around all of them. The
+ * frame of a point stands around its marker, so it can stick out of the one around all of them.
+ *
+ * @param place The place under the pointer, and the zoom
+ * @param features The features selected
+ * @param whole The box of all of them, widened ({@link widenBox})
  * @param transform The coordinate transform
  * @param config The selection UI configuration
- * @param place The zoom and the pointer
  * @param extensions The draw instance's extension points (custom bounding boxes and point
  *   frame extents)
- * @returns The bounding box with a margin in geographic coordinates, or null when it
- * cannot be computed
  */
-export function computeCombinedGeoBoundingBox(
+export function isInsideFrames(
+  place: { readonly lngLat: Coordinate; readonly zoom: number },
   features: Feature[],
+  whole: BoundingBoxCoords,
   transform: CoordinateTransform,
   config: SelectionUIConfig,
-  place: GeoBoxPlace,
   extensions?: SelectionExtensionRegistry,
-): BoundingBoxCoords | null {
-  if (features.length === 0) return null;
-
-  // For a single feature the OBB is returned as is
-  if (features.length === 1) {
-    return computeFeatureGeoBoundingBox(features[0], transform, config, place, extensions);
-  }
-
-  // On a globe, the box of their coordinates, widened as a whole: it is what the frame is drawn
-  // from, and holds the points of the far side too
-  if (transform.isGlobe?.()) {
-    const bbox = computeCombinedBoundingBox(features, extensions);
-    return bbox && widenBox(bbox, config.boundingBox.margin, place);
-  }
-
-  // For several features, an AABB containing all the vertices is computed
-  let minLng = Number.POSITIVE_INFINITY;
-  let maxLng = Number.NEGATIVE_INFINITY;
-  let minLat = Number.POSITIVE_INFINITY;
-  let maxLat = Number.NEGATIVE_INFINITY;
-
-  for (const feature of features) {
-    const bbox = computeFeatureGeoBoundingBox(feature, transform, config, place, extensions);
-    if (!bbox) continue;
-
-    // Update the min/max of the 4 corners
-    const corners = [bbox.topLeft, bbox.topRight, bbox.bottomRight, bbox.bottomLeft];
-    for (const corner of corners) {
-      minLng = Math.min(minLng, corner[0]);
-      maxLng = Math.max(maxLng, corner[0]);
-      minLat = Math.min(minLat, corner[1]);
-      maxLat = Math.max(maxLat, corner[1]);
-    }
-  }
-
-  if (!Number.isFinite(minLng)) return null;
-
-  return {
-    topLeft: [minLng, maxLat],
-    topRight: [maxLng, maxLat],
-    bottomRight: [maxLng, minLat],
-    bottomLeft: [minLng, minLat],
-    center: [(minLng + maxLng) / 2, (minLat + maxLat) / 2],
-  };
+): boolean {
+  const { lngLat, zoom } = place;
+  if (features.length > 1 && isPointInGeoBoundingBox(lngLat, whole)) return true;
+  return features.some((feature) => {
+    const at = { zoom, pointerLng: lngLat[0] };
+    const box = computeFeatureGeoBoundingBox(feature, transform, config, at, extensions);
+    return box !== null && isPointInGeoBoundingBox(lngLat, box);
+  });
 }
 
 /**

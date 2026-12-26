@@ -107,6 +107,22 @@ describe('anchor position computation', () => {
     expect(anchorElevationMeters(context, 1, 1)).toBe(0);
   });
 
+  it('projects nothing while the map is drawn as a globe, and still gives the elevation', () => {
+    setAnchorFrame(context, {
+      terrain: createTerrain(500),
+      zoom: 5,
+      elevationScale: 1e-3,
+      mainMatrix: null,
+      offsetUniforms: OFFSET,
+      width: 800,
+      height: 600,
+    });
+
+    expect(isAnchorActive(context)).toBe(false);
+    expect(projectAnchor(context, 0, 0)).toBeNull();
+    expect(anchorElevationMeters(context, 0, 0)).toBeCloseTo(500, 6);
+  });
+
   it('lets the elevation affect the projection (height changes the screen position)', () => {
     applyFrame(createTerrain(1000));
     const high = projectAnchor(context, 0, 0);
