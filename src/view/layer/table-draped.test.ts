@@ -306,6 +306,7 @@ describe('the rows on a frame the drape paints', () => {
         held,
         filter,
         invalidated,
+        drape,
       };
     }
 
@@ -341,6 +342,25 @@ describe('the rows on a frame the drape paints', () => {
       draw.hidden.add(ids[0]);
       expect(held()).toEqual({ painted: 400, images: 1 });
       expect(invalidated).not.toHaveBeenCalled();
+    });
+
+    it('list the points shown again when the layers are drawn feature by feature', () => {
+      const { draw, ids, layerId, held, filter, drape } = hiding();
+      draw.options.update({ rendering: { cacheGeometry: false } });
+      expect(held()).toEqual({ painted: 400, images: 1 });
+      expect(drape.excluded.has(ids[0])).toBe(true);
+      filter((n) => n !== 0 && n !== 2);
+      expect(held()).toEqual({ painted: 399, images: 1 });
+      expect(drape.excluded.has(ids[0])).toBe(false);
+      draw.rowFilters.remove(layerId);
+      expect(held()).toEqual({ painted: 400, images: 1 });
+      expect(drape.excluded.has(ids[0])).toBe(true);
+      draw.hidden.add(ids[0]);
+      held();
+      expect(drape.excluded.has(ids[0])).toBe(false);
+      draw.hidden.clear();
+      held();
+      expect(drape.excluded.has(ids[0])).toBe(true);
     });
 
     it('take in what was hidden while the map had no terrain', () => {

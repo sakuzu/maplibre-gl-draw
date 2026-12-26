@@ -456,7 +456,10 @@ export class DrapePlanner {
     // The elements are collected before the band is decided (the band is decided by cost, so the
     // cost has to be known first). The collected result is folded behind a key, so there is no
     // cost as long as the contents do not change
-    if (mapTerrain !== null) this.collect(input.resolveStyles, dpr, contentDpr, zoom);
+    if (mapTerrain !== null) {
+      this.followHidden();
+      this.collect(input.resolveStyles, dpr, contentDpr, zoom);
+    }
     const analyticBand = rawZoom > TERRAIN_ANALYTIC_MIN_ZOOM || this.lightEnough;
     if (mapTerrain !== null && analyticBand) {
       drapeUsable = this.prepare(input.gl, mapTerrain, input.resolveStyles, dpr, contentDpr, zoom);
@@ -674,7 +677,6 @@ export class DrapePlanner {
   ): DrapeCollectResult {
     const { store, datasets: manager } = this.deps;
     const datasets = manager?.listInternal() ?? [];
-    this.followHidden();
     const key = [
       this.revision,
       this.deps.rowsRevision?.() ?? 0,
@@ -727,7 +729,7 @@ export class DrapePlanner {
     const hiddenBefore = this.hidden;
     this.filteredRows = filtered;
     if (!sameIds) this.hidden = new Set(hidden);
-    // Nothing is collected yet, or a revision already asks for it
+    // Nothing is collected yet: the next collection reads what is hidden as it is then
     if (!this.collected) return;
     const reader = this.deps.drawnRows?.();
     if (

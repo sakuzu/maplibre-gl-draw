@@ -1166,7 +1166,8 @@ too much is still correct, rebuilding too little leaves a stale picture.
   compares its size and elements with the previous frame
 - The rows the filters of `draw.rowFilters` hide discard nothing: they are
   one bit of the state of the row (`RowHighlights`), and only the rows
-  whose bit changed are written again
+  whose bit changed are written again. The elements of the drape are the
+  exception (see "Choosing the path")
 - The companion registry has a generation number that changes on every
   registration and removal. Comparing one integer per frame catches a
   change of the "has a companion" classification, which only the drawing by
@@ -2237,6 +2238,10 @@ records the reason in the diagnostic values (`getTerrainDrapeDebug`):
   depends on their cost. Dataset is folded behind a key (feature
   revision, stacking order, dataset revisions), so it costs nothing
   while the contents do not change
+- What this client hides (`draw.hidden`, `draw.rowFilters`) is compared
+  once per frame. The elements are collected again when a polygon, a line,
+  an image, a group or a layer is hidden or shown, and not for the points,
+  which the drape does not hold
 - The drape is used above `TERRAIN_ANALYTIC_MIN_ZOOM` (11), and below it
   too when the map is light (at most `DRAPE_WIDE_EDGE_BUDGET` edges in
   total). A light map therefore never switches path while zooming, which
