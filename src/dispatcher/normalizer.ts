@@ -244,8 +244,11 @@ export function createInputNormalizer(
   let lastMousePointerType: PointerType = 'mouse';
   /** Number of fingers currently on the map */
   let activeTouches = 0;
-  /** The time the last touch ended (for filtering the compatibility mouse events) */
-  let lastTouchEndTime = Number.NEGATIVE_INFINITY;
+  /**
+   * When the last touch ended and when that was handled (for filtering the compatibility mouse
+   * events, which a browser may stamp with either on a page kept busy)
+   */
+  let lastTouchEnd = { input: Number.NEGATIVE_INFINITY, handled: Number.NEGATIVE_INFINITY };
   /** The last tap and when its finger was lifted (for forming a dblclick from two taps) */
   let lastTap: { point: Point; time: number } | null = null;
 
@@ -439,7 +442,11 @@ export function createInputNormalizer(
   function isTouchCompat(e: MouseEvent): boolean {
     const fromTouch = firesTouchEvents(e);
     if (fromTouch !== undefined) return fromTouch;
-    return activeTouches > 0 || inputTime(e) - lastTouchEndTime < TOUCH_COMPAT_WINDOW;
+    return (
+      activeTouches > 0 ||
+      inputTime(e) - lastTouchEnd.input < TOUCH_COMPAT_WINDOW ||
+      performance.now() - lastTouchEnd.handled < TOUCH_COMPAT_WINDOW
+    );
   }
 
   function handlePointerDown(e: PointerEvent): void {
@@ -580,6 +587,10 @@ export function createInputNormalizer(
   // press disables dragPan, exactly as for the mouse.
   // --------------------------------------------------------------------------
 
+  function recordTouchEnd(e: TouchEvent): void {
+    lastTouchEnd = { input: inputTime(e), handled: performance.now() };
+  }
+
   function handleTouchStart(e: MapTouchEvent): void {
     activeTouches = e.originalEvent.touches.length;
 
@@ -615,7 +626,7 @@ export function createInputNormalizer(
 
   function handleTouchEnd(e: MapTouchEvent): void {
     activeTouches = e.originalEvent.touches.length;
-    if (activeTouches === 0) lastTouchEndTime = inputTime(e.originalEvent);
+    if (activeTouches === 0) recordTouchEnd(e.originalEvent);
 
     if (press?.source !== 'touch') return;
     const current = press;
@@ -648,7 +659,7 @@ export function createInputNormalizer(
 
   function handleTouchCancel(e: MapTouchEvent): void {
     activeTouches = e.originalEvent.touches.length;
-    if (activeTouches === 0) lastTouchEndTime = inputTime(e.originalEvent);
+    if (activeTouches === 0) recordTouchEnd(e.originalEvent);
     lastTap = null;
     if (press?.source === 'touch') cancelPress(press, e.originalEvent);
   }

@@ -425,6 +425,21 @@ describe('InputNormalizer', () => {
       expect(types()).toEqual(afterTouch);
     });
 
+    it('are not delivered a second time when they are stamped after a tap handled late', () => {
+      const at = performance.now();
+      touch('touchstart', [{ x: 100, y: 100 }], { timeStamp: at });
+      vi.advanceTimersByTime(1300);
+      touch('touchend', [], { changed: [{ x: 100, y: 100 }], timeStamp: at + 50 });
+      const afterTouch = types();
+      vi.advanceTimersByTime(10);
+
+      for (const type of ['mousemove', 'mousedown', 'mouseup', 'click'] as const) {
+        mouse(type, { x: 100, y: 100 }, { timeStamp: performance.now() });
+      }
+
+      expect(types()).toEqual(afterTouch);
+    });
+
     it('follow sourceCapabilities when the browser provides it', () => {
       touch('touchstart', [{ x: 100, y: 100 }]);
       touch('touchend', [], { changed: [{ x: 100, y: 100 }] });
