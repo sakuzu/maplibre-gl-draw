@@ -32,7 +32,7 @@ import {
   type DrapeElement,
   drapeSelectionKey,
 } from './binning.js';
-import { DRAPE_ENTRY_CUTS, type DrapeBreak, DrapeBreaks } from './cuts.js';
+import { DRAPE_ENTRY_CUTS, type DrapeBreak, DrapeBreaks, type DrapeMark } from './cuts.js';
 import { drapeBoundsOf, drapeGeometryOf } from './geometry.js';
 import { DRAPE_MAX_SOURCES } from './renderer.js';
 
@@ -86,17 +86,17 @@ export interface DrapeCollectResult {
    * inside the entries, in the drawing order; `cuts.ts`) */
   readonly breaks: readonly DrapeBreak[];
   /**
-   * The starting position of each entry of the stack (an index into the element list)
+   * The starting position of each entry of the stack
    *
    * The index that lets a frame (the CustomLayer of each interval) paint only the elements of
    * its own interval. The elements of the datasets below the stack come before the starting
    * position of the first entry, and the elements of the datasets above the stack are laid
    * out from aboveStoreStart on.
    */
-  readonly entryStarts: ReadonlyMap<string, number>;
-  /** The index at which the elements of the datasets above the stack begin (= the end of
+  readonly entryStarts: ReadonlyMap<string, DrapeMark>;
+  /** The position at which the elements of the datasets above the stack begin (= the end of
    * the elements of the stack) */
-  readonly aboveStoreStart: number;
+  readonly aboveStoreStart: DrapeMark;
   /** The total number of edges */
   readonly edgeCount: number;
   /** The total number of vertices */
@@ -158,6 +158,11 @@ export interface DrapeDatasetSource {
    * dataset from another one added with the same id; this number is never given twice
    */
   readonly contentsGeneration: number;
+  /**
+   * Whether it draws polygons and lines of its own in this frame, in the order of its rows (they
+   * are not handed over yet, or the chunks without them are not built yet)
+   */
+  readonly drawsOwnFills: boolean;
   /** The rows to put on the drape, and where the others are among them */
   drapeRows(): DrapeDatasetRows;
   /** The IDs of the selected features (needed so that the drape can draw the selection
@@ -250,7 +255,7 @@ export function collectDrapeElements(
     elements: [],
     excluded: new Set<string>(),
     breaks: new DrapeBreaks(),
-    entryStarts: new Map<string, number>(),
+    entryStarts: new Map<string, DrapeMark>(),
     edgeCount: 0,
     vertexCount: 0,
     drapedDatasets: new Set<string>(),
@@ -276,7 +281,7 @@ export function collectDrapeElements(
 
   let layerIndex = 0;
   for (const layerId of store.getLayerOrder()) {
-    context.entryStarts.set(layerId, context.elements.length);
+    context.entryStarts.set(layerId, markOf(context));
     const { breaks } = context;
     const layer = store.getLayer(layerId);
     if (!layer) {
@@ -307,7 +312,7 @@ export function collectDrapeElements(
     breaks.endEntry();
   }
 
-  const aboveStoreStart = context.elements.length;
+  const aboveStoreStart = markOf(context);
   for (const dataset of datasets) {
     if (dataset.order !== 'aboveLayers') continue;
     collectDataset(context, dataset, sourceOf.get(dataset.id) ?? 0);
@@ -326,12 +331,17 @@ export function collectDrapeElements(
   };
 }
 
+/** The position after everything collected so far */
+function markOf({ elements, breaks }: CollectContext): DrapeMark {
+  return { elements: elements.length, at: breaks.list.length };
+}
+
 /** The intermediate state of the dataset */
 interface CollectContext {
   elements: DrapeElement[];
   excluded: Set<string>;
   breaks: DrapeBreaks;
-  entryStarts: Map<string, number>;
+  entryStarts: Map<string, DrapeMark>;
   edgeCount: number;
   vertexCount: number;
   drapedDatasets: Set<string>;

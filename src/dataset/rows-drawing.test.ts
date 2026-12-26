@@ -406,6 +406,25 @@ describe('the builds', () => {
     expect(second.disposed).toBe(true);
   });
 
+  it('leave the polygons drawn here until the chunks without them are built', () => {
+    for (const oneDraw of [true, false]) {
+      const { add, frame } = scene({ oneDraw });
+      const { drawing, state } = add([point(0), ring(0)]);
+      expect(drawing.drawsOwnFills).toBe(true);
+      frame([drawing]);
+      expect(drawing.drawsOwnFills).toBe(true);
+      // Handed over: the chunks before are drawn while the camera moves
+      state.draped = true;
+      expect(drawing.drawsOwnFills).toBe(true);
+      frame([drawing], { settled: false, surface: DRAPED });
+      expect(drawing.drawsOwnFills).toBe(true);
+      frame([drawing], { surface: DRAPED });
+      expect(drawing.drawsOwnFills).toBe(false);
+      state.draped = false;
+      expect(drawing.drawsOwnFills).toBe(true);
+    }
+  });
+
   it('follow the terrain and the globe that come and go, the chunks before drawn until then', () => {
     const { add, frame, chunks, terrain } = scene();
     const { drawing } = add([point(0), ring(0)]);

@@ -44,7 +44,7 @@ import {
 } from '../terrain/detect.js';
 import { DrapeTileStore } from '../terrain/drape/bin-store.js';
 import { type DrapeTile, drapeSelectionKey } from '../terrain/drape/binning.js';
-import type { DrapeBreak } from '../terrain/drape/cuts.js';
+import { type DrapeBreak, type DrapeCutPlace, placeDrapeCuts } from '../terrain/drape/cuts.js';
 import {
   canDrape,
   collectDrapeElements,
@@ -195,6 +195,8 @@ interface DrapePlan {
 
 /** Per-tile draw instruction of the drape for this frame (with the stitching resolved) */
 export interface DrapeTileDrawEntry {
+  /** The copy of the world the tile is of (0 for the main one) */
+  readonly wrap: number;
   readonly draw: DrapeTileDraw;
   readonly projection: ProjectionData;
 }
@@ -202,6 +204,8 @@ export interface DrapeTileDrawEntry {
 /** An image interleaved into the stacking order (position in the element list and feature) */
 export interface PendingQuad {
   readonly at: number;
+  /** Its number among the breaks, which tells it apart from what else is at the same position */
+  readonly order: number;
   readonly feature: Feature;
 }
 
@@ -278,6 +282,8 @@ export interface DrapeFrameDraws {
   readonly ready: boolean;
   readonly tileDraws: DrapeTileDrawEntry[];
   readonly pendingQuads: PendingQuad[];
+  /** The places the painting is cut at */
+  readonly cuts: readonly DrapeCutPlace[];
   /**
    * When the drape could not be built, a slot is needed to draw the images that were to be
    * interleaved between the sections
@@ -532,9 +538,12 @@ export class DrapePlanner {
     const tileDraws: DrapeTileDrawEntry[] = [];
     const fallbackQuads: Feature[] = [];
     const pendingQuads: PendingQuad[] = [];
-    const drawnQuadBreaks = (input.drapeUsable ? this.tileStore.breaks : []).filter(
-      (each) => each.kind === 'image',
-    );
+    const imageOf = (id: string): Feature | null => {
+      const feature = this.deps.drawn.over(store.getFeature(id));
+      return feature?.visible && !isLocallyHidden(feature, store) ? feature : null;
+    };
+    let cuts: readonly DrapeCutPlace[] = [];
+    const breaks = input.drapeUsable ? this.tileStore.breaks : [];
     const drapeRenderer = this.drapeRenderer;
     const drapePlan = this.plan;
     if (input.drapeUsable && drapeRenderer && drapePlan) {
@@ -548,10 +557,9 @@ export class DrapePlanner {
         // The images that were to be interleaved between the sections are drawn by the first
         // slot. They are excluded from the later layer rendering, so without a drawer only the
         // images would disappear
-        for (const brk of drawnQuadBreaks) {
-          const quadFeature = this.deps.drawn.over(store.getFeature(brk.featureId));
-          if (!quadFeature?.visible || isLocallyHidden(quadFeature, store)) continue;
-          fallbackQuads.push(quadFeature);
+        for (const brk of breaks) {
+          const quadFeature = brk.kind === 'image' && imageOf(brk.featureId);
+          if (quadFeature) fallbackQuads.push(quadFeature);
         }
       } else {
         // The DEM is looked up once per tile in this frame. The same tile also shows up as the
@@ -610,6 +618,7 @@ export class DrapePlanner {
             return neighbor ? terrainOf(neighbor) : null;
           });
           tileDraws.push({
+            wrap: item.plan.tile.wrap ?? 0,
             draw: {
               tileID: item.plan.tile.tileID,
               terrain: item.terrain,
@@ -627,17 +636,33 @@ export class DrapePlanner {
         // the images, each section is drawn as a range, and the quad drape of the image is
         // interleaved in between.
         const elementsTotal = this.tileStore.elementCount;
-        for (const brk of drawnQuadBreaks) {
-          const quadFeature = this.deps.drawn.over(store.getFeature(brk.featureId));
-          if (!quadFeature?.visible || isLocallyHidden(quadFeature, store)) continue;
-          pendingQuads.push({
-            at: Math.min(brk.afterElements, elementsTotal),
-            feature: quadFeature,
-          });
-        }
+        breaks.forEach((brk, order) => {
+          const quadFeature = brk.kind === 'image' && imageOf(brk.featureId);
+          if (!quadFeature) return;
+          const at = Math.min(brk.afterElements, elementsTotal);
+          pendingQuads.push({ at, order, feature: quadFeature });
+        });
+        cuts = this.cutPlaces(breaks);
       }
     }
-    return { ready, tileDraws, pendingQuads, fallbackQuads };
+    return { ready, tileDraws, pendingQuads, cuts, fallbackQuads };
+  }
+
+  /**
+   * The places the painting is cut at in this frame, read after the hand-over of the datasets is
+   * decided
+   *
+   * A dataset that draws polygons of its own, or whose contents are not those of the pack, is taken
+   * to have something drawn. The painting is not cut inside an entry yet.
+   */
+  private cutPlaces(breaks: readonly DrapeBreak[]): DrapeCutPlace[] {
+    const datasets = new Map(this.deps.datasets?.listInternal().map((each) => [each.id, each]));
+    return placeDrapeCuts(breaks, ({ entry, contents }) => {
+      const dataset = contents === null ? undefined : datasets.get(entry);
+      const draws =
+        dataset !== undefined && (dataset.drawsOwnFills || dataset.contentsGeneration !== contents);
+      return { draws, usable: () => false };
+    });
   }
 
   /**

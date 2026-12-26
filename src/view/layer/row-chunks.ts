@@ -1107,7 +1107,7 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
 
 /** A chunk for a range of rows (none for a range of a chunk without a box) */
 function makeChunk(range: OrderedChunkRange, draped: boolean, seen = true): RowChunk[] {
-  if (range.kind === 'immediate') return [{ type: 'immediate', range }];
+  if (range.kind === 'immediate') return [{ type: 'immediate', range, draped }];
   // A run of rows the drape paints is drawn by no chunk
   if (range.kind === 'draped' || !range.bounds) return [];
   const state = { range, ...newRetainedChunkState(range.bounds) };

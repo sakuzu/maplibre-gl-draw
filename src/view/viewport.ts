@@ -16,6 +16,7 @@ import { LngLatBounds as LngLatBoundsClass } from 'maplibre-gl';
 import type { DrawnRows, RowGroup } from '../store/built-in/drawn-rows.js';
 import type { SpatialIndex } from '../store/spatial/spatial-index.js';
 import type { BoundingBox, Feature } from '../store/types.js';
+import type { DrapeSections } from './layer/drape-sections.js';
 import type { RowsBaseCamera } from './renderers/rows/rows-turns.js';
 
 /**
@@ -190,6 +191,11 @@ export interface ViewPassFields {
   readonly shift?: number;
   /** The camera of the stored copy, which the rows are projected from on every copy */
   readonly baseCamera?: RowsBaseCamera;
+  /**
+   * The painting of the analytic drape among the entries of the stack (absent when the drape is
+   * painted before all of them)
+   */
+  readonly sections?: DrapeSections;
 }
 
 /** The part of the view one copy of the world draws */

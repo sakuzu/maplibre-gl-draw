@@ -106,6 +106,7 @@ function fakeDataset(
     visible: true,
     drapeRevision: 1,
     contentsGeneration: 1,
+    drawsOwnFills: false,
     drapeRows: () => ({
       features,
       rows: features.map((_, row) => row),
@@ -142,10 +143,10 @@ describe('the stacking order of collectDrapeElements', () => {
     const result = collectDrapeElements(store, styles, 1, 1, [below, above], (feature) => feature);
     // The stack begins after the single belowLayers element. A break (ext:x) has a position
     // too
-    expect(result.entryStarts.get('layer-1')).toBe(1);
-    expect(result.entryStarts.get('ext:x')).toBe(2);
-    expect(result.entryStarts.get('layer-2')).toBe(2);
-    expect(result.aboveStoreStart).toBe(3);
+    expect(result.entryStarts.get('layer-1')?.elements).toBe(1);
+    expect(result.entryStarts.get('ext:x')?.elements).toBe(2);
+    expect(result.entryStarts.get('layer-2')?.elements).toBe(2);
+    expect(result.aboveStoreStart.elements).toBe(3);
     expect(result.elements).toHaveLength(4);
   });
 

@@ -2,7 +2,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { describe, expect, it } from 'vitest';
-import { meshRowRange, quadMercatorCorners, solveQuadUV } from './quad.js';
+import { createCountingGL, renderInput } from '../../../test-utils.js';
+import { GpuLedger } from '../../gpu-ledger.js';
+import {
+  meshRowRange,
+  type QuadDrapeFrame,
+  QuadDrapeRenderer,
+  quadMercatorCorners,
+  solveQuadUV,
+} from './quad.js';
 
 /** The bilinear map (the same formula as the shader) */
 function bilinear(quad: ArrayLike<number>, u: number, v: number): [number, number] {
@@ -141,5 +149,65 @@ describe('meshRowRange', () => {
 
   it('returns one row even for a thin range that fits in a single row', () => {
     expect(meshRowRange(0.5, 0.5001, 8)).toEqual({ start: 4, count: 1 });
+  });
+});
+
+describe('the tiles an image is pasted on', () => {
+  it('are those drawn now, the others still told as their neighbors', () => {
+    const counting = createCountingGL().gl as unknown as Record<string, unknown>;
+    let draws = 0;
+    const gl = new Proxy(
+      {},
+      {
+        get: (_target, prop) => {
+          if (prop === 'drawElements') return () => draws++;
+          if (prop === 'getError') return () => counting.NO_ERROR;
+          return counting[prop as string];
+        },
+      },
+    ) as unknown as WebGL2RenderingContext;
+    const renderer = new QuadDrapeRenderer(gl, new GpuLedger());
+    const asked: unknown[] = [];
+    // The tile in the west is twice as wide as that in the east, which is stitched to it
+    const west = { x: 0, y: 0, z: 1, wrap: 0, tileID: 'west' };
+    const east = { x: 2, y: 1, z: 2, wrap: 1, tileID: 'east' };
+    const frame = {
+      renderer,
+      shaderData: { variantName: 'mercator', vertexShaderPrelude: '', define: '' },
+      tiles: [west, east],
+      meshSize: 4,
+      light: { direction: [0, 0, 1], strength: 0 },
+      keepDepthTest: true,
+      getTerrainData: (tile: { tileID: string }) => {
+        asked.push(tile.tileID);
+        return {
+          texture: {},
+          matrix: new Float64Array(16).fill(1),
+          unpack: [6553.6, 25.6, 0.1, 10000],
+          dim: 512,
+          exaggeration: 1,
+        };
+      },
+      getProjectionData: () => renderInput().defaultProjectionData,
+    } as unknown as QuadDrapeFrame;
+    const corners = {
+      topLeft: [-10, 20],
+      topRight: [10, 20],
+      bottomLeft: [-10, 10],
+      bottomRight: [10, 10],
+    } as const;
+    const paste = () => {
+      draws = 0;
+      asked.length = 0;
+      expect(renderer.drawQuad(corners as never, {} as WebGLTexture, 1, frame)).toBe(true);
+      return draws;
+    };
+    expect(paste()).toBe(2);
+    frame.drawsTile = ({ wrap }) => wrap === 1;
+    expect(paste()).toBe(1);
+    expect(new Set(asked)).toEqual(new Set(['east', 'west']));
+    // Pasted nowhere is not a failure: the image is not drawn in another way
+    frame.drawsTile = () => false;
+    expect(paste()).toBe(0);
   });
 });

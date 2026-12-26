@@ -198,9 +198,15 @@ export interface QuadDrapeFrame {
    * Whether to leave the depth test enabled after drawing has finished
    *
    * It changes partway through a frame (on through the layer drawing, off from the
-   * selection UI onward), so only this field is mutable.
+   * selection UI onward), so it is mutable.
    */
   keepDepthTest: boolean;
+  /**
+   * Whether a tile is drawn now (every tile when omitted). While the ground is painted one copy of
+   * the world at a time, the tiles of the others are left out; they are still listed in `tiles`,
+   * where the neighbors of a tile are looked up
+   */
+  drawsTile?: (tile: RenderableTerrainTile) => boolean;
 }
 
 const VERTEX_SOURCE = (prelude: string, define: string): string => `#version 300 es
@@ -928,6 +934,7 @@ export class QuadDrapeRenderer {
 
     const indicesPerRow = mesh.meshSize * 6;
     for (const tile of frame.tiles) {
+      if (frame.drawsTile?.(tile) === false) continue;
       const scale = 2 ** tile.z;
       const tileX0 = tile.x / scale;
       const tileY0 = tile.y / scale;

@@ -100,6 +100,27 @@ describe('the draw order of DatasetManager', () => {
     expect(log).toEqual(['f', 's', 't']);
   });
 
+  it('the painting of the drape goes on up to a dataset, a hidden one too', () => {
+    const manager = createManager();
+    manager.add({ id: 'first', rows: [point('f')] });
+    manager.add({ id: 'hidden', rows: [point('h')] }).setVisible(false);
+    manager.add({ id: 'ordered', rows: [point('o')], order: 'layerOrder' });
+    const { target, log } = createBatchTarget();
+    const pass = datasetPass(target, {
+      sections: {
+        of: (id) => ({ start: { index: ['first', 'hidden', 'ordered'].indexOf(id) } }),
+        paintThrough: ({ index }) => {
+          log.push(`drape ${index}`);
+        },
+      },
+    });
+    manager.beginFrame(datasetFrame());
+    manager.draw('belowLayers', pass);
+    manager.drawOne('ordered', pass);
+    manager.drawOne('first', pass);
+    expect(log).toEqual(['drape 0', 'f', 'drape 1', 'drape 2', 'o']);
+  });
+
   it('the viewport is not looked up when there is no dataset', () => {
     const getViewportBounds = vi.fn(() => WORLD);
     const manager = createDatasetManager({

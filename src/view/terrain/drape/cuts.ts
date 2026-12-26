@@ -61,6 +61,14 @@ export interface DrapeCutBreak {
  */
 export type DrapeBreak = DrapeEntryBreak | DrapeImageBreak | DrapeCutBreak;
 
+/** A place in the painting of the drape: what is before it is painted before what is after it */
+export interface DrapeMark {
+  /** The number of the elements before it */
+  readonly elements: number;
+  /** The number of the breaks before it (it tells the images at the same place apart) */
+  readonly at: number;
+}
+
 /** An entry whose rows are being collected */
 interface OpenEntry {
   readonly id: string;

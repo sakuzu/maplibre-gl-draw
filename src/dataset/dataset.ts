@@ -446,6 +446,11 @@ export class DatasetImpl implements Dataset {
     return this.contents;
   }
 
+  /** Whether polygons and lines are drawn here in this frame, beside what the drape paints */
+  get drawsOwnFills(): boolean {
+    return this.drawing.drawsOwnFills;
+  }
+
   /**
    * The rows handed to the analytic drape (with the rule colors applied, in draw order), and where
    * the rows it does not paint are among them

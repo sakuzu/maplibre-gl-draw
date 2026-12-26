@@ -77,8 +77,14 @@ function frameOf(options: { transition?: number; narrowed?: boolean } = {}): {
     displayList: { inOrder: () => [] },
     drape: {
       planFrame: () => false,
-      buildDraws: () => ({ ready: false, tileDraws: [], pendingQuads: [], fallbackQuads: [] }),
-      tileStore: { elementCount: 0, aboveStoreStart: 0, entryStarts: new Map() },
+      buildDraws: () => ({
+        ready: false,
+        tileDraws: [],
+        pendingQuads: [],
+        cuts: [],
+        fallbackQuads: [],
+      }),
+      tileStore: { entryStarts: new Map(), breaks: [] },
     },
     renderOptions: {
       shaderData: {},

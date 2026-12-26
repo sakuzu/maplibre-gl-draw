@@ -73,6 +73,8 @@ export interface KindChunkState extends RetainedChunkState<KindBatch> {
 interface AtOnceChunk {
   readonly type: 'immediate';
   readonly range: OrderedChunkRange;
+  /** Whether it is one of the frames the analytic drape paints */
+  readonly draped: boolean;
 }
 
 /** @internal */

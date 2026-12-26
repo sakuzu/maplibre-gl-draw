@@ -20,6 +20,7 @@ import type { FeatureCompanionRegistry } from '../feature-companion.js';
 import { drawFeatureCompanionsInFrame } from '../feature-companion.js';
 import { layerDrawFactors } from '../renderers/draw-factors.js';
 import type { ViewPassFields } from '../viewport.js';
+import { paintUpTo } from './drape-sections.js';
 import type { Renderers } from './renderers.js';
 import type { TableLayerSurface } from './row-chunk-cuts.js';
 import { customRendererOf } from './table-partition.js';
@@ -56,6 +57,9 @@ const FLAT_SURFACE: TableLayerSurface = Object.freeze({ kind: 'flat', draped: fa
  *
  * The rendering result (including the z-order) is the same either way.
  *
+ * On terrain, the analytic drape may be painted in sections (`pass.sections`): it goes on up to an
+ * entry before the entry is drawn, so that the points below its polygons are seen behind them.
+ *
  * An external renderer (a custom feature type or a layer-aware overlay) may rewrite the GL blend
  * state for its own purposes. If it comes back having left it rewritten, everything drawn later
  * in that frame (the layers that follow and the datasets) is drawn with the
@@ -75,7 +79,8 @@ const FLAT_SURFACE: TableLayerSurface = Object.freeze({ kind: 'flat', draped: fa
  * @param tableLayers The drawing of the layers from their rows: when given, the layers are drawn
  *   from their rows (immediate mode when omitted)
  * @param pass What the frame shows, the shift of the copy drawn and the camera of the stored copy,
- *   handed to the drawing of the rows
+ *   handed to the drawing of the rows, and the painting of the drape, which goes on between the
+ *   entries
  * @param surface The surface the datasets are drawn on (that of the layers is told to
  *   `tableLayers`)
  */
@@ -169,6 +174,9 @@ export function renderLayers(
       datasets?.drawOne(layerId, datasetPass);
       continue;
     }
+
+    // (the manager of the datasets does it for theirs)
+    paintUpTo(pass?.sections, layerId);
 
     // The custom renderers and the companions of the layer get its opacity in their context
     const layerContext = layerRendererContext(customRendererContext, layer);

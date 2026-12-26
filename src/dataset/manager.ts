@@ -13,6 +13,7 @@
 import type { FeatureStyleConfig } from '../shared/config/feature-style.js';
 import type { BoundingBox, Coordinate, Feature } from '../shared/types/model.js';
 import type { PixelRatioInput } from '../shared/utils/pixel-ratio.js';
+import { paintUpTo } from '../view/layer/drape-sections.js';
 import { createChunkBuildBudget } from '../view/retained/chunk-scheduler.js';
 import type { DisplayHitTestFn } from './dataset.js';
 import { DatasetImpl } from './dataset.js';
@@ -388,6 +389,7 @@ export class DatasetManager {
     let resolved = pass.bounds;
     for (let i = this.sideStart(order); i < this.sideEnd(order); i++) {
       if (resolved === undefined) resolved = this.deps.getViewportBounds();
+      paintUpTo(pass.sections, this.ordered[i].id);
       this.ordered[i].draw(pass, resolved);
     }
   }
@@ -404,6 +406,7 @@ export class DatasetManager {
     const dataset = this.datasets.get(id);
     if (dataset?.order !== 'layerOrder') return false;
 
+    paintUpTo(pass.sections, id);
     dataset.draw(pass, pass.bounds ?? this.deps.getViewportBounds());
     return true;
   }

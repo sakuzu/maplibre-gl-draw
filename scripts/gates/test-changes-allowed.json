@@ -1650,6 +1650,11 @@
       "path": "src/view/terrain/drape/bin-store.test.ts",
       "change": "`quadBreaks` replaced by `breaks`, whose items have a `kind` (what is checked does not change)",
       "unit": "the order of the rows on terrain"
+    },
+    {
+      "path": "src/view/terrain/drape/quad.test.ts",
+      "change": "a scene of the tiles an image is pasted on (`drawsTile`) added; the import list grows for it",
+      "unit": "the order of the rows on terrain"
     }
   ]
 }

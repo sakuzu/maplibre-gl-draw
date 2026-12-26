@@ -49,6 +49,7 @@ import {
   type RenderableTerrainTile,
   type TerrainTileData,
 } from '../terrain/detect.js';
+import type { DrapeBreak, DrapeCutPlace, DrapeMark } from '../terrain/drape/cuts.js';
 import type { QuadDrapeFrame } from '../terrain/drape/quad.js';
 import { type DrapeLight, resolveDrapeLight } from '../terrain/drape/renderer.js';
 import { setQuadDrapeFrame, setTerrainSurfacesFlattened } from '../terrain/state.js';
@@ -74,6 +75,7 @@ import {
   type PendingQuad,
   TERRAIN_ANALYTIC_MIN_ZOOM,
 } from './drape-planner.js';
+import { type DrapeCursor, newDrapeCursor } from './drape-sections.js';
 import type { RenderLayersView } from './render.js';
 import type { Renderers } from './renderers.js';
 import type { RenderSegment } from './slots.js';
@@ -90,7 +92,8 @@ import type { TableLayerSurface } from './table-retained.js';
  * `mainMatrix`, which is of the sphere, stays as it is. Everything that
  * is not pinned per terrain tile goes through it: the layers, the datasets, the
  * selection UI and the overlays. The analytic drape is drawn per terrain tile with the matrix
- * maplibre gives each tile (the tiles carry their wrap), so it is drawn once.
+ * maplibre gives each tile (the tiles carry their wrap), so it is drawn once for every copy, but
+ * where its painting is cut between the layers: the tiles of each copy are then painted with it.
  */
 export interface CopyPass {
   readonly lngShift: number;
@@ -169,9 +172,15 @@ export interface FrameState {
   readonly drapeReady: boolean;
   readonly drapeLight: DrapeLight;
   readonly drapeTileDraws: DrapeTileDrawEntry[];
-  readonly drapeElementsTotal: number;
-  readonly drapeAboveStoreStart: number;
-  readonly drapeEntryStarts: ReadonlyMap<string, number>;
+  readonly drapeAboveStoreStart: DrapeMark;
+  readonly drapeEntryStarts: ReadonlyMap<string, DrapeMark>;
+  /** The position after every element and break of the drape */
+  readonly drapeEnd: DrapeMark;
+  readonly drapeBreaks: readonly DrapeBreak[];
+  /** The places the painting of the drape is cut at in this frame */
+  readonly drapeCuts: readonly DrapeCutPlace[];
+  /** How far the drape is painted on each of `copies`; the slots move it on */
+  readonly drapeCursors: readonly DrapeCursor[];
   readonly pendingQuads: PendingQuad[];
   /**
    * When the drape could not be built, a slot is needed to draw the images that were to be
@@ -609,9 +618,12 @@ export function buildFrameState(input: FrameBuildInput): FrameState {
     drapeReady: drapeDraws.ready,
     drapeLight,
     drapeTileDraws: drapeDraws.tileDraws,
-    drapeElementsTotal: drape.tileStore.elementCount,
     drapeAboveStoreStart: drape.tileStore.aboveStoreStart,
     drapeEntryStarts: drape.tileStore.entryStarts,
+    drapeEnd: drape.tileStore.end,
+    drapeBreaks: drape.tileStore.breaks,
+    drapeCuts: drapeDraws.cuts,
+    drapeCursors: copies.map(newDrapeCursor),
     pendingQuads: drapeDraws.pendingQuads,
     drapeFallbackQuads: drapeDraws.fallbackQuads,
     baseCopy,

@@ -15,6 +15,7 @@ import type { DocumentAccess as Store } from '../../store/document-access.js';
 import type { RetainedStyleResolver } from '../renderers/retained.js';
 import { TerrainContext } from '../terrain/context.js';
 import type { RenderableTerrainTile } from '../terrain/detect.js';
+import type { DrapeBreak } from '../terrain/drape/cuts.js';
 import { getTerrainDrapeDebug } from '../terrain/state.js';
 import {
   DRAPE_STABLE_FRAMES,
@@ -47,6 +48,8 @@ const fake = {
   pending: false,
   /** The budgets the index was prepared with */
   budgets: [] as number[],
+  /** The breaks of the pack drawn */
+  breaks: [] as DrapeBreak[],
 };
 
 vi.mock('../terrain/detect.js', () => ({
@@ -68,8 +71,8 @@ vi.mock('../terrain/drape/pass.js', () => ({
       elements: Array.from({ length: fake.elements }, () => ({})),
       excluded: new Set<string>(['point-1']),
       breaks: [],
-      entryStarts: new Map<string, number>(),
-      aboveStoreStart: fake.elements,
+      entryStarts: new Map(),
+      aboveStoreStart: { elements: fake.elements, at: 0 },
       edgeCount: fake.edgeCount,
       vertexCount: fake.edgeCount,
       drapedDatasets: fake.drapedDatasets,
@@ -102,7 +105,7 @@ vi.mock('../terrain/drape/bin-store.js', () => ({
       return fake.packId === null ? null : { id: fake.packId, markedCount: 0 };
     }
     get breaks() {
-      return [];
+      return fake.breaks;
     }
     get elementCount() {
       return fake.elements;
@@ -180,6 +183,7 @@ beforeEach(() => {
   fake.collects = 0;
   fake.pending = false;
   fake.budgets = [];
+  fake.breaks = [];
 });
 
 describe('DrapePlanner pending work', () => {
@@ -362,6 +366,7 @@ describe('DrapePlanner collection of the datasets', () => {
     visible: true,
     drapeRevision: 1,
     contentsGeneration,
+    drawsOwnFills: false,
     drapeRows: () => ({ features: [], rows: [], drawnBefore: [0] }),
     getSelectedIds: () => [],
     drapeFactors: () => ({ scale: 1, opacity: 1 }),
@@ -377,5 +382,32 @@ describe('DrapePlanner collection of the datasets', () => {
     list[0] = dataset(2);
     frame();
     expect(fake.collects).toBe(2);
+  });
+
+  it('cuts the painting over a dataset that draws polygons, or whose contents are others', () => {
+    const entry = (id: string, contents: number | null): DrapeBreak => ({
+      kind: 'entry',
+      afterElements: 0,
+      entry: id,
+      paints: true,
+      draws: false,
+      drawsLast: false,
+      contents,
+    });
+    fake.breaks = [entry('c1', 1), entry('layer-1', null)];
+    const cutsWith = (one: DrapePlannerDataset): string[] => {
+      const { planner, frame } = createPlanner({ list: [one] });
+      frame();
+      const draws = planner.buildDraws({
+        drapeUsable: true,
+        shaderData: {} as never,
+        mapTerrain: {} as MapTerrain,
+        getProjectionData: () => ({}) as never,
+      });
+      return draws.cuts.map((each) => each.entry);
+    };
+    expect(cutsWith(dataset(1))).toEqual([]);
+    expect(cutsWith({ ...dataset(1), drawsOwnFills: true })).toEqual(['layer-1']);
+    expect(cutsWith(dataset(2))).toEqual(['layer-1']);
   });
 });

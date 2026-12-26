@@ -165,6 +165,19 @@ export class DatasetRowsDrawing {
     return this.replaced || this.chunks?.pending === true;
   }
 
+  /**
+   * Whether polygons and lines are drawn here in this frame: the analytic drape has not taken them
+   * over, or a chunk with them is still drawn until those without them are built
+   */
+  get drawsOwnFills(): boolean {
+    const { chunks } = this;
+    if (!this.host.drapedFills()) return true;
+    if (!chunks) return false;
+    return this.sets.some((set) =>
+      chunks.drawnChunks(set).some((chunk) => chunk.type === 'retained' || !chunk.draped),
+    );
+  }
+
   // === What changes ===
 
   /**

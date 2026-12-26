@@ -3,16 +3,27 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TerrainContext } from '../terrain/context.js';
+import type { QuadDrapeFrame } from '../terrain/drape/quad.js';
 import type { TerrainRenderState } from '../terrain/state.js';
+import type { ViewPassFields } from '../viewport.js';
+import { newDrapeCursor } from './drape-sections.js';
 import { type FrameRenderDeps, renderSegment } from './frame-render.js';
 import type { FrameState } from './frame-state.js';
 
 /** The GL state the layer rendering starts in, recorded by the mocked renderLayers */
 const atLayers: GlState[] = [];
 
+/** What the layers were given to go on with the painting of the drape, if anything */
+const given: Array<ViewPassFields | undefined> = [];
+/** What the mocked renderLayers does */
+let layers: (pass: ViewPassFields | undefined) => void = () => {};
+
 vi.mock('./render.js', () => ({
-  renderLayers: (r: { gl: RecordingGl }) => {
-    atLayers.push({ ...r.gl.state });
+  renderLayers: (...args: unknown[]) => {
+    const pass = args[16] as ViewPassFields | undefined;
+    given.push(pass);
+    layers(pass);
+    atLayers.push({ ...(args[0] as { gl: RecordingGl }).gl.state });
   },
 }));
 
@@ -97,10 +108,14 @@ function setup(drapeUsable: boolean, wideFallback = false) {
     restoreBlendState: () => {},
     segments: [{ from: 0, to: 1 }],
     layerOrder: ['layer'],
-    drapeEntryStarts: new Map([['layer', 0]]),
-    drapeAboveStoreStart: 1,
-    drapeElementsTotal: 1,
-    drapeTileDraws: [{ draw: {}, projection: {} }],
+    lastIndex: -1,
+    drapeEntryStarts: new Map([['layer', { elements: 0, at: 0 }]]),
+    drapeAboveStoreStart: { elements: 1, at: 1 },
+    drapeEnd: { elements: 1, at: 1 },
+    drapeBreaks: [],
+    drapeCuts: [],
+    drapeCursors: [newDrapeCursor()],
+    drapeTileDraws: [{ wrap: 0, draw: {}, projection: {} }],
     pendingQuads: [],
     copies: [copy],
     baseCopy: copy,
@@ -133,6 +148,8 @@ function setup(drapeUsable: boolean, wideFallback = false) {
 
 beforeEach(() => {
   atLayers.length = 0;
+  given.length = 0;
+  layers = () => {};
 });
 
 describe('the depth state of the layer rendering', () => {
@@ -164,5 +181,139 @@ describe('the depth state of the layer rendering', () => {
     const { deps, frame } = setup(false, true);
     renderSegment(deps, frame, 0);
     expect(atLayers[0]).toMatchObject({ depthTest: false, polygonOffsetFill: false });
+  });
+});
+
+describe('the painting of the drape among the layers', () => {
+  /** A frame of a point under two areas, whose painting is cut between them, on some copies */
+  function cutFrame(lngShifts: readonly number[] = [0]) {
+    const { gl, frame, deps } = setup(true);
+    const log: string[] = [];
+    const states: GlState[] = [];
+    const copies = lngShifts.map((lngShift) => ({
+      ...frame.baseCopy,
+      lngShift,
+      projectionData: { lngShift },
+    }));
+    const image = { id: 'image', layerId: 'areas' };
+    const quadDrapeFrame: Partial<QuadDrapeFrame> = {};
+    const drawn = {
+      ...frame,
+      copies,
+      baseCopy: copies[0],
+      defaultProjectionData: 'stored',
+      quadDrapeFrame,
+      layerOrder: ['points', 'areas'],
+      segments: [{ from: 0, to: 2 }],
+      drapeEntryStarts: new Map(),
+      drapeEnd: { elements: 3, at: 4 },
+      drapeBreaks: [
+        { kind: 'entry', afterElements: 0 },
+        { kind: 'entry', afterElements: 1 },
+        { kind: 'image', afterElements: 2 },
+      ],
+      drapeCuts: [{ at: 1, entry: 'areas', cut: null }],
+      drapeCursors: copies.map(newDrapeCursor),
+      drapeTileDraws: [0, 1, 2].map((wrap) => ({ wrap, draw: { wrap }, projection: {} })),
+      pendingQuads: [{ at: 2, order: 2, feature: image }],
+    } as unknown as FrameState;
+    const { shaderInitializer } = deps.renderers;
+    shaderInitializer.setProjectionData = (data) =>
+      log.push(`copy ${(data as unknown as { lngShift: number }).lngShift}`);
+    Object.assign(deps.renderers, {
+      featureDrawer: {
+        drawFeature: (feature: { id: string }, projection: string) => {
+          const tiles = [0, 1, 2].filter(
+            (wrap) => quadDrapeFrame.drawsTile?.({ wrap } as never) !== false,
+          );
+          log.push(`${feature.id} ${projection} ${tiles}`);
+        },
+      },
+    });
+    Object.assign(deps, { store: { getLayer: () => null } });
+    Object.assign(deps.drape, {
+      renderer: {
+        drawTile: (draw: { wrap: number }, ...rest: unknown[]) => {
+          const { paintFrom, paintTo, emitSelection } = rest[6] as Record<string, number>;
+          log.push(`${draw.wrap}: ${paintFrom}-${paintTo}${emitSelection ? '!' : ''}`);
+          states.push({ ...gl.state });
+        },
+      },
+    });
+    layers = (pass) => {
+      log.push('points');
+      const start = pass?.sections?.of('areas')?.start;
+      if (start) pass?.sections?.paintThrough(start);
+      log.push('areas');
+    };
+    return { deps, frame: drawn, log, states, quadDrapeFrame };
+  }
+
+  it('is given to the layers only in a slot that is cut', () => {
+    const { deps, frame, log } = cutFrame();
+    renderSegment(deps, frame, 0);
+    expect(given[0]?.sections).toBeDefined();
+
+    const whole = { ...frame, drapeCuts: [], drapeCursors: [newDrapeCursor()] };
+    log.length = 0;
+    renderSegment(deps, whole, 0);
+    expect(given[1]?.sections).toBeUndefined();
+    const painted = log.filter((each) => !each.startsWith('copy'));
+    expect(painted.slice(-2)).toEqual(['points', 'areas']);
+    expect(painted.filter((each) => each.includes(':'))).toHaveLength(6);
+  });
+
+  it('paints each tile once, before the layers over it, and leaves them in their state', () => {
+    const { deps, frame, log, states } = cutFrame();
+    renderSegment(deps, frame, 0);
+    expect(log.filter((each) => !each.startsWith('copy'))).toEqual([
+      '0: 0-1',
+      '1: 0-1',
+      '2: 0-1',
+      'points',
+      '0: 1-2',
+      '1: 1-2',
+      '2: 1-2',
+      'image stored 0,1,2',
+      '0: 2-3!',
+      '1: 2-3!',
+      '2: 2-3!',
+      'areas',
+    ]);
+    // Each section in the state of the drape, and the layers in theirs after the last one
+    for (const state of states) {
+      expect(state).toMatchObject({ depthTest: true, polygonOffsetFill: false });
+    }
+    expect(atLayers[0]).toMatchObject({ depthMask: false, polygonOffsetFill: true });
+  });
+
+  it('paints the tiles of each copy of the world with it, on the stored one', () => {
+    const { deps, frame, log, quadDrapeFrame } = cutFrame([0, 360]);
+    renderSegment(deps, frame, 0);
+    // The tile of neither copy (wrap 2) goes with the first one
+    expect(log.slice(log.indexOf('0: 0-1'))).toEqual([
+      '0: 0-1',
+      '2: 0-1',
+      'points',
+      '0: 1-2',
+      '2: 1-2',
+      'image stored 0,2',
+      '0: 2-3!',
+      '2: 2-3!',
+      'areas',
+      'copy 360',
+      'copy 0',
+      '1: 0-1',
+      'copy 360',
+      'points',
+      'copy 0',
+      '1: 1-2',
+      'image stored 1',
+      '1: 2-3!',
+      'copy 360',
+      'areas',
+      'copy 0',
+    ]);
+    expect(quadDrapeFrame.drawsTile).toBeUndefined();
   });
 });

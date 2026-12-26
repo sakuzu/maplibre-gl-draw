@@ -326,13 +326,15 @@ describe('the rows on a frame the drape paints', () => {
         type: 'Polygon',
         geometry: { type: 'Polygon', coordinates: [square(x, 0, 0.1)] },
       });
-      const made = draw.features.createMany([
-        at(-0.4),
-        { type: 'Point', geometry: { type: 'Point', coordinates: [-0.2, 0] } },
-        at(0),
-        { type: 'Point', geometry: { type: 'Point', coordinates: [0.2, 0] } },
-        at(0.4),
-      ] as never) as Array<{ id: string }>;
+      const made = draw.features.createMany(
+        [
+          at(-0.4),
+          { type: 'Point', geometry: { type: 'Point', coordinates: [-0.2, 0] } },
+          at(0),
+          { type: 'Point', geometry: { type: 'Point', coordinates: [0.2, 0] } },
+          at(0.4),
+        ].map((shape, n) => ({ ...shape, properties: { n } })) as never,
+      ) as Array<{ id: string }>;
       const [, first, middle, second, last] = made.map(({ id }) => id);
       const group = draw.groups.create({ featureIds: [second] }) as { id: string };
       const planner = vi.spyOn(DrapePlanner.prototype, 'planFrame');
@@ -354,6 +356,15 @@ describe('the rows on a frame the drape paints', () => {
         [last, 1],
       ]);
       draw.hidden.remove(made[0].id);
+      expect(cuts()).toEqual(places);
+      // The same with a filter
+      const { layerId } = draw.features.get(first) as { layerId: string };
+      draw.rowFilters.set(layerId, { propertyKeys: ['n'], isShown: ([n]) => (n as number) > 1 });
+      expect(cuts()).toEqual([
+        [middle, 0],
+        [last, 1],
+      ]);
+      draw.rowFilters.remove(layerId);
       expect(cuts()).toEqual(places);
       // A point whose own display is off is no row drawn
       draw.features.update(first, { visible: false } as never);

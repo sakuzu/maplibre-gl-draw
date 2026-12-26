@@ -99,6 +99,7 @@ function runRenderLayers(
   datasets?: DatasetManager,
   layerIds?: string[],
   range?: RenderLayersRange,
+  paintsUpTo?: ReadonlyMap<string, number>,
 ): string[] {
   const paintLog: string[] = [];
   let pending: string[] = [];
@@ -163,6 +164,19 @@ function runRenderLayers(
     undefined,
     undefined,
     range,
+    undefined,
+    undefined,
+    paintsUpTo && {
+      sections: {
+        of: (entry) => {
+          const index = paintsUpTo.get(entry);
+          return index === undefined ? undefined : { start: { index } };
+        },
+        paintThrough: ({ index }) => {
+          paintLog.push(`drape ${index}`);
+        },
+      },
+    },
   );
 
   return paintLog;
@@ -287,6 +301,43 @@ describe('renderLayers and datasets', () => {
     const paintOrder = runRenderLayers(features, ['layer-bottom', 'layer-top'], display);
 
     expect(paintOrder).toEqual(['under-1', 'poly-bottom', 'poly-top', 'over-1']);
+  });
+
+  it('the painting of the drape goes on up to an entry right before it is drawn', () => {
+    const display = createDisplay();
+    for (const [id, order] of [
+      ['under', 'belowLayers'],
+      ['middle', 'layerOrder'],
+      ['over', 'aboveLayers'],
+    ] as const) {
+      display.add({
+        id,
+        rows: [toRow({ id: `${id}-1`, type: 'Point', coordinates: [0, 0] })],
+        order,
+      });
+    }
+    // An entry that is a dataset drawn elsewhere, or nothing, is not drawn there
+    const order = ['over', 'layer-1', 'middle', 'gone'];
+    const stops = ['under', 'layer-1', 'middle', 'gone', 'over'];
+    const paintOrder = runRenderLayers(
+      storeFeatures,
+      order,
+      display,
+      ['layer-1'],
+      undefined,
+      new Map(stops.map((id, i) => [id, i + 1])),
+    );
+    expect(paintOrder).toEqual([
+      'drape 1',
+      'under-1',
+      'drape 2',
+      'poly-1',
+      'poly-2',
+      'drape 3',
+      'middle-1',
+      'drape 5',
+      'over-1',
+    ]);
   });
 
   it('the rendering of the Store is unchanged when no dataset is passed', () => {

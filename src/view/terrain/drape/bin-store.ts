@@ -23,7 +23,7 @@
 
 import type { DrapeElement, DrapeTile, TileBins } from './binning.js';
 import { binTile, drapeCellWorkBudget } from './binning.js';
-import type { DrapeBreak } from './cuts.js';
+import type { DrapeBreak, DrapeMark } from './cuts.js';
 
 /** The number of style texels per element */
 export const DRAPE_STYLE_TEXELS = 5;
@@ -239,13 +239,13 @@ interface PackState {
    */
   readonly breaks: readonly DrapeBreak[];
   /**
-   * The starting position of each entry of the stack (an index into the element list) and the
-   * index at which the datasets above the stack begin. Like the breaks, they are held as a
+   * The starting position of each entry of the stack and the
+   * position at which the datasets above the stack begin. Like the breaks, they are held as a
    * pair with the element list, and the rendering side always uses those of the version it
    * draws (the index that lets a frame paint only the elements of its interval)
    */
-  readonly entryStarts: ReadonlyMap<string, number>;
-  readonly aboveStoreStart: number;
+  readonly entryStarts: ReadonlyMap<string, DrapeMark>;
+  readonly aboveStoreStart: DrapeMark;
   readonly builder: DrapePackBuilder;
   readonly entries: Map<string, DrapeTileEntry>;
   overflow: boolean;
@@ -314,8 +314,8 @@ export class DrapeTileStore {
     revision: string,
     elements: readonly DrapeElement[],
     breaks: readonly DrapeBreak[] = [],
-    entryStarts: ReadonlyMap<string, number> = new Map(),
-    aboveStoreStart: number = elements.length,
+    entryStarts: ReadonlyMap<string, DrapeMark> = new Map(),
+    aboveStoreStart: DrapeMark = { elements: elements.length, at: breaks.length },
   ): void {
     if (this.active && this.active.revision === revision) {
       if (this.pending) this.pending = null;
@@ -497,13 +497,18 @@ export class DrapeTileStore {
   }
 
   /** The starting position of each entry of the stack, in the version being drawn */
-  get entryStarts(): ReadonlyMap<string, number> {
+  get entryStarts(): ReadonlyMap<string, DrapeMark> {
     return this.active?.entryStarts ?? EMPTY_ENTRY_STARTS;
   }
 
-  /** The index at which the datasets above the stack begin, in the version being drawn */
-  get aboveStoreStart(): number {
-    return this.active?.aboveStoreStart ?? this.elementCount;
+  /** The position at which the datasets above the stack begin, in the version being drawn */
+  get aboveStoreStart(): DrapeMark {
+    return this.active?.aboveStoreStart ?? this.end;
+  }
+
+  /** The position after every element and break, in the version being drawn */
+  get end(): DrapeMark {
+    return { elements: this.elementCount, at: this.breaks.length };
   }
 
   /** The position of one tile */
@@ -570,8 +575,8 @@ function createState(
   revision: string,
   elements: readonly DrapeElement[],
   breaks: readonly DrapeBreak[],
-  entryStarts: ReadonlyMap<string, number>,
-  aboveStoreStart: number,
+  entryStarts: ReadonlyMap<string, DrapeMark>,
+  aboveStoreStart: DrapeMark,
 ): PackState {
   const builder = new DrapePackBuilder();
   builder.setElements(elements);
@@ -587,4 +592,4 @@ function createState(
   };
 }
 
-const EMPTY_ENTRY_STARTS: ReadonlyMap<string, number> = new Map();
+const EMPTY_ENTRY_STARTS: ReadonlyMap<string, DrapeMark> = new Map();
