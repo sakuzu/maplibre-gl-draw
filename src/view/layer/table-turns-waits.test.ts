@@ -253,7 +253,7 @@ describe('a group with rows on one side of the antimeridian only, both copies in
       expect(instance.draw.hasPendingWork()).toBe(false);
     });
 
-    it(`is built whole in its first frame, whatever the time it takes: ${side} it`, () => {
+    it(`comes over the frames the first time it is drawn: ${side} it`, () => {
       const instance = createCountedInstance();
       ends.push(() => instance.draw.destroy());
       lookAt(instance, ACROSS, 8);
@@ -269,6 +269,8 @@ describe('a group with rows on one side of the antimeridian only, both copies in
         return now;
       });
       instance.map.render();
+      expect(instance.draw.hasPendingWork()).toBe(true);
+      settle(instance);
       clock.mockRestore();
       expect(rowOf(instance, ids[0]).chunk.batches).not.toBeNull();
     });

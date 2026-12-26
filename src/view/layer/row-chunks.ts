@@ -179,8 +179,9 @@ export interface RowSetSide {
   /** The chunks of the cut before, drawn until the chunks of the new cut are built in view */
   retiring: RowChunk[] | null;
   /**
-   * Whether its chunks in view have been built once: with `wholeFirst`, until then they are built in
-   * the frame, whatever the budget, so that rows the frame before drew are drawn in it too
+   * Whether its chunks in view have been built once. With `bothSides`, a side that takes over from
+   * one shown before it has been itself is cut and built in the frame, whatever the budget, so that
+   * the rows the frame before drew are drawn in it too
    */
   shown: boolean;
 }
@@ -261,8 +262,6 @@ export interface RowChunksEnv {
   readonly stats: { rowsPacked: number; chunksBuilt: number };
   /** Whether a set keeps the chunks of the frames the drape paints and of the others apart */
   readonly bothSides: boolean;
-  /** Whether the chunks in view of a set drawn for the first time are built whatever the budget */
-  readonly wholeFirst: boolean;
 }
 
 /**
@@ -431,13 +430,14 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
    */
   advance(set: S): void {
     this.useSide(set, isDraped(this.host.cutOf(set).drawing));
-    this.cut(set);
-    this.advanceBuilds(set, this.env.wholeFirst && !set.shown);
+    const whole = this.takesOver(set, set.other);
+    this.cut(set, whole);
+    this.advanceBuilds(set, whole);
     const chunks = set.chunks ?? [];
     // The chunks in view cut for an older surface check their rows against this one
     for (const chunk of chunks) if (chunk.type === 'rows') this.checkCut(set, chunk);
     // In the view of every copy: a pass that sees none of them leaves the cut before to the other
-    const built = this.builtInView(set, chunks, this.view);
+    const built = set.chunks !== null && this.builtInView(set, chunks, this.view);
     if (built) set.shown = true;
     const retiring = set.retiring;
     if (!retiring) return;
@@ -468,7 +468,7 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
 
   /** Cuts a set not drawn yet, and builds its chunks in view, within the budget */
   build(set: S): void {
-    this.cut(set);
+    this.cut(set, false);
     this.advanceBuilds(set, false);
   }
 
@@ -619,20 +619,31 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
 
   /**
    * Cuts a set when its drawing first needs it, and again when the classification of its rows
-   * changed (the chunks of the cut before keep drawing until the new ones are built in view)
+   * changed (the chunks of the cut before keep drawing until the new ones are built in view),
+   * within the budget of the frames
+   *
+   * A set of one side is cut the first time whatever the budget, as its ranges are given; with
+   * `whole`, any set is
    */
-  private cut(set: S): void {
+  private cut(set: S, whole: boolean): void {
     const { drawing, generation } = this.wanted(set);
     if (set.chunks && set.generation === generation && set.drawing === drawing) return;
-    // A set cut before is cut again within the budget of the frames (it keeps drawing its chunks
-    // until then); a set cut for the first time is cut now
-    if (set.chunks && set.drawing === drawing) {
+    const budgeted = set.chunks ? set.drawing === drawing : this.env.bothSides;
+    if (budgeted && !whole) {
       const { budget } = this.schedule;
       if (budget.canStep()) budget.step(() => this.cutNow(set));
       else this.left = true;
       return;
     }
     this.cutNow(set);
+  }
+
+  /**
+   * Whether a side of a set takes over from the other: the rows were shown on the other and never on
+   * this one, so they would be gone from the frame until this side is built
+   */
+  private takesOver(side: RowSetSide, other: RowSetSide | null): boolean {
+    return this.env.bothSides && !side.shown && other?.shown === true;
   }
 
   /** Cuts a set into chunks for its drawing */
@@ -964,20 +975,21 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
   }
 
   /**
-   * Whether a chunk of a set draws its rows in this pass (`drawRange`), so that what is drawn among
-   * them is drawn with them: it is in view and on the GPU, or, in a frame the drape paints, its
-   * points are drawn from the chunks of the other frames
+   * The rows a chunk of a set draws in this pass (`drawRange`), so that what is drawn among them is
+   * drawn with them: all of its rows when it is in view and on the GPU; in a frame the drape
+   * paints, those of the chunks of the other frames its points are drawn from; else none
    */
-  drawsRows(set: S, chunk: RowChunk): boolean {
-    if (chunk.type === 'immediate') return true;
-    if (this.host.turnsOf(set, chunk, this.schedule).length === 0) return false;
-    if (this.textureToDraw(set, chunk)) return true;
-    if (chunk.type !== 'rows' || !chunk.draped) return false;
+  rowsDrawn(set: S, chunk: RowChunk): ReadonlyArray<Pick<OrderedChunkRange, 'from' | 'to'>> {
+    if (chunk.type === 'immediate') return [chunk.range];
+    if (this.host.turnsOf(set, chunk, this.schedule).length === 0) return [];
+    if (this.textureToDraw(set, chunk)) return [chunk.range];
+    if (chunk.type !== 'rows' || !chunk.draped) return [];
     const refused = isRefused(chunk);
     if (refused) this.releaseRefused(chunk);
     const { from, to } = chunk.range;
-    const others = this.otherSideInView(set, from, to, refused);
-    return others.length > 0 && others.every(({ batches }) => batches?.uploaded === true);
+    return this.otherSideInView(set, from, to, refused)
+      .filter(({ batches }) => batches?.uploaded === true)
+      .map(({ range }) => range);
   }
 
   /**
@@ -1071,21 +1083,22 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
 
   /**
    * The chunks of the other frames of a set, cut and built for the surface of the frame as the
-   * other frames would cut and build them (within the budget, but whatever it when the set was
-   * never drawn on them): the chunks of the cut before while those of the new cut are not built
+   * other frames would cut and build them (within the budget, but whatever it when they take over
+   * from the chunks of these frames): the chunks of the cut before while those of the new cut are not built
    */
   private builtOtherSide(set: S): readonly RowChunk[] {
     set.other ??= newRowSetSide();
+    const whole = this.takesOver(set.other, set);
     return this.onOtherSide(set, () => {
       this.otherDrawing = 'one-draw';
       try {
-        this.cut(set);
-        this.advanceBuilds(set, this.env.wholeFirst && !set.shown);
+        this.cut(set, whole);
+        this.advanceBuilds(set, whole);
         const chunks = set.chunks ?? [];
         for (const chunk of chunks) if (chunk.type === 'rows') this.checkCut(set, chunk);
         // In the view of the pass, unlike `advance`: only a pass that sees a chunk refused comes
         // here, and builds what it sees; one seen on the other copy alone may have none to build it
-        if (this.builtInView(set, chunks, this.schedule)) {
+        if (set.chunks && this.builtInView(set, chunks, this.schedule)) {
           set.shown = true;
           return chunks;
         }

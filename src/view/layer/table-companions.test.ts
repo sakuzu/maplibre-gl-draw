@@ -8,18 +8,19 @@
  * the rows drawn at once, as before
  */
 
-import type { CustomRenderMethodInput, Map as MapLibreMap } from 'maplibre-gl';
+import type { CustomRenderMethodInput } from 'maplibre-gl';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createDrawOnEngine } from '../../api/impl/create-draw.js';
-import { createEngine } from '../../api/impl/engine.js';
-import { checkDrawOptions, toEngineOptions } from '../../api/impl/options.js';
 import { DRAW_PROPERTY_PREFIX, drawPropertyKey } from '../../shared/properties.js';
-import { createStore } from '../../store/built-in/create-store.js';
-import { createCountingGL, createDrawingMapStub, renderInput } from '../../test-utils.js';
+import type { RowGroup } from '../../store/built-in/drawn-rows.js';
+import type { Feature } from '../../store/types.js';
+import { createDrapedInstance, putDemTerrain, renderInput } from '../../test-utils.js';
+import { createFeatureCompanionRegistry } from '../feature-companion.js';
 import { BatchManager } from '../renderers/batch-manager.js';
 import { DRAPED_ROWS_PART, RowsRenderer } from '../renderers/rows/rows-renderer.js';
 import { getTerrainDrapeDebug } from '../terrain/state.js';
-import type { TableDrawRecord } from './table-draw-types.js';
+import { TableCompanions, type TableCompanionsHost } from './table-companions.js';
+import type { TableDrawDeps, TableDrawRecord, TableLayerFrame } from './table-draw-types.js';
+import type { GroupCache, TableChunk } from './table-group-cache.js';
 import {
   type TableLayerRenderer,
   TableLayerRenderer as TableLayerRendererClass,
@@ -37,27 +38,11 @@ afterEach(() => {
   for (const destroy of destroyed.splice(0)) destroy();
 });
 
-/** An instance on the counting GL, whose allocations succeed (the drape checks them) */
+/** An instance on the counting GL, destroyed at the end of the test */
 function instanceOf() {
-  const counting = createCountingGL();
-  const gl = new Proxy(counting.gl as object, {
-    get(target, prop) {
-      if (prop === 'getError') return () => Reflect.get(target, 'NO_ERROR');
-      return Reflect.get(target, prop);
-    },
-  }) as WebGL2RenderingContext;
-  const map = createDrawingMapStub(gl);
-  const options = { store: createStore() };
-  checkDrawOptions(options);
-  const engine = createEngine(
-    map.map as MapLibreMap,
-    toEngineOptions(options, () => false),
-    { deferDefaultMode: true },
-  );
-  const draw = createDrawOnEngine(engine, options);
-  engine.enterDefaultMode();
-  destroyed.push(() => draw.destroy());
-  return { draw, engine, map };
+  const instance = createDrapedInstance();
+  destroyed.push(() => instance.draw.destroy());
+  return instance;
 }
 
 function rendererOf({ engine }: Instance): TableLayerRenderer {
@@ -190,32 +175,6 @@ function move(instance: Instance, target: string[], dx: number): void {
       target,
       operation: { kind: 'translate', from: [0, 0], to: [dx, 0] },
     },
-  });
-}
-
-/** Puts the terrain on the map, at the zoom the drape paints at */
-function putTerrain({ map }: Instance): void {
-  const keys = ['7/63/63', '7/64/63', '7/63/64', '7/64/64'];
-  Object.assign(map.map as object, {
-    terrain: {
-      exaggeration: 1,
-      meshSize: 32,
-      tileManager: {
-        getRenderableTiles: () =>
-          keys.map((key) => {
-            const [z, x, y] = key.split('/').map(Number);
-            return { tileID: { canonical: { x, y, z }, key, wrap: 0 } };
-          }),
-      },
-      getTerrainData: ({ key }: { key: string }) => ({
-        texture: { key },
-        u_terrain_matrix: new Float64Array(16).fill(1),
-        u_terrain_unpack: [6553.6, 25.6, 0.1, 10000],
-        u_terrain_dim: 512,
-      }),
-    },
-    queryTerrainElevation: ([lng, lat]: [number, number]) => 100 + 40 * lng + 25 * lat,
-    getZoom: () => 13,
   });
 }
 
@@ -395,6 +354,57 @@ describe('the companions of the rows of a chunk', () => {
   });
 });
 
+describe('the rows a companion is drawn with', () => {
+  it('are those the chunk draws, of the ranges it draws only', () => {
+    const drawn: string[] = [];
+    const feature = (n: number) =>
+      ({ id: `f${n}`, type: 'Point', style: {}, properties: { n } }) as unknown as Feature;
+    const group = {} as RowGroup;
+    const companions = new TableCompanions({
+      reader: {
+        refOfId: (id) => Number(id.slice(1)),
+        placeOf: (ref) => ({ group, row: ref, layerId: 'l' }),
+        hasGeometry: () => true,
+        typeOf: () => 'Point',
+      } as TableCompanionsHost['reader'],
+      chunks: {
+        drawRange: (_set, _chunk, from, to) => drawn.push(`${from}-${to}`),
+        // The chunk of the rows 4 to 8 of the other frames is not built yet
+        rowsDrawn: () => [
+          { from: 0, to: 4 },
+          { from: 8, to: 10 },
+        ],
+      },
+      over: (each) => each,
+      hidden: () => false,
+      inView: () => true,
+    });
+    const registry = createFeatureCompanionRegistry();
+    registry.register({
+      id: 'lead',
+      has: () => true,
+      draw: ({ properties }) => drawn.push(`>${properties.n}`),
+      hitTest: () => null,
+      onCompanionClick: () => undefined,
+    });
+    const holders = [3, 4, 7, 8].map(feature);
+    companions.begin(
+      registry,
+      { featuresMatchingSample: () => holders, subscribe: () => () => {} },
+      1,
+    );
+    companions.drawRange(
+      { group } as GroupCache,
+      { type: 'rows', draped: true, range: { from: 0, to: 10 } } as TableChunk,
+      0,
+      10,
+      {} as TableLayerFrame,
+      { companions: registry } as TableDrawDeps,
+    );
+    expect(drawn).toEqual(['0-3', '>3', '3-8', '>8', '8-10']);
+  });
+});
+
 describe('the companions of the rows drawn otherwise', () => {
   /** Has the features drawn one at a time logged among the rest */
   function logOnes(instance: Instance): void {
@@ -468,7 +478,7 @@ describe('the companions of the rows drawn otherwise', () => {
 
   it('are drawn on a frame the drape paints for the points, once, and not for the areas', () => {
     const instance = instanceOf();
-    putTerrain(instance);
+    putDemTerrain(instance.map);
     addProvider(instance);
     create(instance, [
       points(1, [0])[0],
@@ -483,7 +493,7 @@ describe('the companions of the rows drawn otherwise', () => {
 
   it('are drawn with the points of a chunk that finds no room, from the chunks of the other frames', () => {
     const instance = instanceOf();
-    putTerrain(instance);
+    putDemTerrain(instance.map);
     addProvider(instance);
     const ledger = instance.engine.customLayer.getGpuLedger();
     const fits = ledger.fits.bind(ledger);

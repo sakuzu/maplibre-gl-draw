@@ -1840,6 +1840,69 @@ export function createCountedInstance(options: DrawOptions = {}): {
 }
 
 /**
+ * An instance over a built-in Store, on the map stub that draws on the counting GL, whose
+ * allocations succeed: the drape checks them, so with the terrain of {@link putDemTerrain} it
+ * paints the frames
+ */
+export function createDrapedInstance(options: DrawOptions = {}) {
+  const counting = createCountingGL();
+  const gl = new Proxy(counting.gl as object, {
+    get(target, prop) {
+      if (prop === 'getError') return () => Reflect.get(target, 'NO_ERROR');
+      return Reflect.get(target, prop);
+    },
+  }) as WebGL2RenderingContext;
+  const map = createDrawingMapStub(gl);
+  const store = createStore();
+  const drawOptions: DrawOptions = { ...options, store };
+  checkDrawOptions(drawOptions);
+  const engine = createEngine(
+    map.map as MapLibreMap,
+    toEngineOptions(drawOptions, () => false),
+    { deferDefaultMode: true },
+  );
+  const draw = createDrawOnEngine(engine, drawOptions);
+  engine.enterDefaultMode();
+  return { draw, engine, store, map };
+}
+
+/**
+ * Puts a terrain of four DEM tiles over the area the map stub shows on it, at a zoom the drape
+ * paints at
+ *
+ * @returns Takes it off again
+ */
+export function putDemTerrain({ map }: { readonly map: unknown }): () => void {
+  const on = map as { terrain?: unknown };
+  const keys = ['7/63/63', '7/64/63', '7/63/64', '7/64/64'];
+  const textures = new Map(keys.map((key) => [key, { key }]));
+  Object.assign(on, {
+    terrain: {
+      exaggeration: 1,
+      meshSize: 32,
+      tileManager: {
+        getRenderableTiles: () =>
+          keys.map((key) => {
+            const [z, x, y] = key.split('/').map(Number);
+            return { tileID: { canonical: { x, y, z }, key, wrap: 0 } };
+          }),
+      },
+      getTerrainData: ({ key }: { key: string }) => ({
+        texture: textures.get(key),
+        u_terrain_matrix: new Float64Array(16).fill(1),
+        u_terrain_unpack: [6553.6, 25.6, 0.1, 10000],
+        u_terrain_dim: 512,
+      }),
+    },
+    queryTerrainElevation: ([lng, lat]: [number, number]) => 100 + 40 * lng + 25 * lat,
+    getZoom: () => 13,
+  });
+  return () => {
+    on.terrain = undefined;
+  };
+}
+
+/**
  * `count` points on a square grid from (-1, -1) to (1, 1), the area the map stub shows
  *
  * The map stub projects one degree to one hundred pixels.

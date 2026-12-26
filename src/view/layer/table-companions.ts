@@ -8,7 +8,9 @@
  * before its row: the draw of the chunk stops at the row, the providers draw, and the draw goes on
  * from the row, as it does for the rows of the delta drawn among the rows of a group. They are
  * drawn only where the chunk draws the row: not for a row hidden, out of the view, or of a chunk
- * that is not on the GPU yet.
+ * that is not on the GPU yet. Whether a row is in the view is told from where it is stored, as for
+ * the rows drawn at once, so a feature stored past the antimeridian may be in the view on another
+ * turn without its companion (the chunks are drawn on every turn, the providers on the copies).
  *
  * The rows of the features that have companions are found from their IDs once per frame, and none
  * of it is kept for the next one: the features are those the registry follows, so a feature
@@ -46,7 +48,7 @@ export function companionsCutRows(drawing: RowsDrawing): boolean {
  */
 export interface TableCompanionsHost {
   readonly reader: Pick<DrawnRows, 'refOfId' | 'placeOf' | 'hasGeometry' | 'typeOf'>;
-  readonly chunks: Pick<RowChunks<RowGroup, GroupCache>, 'drawRange' | 'drawsRows'>;
+  readonly chunks: Pick<RowChunks<RowGroup, GroupCache>, 'drawRange' | 'rowsDrawn'>;
   /** A feature of the document as it is drawn, with the shape a sketch gives it */
   over(feature: Feature): Feature | undefined;
   /** Whether a row is left out of what is drawn now */
@@ -108,9 +110,11 @@ export class TableCompanions {
     const held = chunk.type === 'rows' ? this.rows.get(set.group) : undefined;
     let next = held ? firstFrom(held, from) : 0;
     let at = from;
-    if (held && next < held.length && held[next].row < to && chunks.drawsRows(set, chunk)) {
+    if (held && next < held.length && held[next].row < to) {
+      const drawn = chunks.rowsDrawn(set, chunk);
       for (; next < held.length && held[next].row < to; next++) {
         const { row, feature } = held[next];
+        if (!drawn.some((rows) => row >= rows.from && row < rows.to)) continue;
         if (!this.drawsRow(set, chunk, row)) continue;
         const shown = this.host.over(feature);
         if (!shown) continue;

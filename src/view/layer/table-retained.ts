@@ -12,9 +12,10 @@
  * and the drawing of the rows that cannot be in a chunk (images, custom types,
  * shapes that are not instanced, and by kind the dashed lines and the features with companions),
  * drawn at once from their features. The companions of the rows of the chunks are drawn among
- * them (`table-companions.ts`). The chunks in view of a group drawn for the first time are built in the frame,
- * whatever the budget, and a group keeps the chunks of the frames the analytic drape paints and
- * those of the other frames apart (`RowChunksEnv.wholeFirst`, `bothSides`).
+ * them (`table-companions.ts`). The chunks of a group are cut and built within the budget of
+ * the frames, the first time too, and a group keeps the chunks of the frames the analytic drape
+ * paints and those of the other frames apart (`RowChunksEnv.bothSides`): those of one that take
+ * over from the other are built in the frame, whatever the budget.
  *
  * The next versions of the row groups wait until their chunks in view are built
  * (`GroupVersionReceiver`), so a group is drawn from the chunks of its version from the frame the
@@ -380,7 +381,6 @@ export class TableLayerRenderer {
         ledger: this.options.ledger,
         stats: this.stats,
         bothSides: true,
-        wholeFirst: true,
       },
     );
   }

@@ -404,7 +404,6 @@ export class DatasetRowsDrawing {
         ledger: frame.ledger,
         stats: this.stats,
         bothSides: false,
-        wholeFirst: false,
       },
     );
   }

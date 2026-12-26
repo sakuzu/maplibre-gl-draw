@@ -107,7 +107,7 @@ function rangesOf(
 function scene(
   rows: readonly Row[],
   ranges: PreparedRanges | null = null,
-  sides: Pick<RowChunksEnv, 'bothSides' | 'wholeFirst'> = { bothSides: false, wholeFirst: false },
+  sides: Pick<RowChunksEnv, 'bothSides'> = { bothSides: false },
   pictures?: DrawnPictures,
 ) {
   const drawn: string[] = [];
@@ -430,10 +430,7 @@ describe('a set that goes from one drawing to another', () => {
   });
 
   it('of two sides keeps the chunks of each, and builds none again', () => {
-    const { frame, set, chunks, live, stats } = scene(rows, null, {
-      bothSides: true,
-      wholeFirst: true,
-    });
+    const { frame, set, chunks, live, stats } = scene(rows, null, { bothSides: true });
     const flat = set.cut;
     expect(frame()).toEqual(['rows 0-2', 'one 2']);
     set.cut = { ...draped, generation: 0 };
@@ -450,6 +447,48 @@ describe('a set that goes from one drawing to another', () => {
   });
 });
 
+describe('a set of two sides', () => {
+  const rows = [point(1), point(2, 'immediate'), point(3)];
+  const whole = ['rows 0-1', 'one 1', 'rows 2-3'];
+
+  it('is cut and built the first time within the budget', () => {
+    const { frame, set, chunks } = scene(rows, null, { bothSides: true });
+    // One step a frame: the cut, then a chunk at a time
+    frame({ ms: 0 });
+    expect(chunks.pending).toBe(true);
+    expect(set.shown).toBe(false);
+    let frames = 1;
+    while (chunks.pending && frames < 10) {
+      frame({ ms: 0 });
+      frames++;
+    }
+    expect(frames).toBeGreaterThan(1);
+    expect(set.shown).toBe(true);
+    expect(frame({ ms: 0 })).toEqual(whole);
+  });
+
+  it('is built whole, whatever the budget, on the side that takes over from the one shown', () => {
+    const { frame, set } = scene(rows, null, { bothSides: true });
+    const flat = set.cut;
+    frame();
+    expect(set.shown).toBe(true);
+    set.cut = { drawing: 'draped', surfaceKind: 'terrain', generation: 0 };
+    expect(frame({ ms: 0 })).toEqual(whole);
+    expect(set.shown).toBe(true);
+    set.cut = flat;
+    expect(frame({ ms: 0 })).toEqual(whole);
+  });
+
+  it('is built within the budget on a side that takes over from one never shown', () => {
+    const { frame, set } = scene(rows, null, { bothSides: true });
+    frame({ ms: 0 });
+    expect(set.shown).toBe(false);
+    set.cut = { drawing: 'draped', surfaceKind: 'terrain', generation: 0 };
+    expect(frame({ ms: 0 })).not.toEqual(whole);
+    expect(frame()).toEqual(whole);
+  });
+});
+
 describe('the pictures of the points', () => {
   const rows: Row[] = [
     { ...point(1), picture: 3 },
@@ -457,7 +496,7 @@ describe('the pictures of the points', () => {
     { ...point(3), picture: 1 },
     { ...point(100), picture: 2 },
   ];
-  const one = { bothSides: false, wholeFirst: false };
+  const one = { bothSides: false };
 
   it('are given to the draws of the chunks, by the host that has any', () => {
     const pictures = {} as DrawnPictures;
