@@ -103,9 +103,11 @@ export interface CompanionProvider {
   readonly name: string;
   /**
    * Whether a feature has a companion. It answers from the type, the style and the attributes of
-   * the feature, given without its ID and its geometry, and at once: the instance keeps the
+   * the feature, given without its ID and its geometry, and at once. The instance keeps the
    * answer of a feature, and asks again when a change of the feature is told
-   * (`document.changed`) or when a provider is registered or taken away, not on every frame.
+   * (`document.changed`), when the whole document is replaced, and when a provider is registered
+   * or taken away. A feature that has a companion is asked of where it is drawn or hit too, and
+   * one drawn one at a time (an image, a custom type) whenever it is drawn.
    * Inside a transaction that wrote the feature, a hit test still has the answer from before.
    * What it is given is not to be kept after it answers.
    */

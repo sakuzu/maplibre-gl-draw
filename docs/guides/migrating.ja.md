@@ -800,7 +800,9 @@ for (const id of result?.featureIds.iterate() ?? []) console.log(id);
   `hitTest`、`onClick` には、今までどおり地物を渡します
 - 大量の地物を初めて描くときは、1 コマで全部を描かずに、重なりの順の
   下から、何コマかに分けて描きます。その間は `draw.hasPendingWork()` が
-  true です。画面を画像にするときは、false になるのを待ってください。
+  true です。画面を画像にするときの待ち方は、
+  [絵を取り出すための完全なフレーム](./performance.ja.md#絵を取り出すための完全なフレーム)
+  にあります。
   `rendering: { timeSlicing: false }` では、今までどおり、Store が
   読み終えた行をそのコマで全部描きます
 - 自動の名前 (`LineString 14`) の番号は、読み込みが文書を置き換えると、

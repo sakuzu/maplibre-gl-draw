@@ -183,8 +183,9 @@ features, groups, files and layers without writing it.
 - Many features drawn for the first time come over several frames, from the
   bottom of the stack, instead of stopping the map for one long frame.
   `draw.hasPendingWork()` is true until the last.
-- A feature with a companion is drawn with the others of its layer, not
-  one at a time, so one with many vertices no longer slows every frame.
+- A point, a line or an area with a companion is drawn with the others of
+  its layer, not one at a time, so one with many vertices no longer slows
+  every frame.
 - The numbers of the automatic names start again from the largest of the
   document when a load, or a write to the Store, replaces it. They went on
   from the document before.

@@ -714,13 +714,17 @@ up to the provider.
 - Whether the row is in the view is told from where it is stored, so a
   feature stored past ±180 can be in the view on another turn without its
   companion
-- On a frame the analytic drape paints, only the points have their
-  companions drawn
-- `has` is given a sample of a feature (its type, its style and its
-  attributes read by key), read from the columns of its row. It is asked of
-  every feature when a provider comes or goes and when the document is
-  replaced, of a feature that changed, and of a feature that has a
-  companion where it is drawn. Only the features it is true of are made
+- On a frame the analytic drape paints, the features the drape paints (the
+  polygons, the lines and the images) have no companion drawn. The points,
+  and the features drawn one at a time there (Circles, custom types), have
+  theirs
+- `has` is given a sample of a feature: its type, its style and its
+  attributes read by key. It is asked of every feature when a provider
+  comes or goes and when the document is replaced (read from the columns of
+  the rows: only the features it is true of are made), of a feature created
+  or changed, and of a feature that has a companion where it is drawn. A
+  feature drawn one at a time (an image, a custom type, every feature
+  without the drawing of the rows) is asked of whenever it is drawn
 - The registry belongs to the draw instance (`featureCompanions` is a
   required argument of `createCustomLayer`), like every extension point
   registry. A provider encloses its own Store, and feature ids are the same
@@ -1093,8 +1097,9 @@ Rows the frame before drew never leave the picture for it:
   the chunks of an older cut are drawn until those of the new one are built
 - The frames the analytic drape paints and the others have chunks of their
   own (`RowSet.other`). When the terrain comes or goes, the side that takes
-  over from one that was shown is built in the frame, whatever the budget
-  (`RowChunks.takesOver`)
+  over is built in the frame, whatever the budget, for a group the frame
+  before drew rows of, or whose rows the drape painted, even while its
+  first build was under way (`RowChunks.takesOver`)
 
 With `rendering.timeSlicing: false` the budget has no end, and every chunk
 in view is built in the frame.
@@ -1650,6 +1655,7 @@ while the camera is still (after the terrain changes, a chunk with a row
 that no longer fits its place is built in the next frame, and
 `hasPendingWork()` is true until then):
 
+- the chunks of the row groups in view are cut and built in the frame
 - the chunks of the datasets in view are built in the frame
   (the budget of the builds is infinite)
 - every polygon is triangulated on the spot (the threshold of
@@ -1668,6 +1674,9 @@ which asks:
   previous plan drawn meanwhile), or a hand-over to the datasets waiting
   for `DRAPE_STABLE_FRAMES` usable frames. It requests the frames that
   finish either
+- the drawing of the rows (`TableLayerRenderer.hasPendingWork`): chunks in
+  view not cut or built yet, rows to be written to the GPU, or a row group
+  being made again
 - the datasets (`DatasetManager.hasPendingWork`): a queued triangulation;
   a chunk the most recent frame left unbuilt, for a visible dataset that
   frame drew (a hidden one, or one on no side of the frame, has no work);

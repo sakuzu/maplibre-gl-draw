@@ -564,8 +564,10 @@ draw.extensions.companionProviders.add(halo);
   of it: its `type`, its `style` and `getProperty(key)`, which reads one
   attribute. So the features that have no companion are not made to ask.
   It is asked for every feature when a provider is added or removed and
-  when the document is replaced, and again for a feature that changed and
-  where a companion is drawn or hit. Answer at once, from those three
+  when the document is replaced, again for a feature that was created or
+  changed, and where a companion is drawn or hit. A feature drawn one at a
+  time (an image, a custom type) is asked for whenever it is drawn. Answer
+  at once, from those three
 - `draw` is called just before the feature itself
 - `hitTest` is asked at the step of its feature: when the pointer missed
   the feature itself, before the feature behind it. At one point on the

@@ -88,13 +88,14 @@ the pieces in view, so it draws fastest when its rows are sorted by place.
 drawing. The picture is the same; use it only to rule out the kept
 geometry when you look into a drawing problem.
 
-Work that does not fit in one frame is spread over the following
-frames, so the page never stalls while the picture fills in, much like
-tiles arriving: the geometry of a dataset is built within a time budget
-per frame, a polygon of a dataset with a very large number of vertices
-(more than 10,000) is filled in over several frames (its outline appears
-first and its fill when the work ends), and so is the preparation of the
-terrain.
+Work that does not fit in one frame is spread over the following frames,
+so the page never stalls while the picture fills in, much like tiles
+arriving: the geometry of many features of the document drawn for the
+first time, from the bottom of the stack, and that of a dataset, are built
+within a time budget per frame, a polygon of a dataset with a very large
+number of vertices (more than 10,000) is filled in over several frames
+(its outline appears first and its fill when the work ends), and so is the
+preparation of the terrain.
 
 ## Complete frames for a picture
 

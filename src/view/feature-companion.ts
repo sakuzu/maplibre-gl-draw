@@ -15,8 +15,9 @@
  *
  * Where they are called:
  *   - Rendering: immediately before the feature itself is drawn (= one step lower in the
- *     z order). core flushes the batch in progress before and after the call to keep z
- *     consistency
+ *     z order). Among features drawn one at a time, core flushes the batch in progress before
+ *     and after the call to keep z consistency; among the rows of a chunk, the draw of the
+ *     chunk stops at the row and goes on after the call
  *   - Hits: in the front-to-back scan of a click, immediately after the test of the feature
  *     itself misses and before moving on to the next (one step further back) feature
  *
@@ -97,8 +98,9 @@ export interface FeatureCompanionProvider {
   /**
    * Called immediately before the feature itself (= one z step lower).
    *
-   * core flushes the batch in progress before and after the call, so what is drawn always
-   * comes below this feature and above the feature one step further back.
+   * core has drawn what is further back before the call (the batch in progress flushed, or the
+   * chunk of rows drawn up to the feature), so what is drawn always comes below this feature
+   * and above the feature one step further back.
    */
   draw(
     feature: Feature,

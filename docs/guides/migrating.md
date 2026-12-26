@@ -790,7 +790,8 @@ working without a word.
   feature as before
 - Many features drawn for the first time come over several frames, from
   the bottom of the stack, and not all in one. `draw.hasPendingWork()` is
-  true meanwhile: wait for false before you take a picture of the map.
+  true meanwhile. To take a picture of the map, wait as in
+  [Complete frames for a picture](./performance.md#complete-frames-for-a-picture).
   With `rendering: { timeSlicing: false }` the rows the Store has read are
   all drawn in the frame, as before
 - The automatic names (`LineString 14`) start again from the largest

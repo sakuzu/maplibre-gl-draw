@@ -78,6 +78,8 @@ export interface RenderingConfig {
    * When true (the default), the renderer keeps every frame short while the picture fills in
    * over a few frames, much like tiles arriving:
    *
+   * - the geometry of many features of the document drawn for the first time is built within a
+   *   time budget per frame, from the bottom of the stack
    * - the retained batches of the datasets are built within a time budget per frame, the
    *   chunks in view first (the ones left over appear in the next frames)
    * - polygons of a dataset with more than 10,000 vertices are triangulated in slices across
