@@ -85,6 +85,9 @@ const LONG_PRESS_TIME = 500;
 const DOUBLE_TAP_TIME = 300;
 /** Two taps closer than this in distance form a dblclick (pixels) */
 const DOUBLE_TAP_DISTANCE = 20;
+/** How late the timer of a long press runs for the page to have been busy (ms) */
+const LONG_PRESS_LATE = 50;
+
 /**
  * After a touch, the browser emits compatibility mouse events (mousemove, mousedown,
  * mouseup, click) for the same tap. They are ignored for this long after the last
@@ -348,12 +351,22 @@ export function createInputNormalizer(
 
     const longPressTime = source === 'touch' ? profiles[pointerType].longPressTime : null;
     if (longPressTime !== null) {
-      current.longPressTimer = setTimeout(() => {
+      const due = performance.now() + longPressTime;
+      let asked = false;
+      const fire = (): void => {
         current.longPressTimer = null;
         if (press !== current || current.dragging) return;
+        // Overdue: the page was busy, and the release or the move of the finger may wait behind
+        // this task. They are handled first, once
+        if (!asked && performance.now() - due > LONG_PRESS_LATE) {
+          asked = true;
+          current.longPressTimer = setTimeout(fire, 0);
+          return;
+        }
         current.longPressed = true;
         emit(mouseEvent('contextmenu', point, lngLat, originalEvent, pointerType));
-      }, longPressTime);
+      };
+      current.longPressTimer = setTimeout(fire, longPressTime);
     }
 
     emit(mouseEvent('mousedown', point, lngLat, originalEvent, pointerType));
@@ -627,7 +640,15 @@ export function createInputNormalizer(
   function handleTouchEnd(e: MapTouchEvent): void {
     activeTouches = e.originalEvent.touches.length;
     if (activeTouches === 0) recordTouchEnd(e.originalEvent);
+    try {
+      releaseTouch(e);
+    } finally {
+      // The compatibility events come once the work of the listeners is done, however long it took
+      if (activeTouches === 0) lastTouchEnd.handled = performance.now();
+    }
+  }
 
+  function releaseTouch(e: MapTouchEvent): void {
     if (press?.source !== 'touch') return;
     const current = press;
 

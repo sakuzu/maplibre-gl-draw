@@ -387,6 +387,35 @@ describe('InputNormalizer', () => {
     });
   });
 
+  describe('a long press whose timer runs late, the page having been busy', () => {
+    const late = () => {
+      const start = performance.now();
+      const clock = vi.spyOn(performance, 'now').mockReturnValue(start);
+      touch('touchstart', [{ x: 100, y: 100 }], { timeStamp: start });
+      clock.mockReturnValue(start + 800);
+      vi.advanceTimersToNextTimer();
+      return { start, clock };
+    };
+
+    it('lets the release of a quick tap that waits come first', () => {
+      const { start, clock } = late();
+      touch('touchend', [], { changed: [{ x: 100, y: 100 }], timeStamp: start + 50 });
+      vi.runAllTimers();
+
+      expect(types()).toEqual(['mousemove', 'mousedown', 'mouseup', 'click']);
+      clock.mockRestore();
+    });
+
+    it('is told in the next task when the finger is still down', () => {
+      const { clock } = late();
+      expect(types()).not.toContain('contextmenu');
+      vi.runAllTimers();
+
+      expect(types()).toEqual(['mousemove', 'mousedown', 'contextmenu']);
+      clock.mockRestore();
+    });
+  });
+
   describe('touchcancel', () => {
     it('cancels the press with dragcancel', () => {
       touch('touchstart', [{ x: 100, y: 100 }]);
@@ -427,10 +456,11 @@ describe('InputNormalizer', () => {
 
     it('are not delivered a second time when they are stamped after a tap handled late', () => {
       const at = performance.now();
-      touch('touchstart', [{ x: 100, y: 100 }], { timeStamp: at });
       vi.advanceTimersByTime(1300);
+      touch('touchstart', [{ x: 100, y: 100 }], { timeStamp: at });
       touch('touchend', [], { changed: [{ x: 100, y: 100 }], timeStamp: at + 50 });
       const afterTouch = types();
+      expect(afterTouch).toContain('click');
       vi.advanceTimersByTime(10);
 
       for (const type of ['mousemove', 'mousedown', 'mouseup', 'click'] as const) {
@@ -438,6 +468,28 @@ describe('InputNormalizer', () => {
       }
 
       expect(types()).toEqual(afterTouch);
+    });
+
+    it('are not delivered a second time after a tap whose click took long to handle', () => {
+      // The next events come once the listeners of the click are done, 1200 ms later
+      const start = performance.now();
+      const clock = vi.spyOn(performance, 'now');
+      const push = events.push.bind(events);
+      events.push = (event) => {
+        if (event.type === 'click') clock.mockReturnValue(start + 1200);
+        return push(event);
+      };
+      touch('touchstart', [{ x: 100, y: 100 }], { timeStamp: start });
+      touch('touchend', [], { changed: [{ x: 100, y: 100 }], timeStamp: start + 50 });
+      const afterTouch = types();
+      expect(afterTouch).toContain('click');
+
+      for (const type of ['mousemove', 'mousedown', 'mouseup', 'click'] as const) {
+        mouse(type, { x: 100, y: 100 }, { timeStamp: start + 1210 });
+      }
+
+      expect(types()).toEqual(afterTouch);
+      clock.mockRestore();
     });
 
     it('follow sourceCapabilities when the browser provides it', () => {
