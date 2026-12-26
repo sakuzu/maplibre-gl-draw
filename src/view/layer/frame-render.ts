@@ -231,8 +231,9 @@ function drapePainterOf(
       }
       applyDrapeGlState(gl);
     },
-    elements: (paintFrom, paintTo, emitSelection) => {
-      const segment = { paintFrom, paintTo, emitSelection };
+    elements: (paintFrom, paintTo, closes) => {
+      // The highlight reads every element of a pixel, so it is asked for only when there is one
+      const segment = { paintFrom, paintTo, emitSelection: closes && drape.hasSelection };
       const { sourceFactors } = drape;
       for (const { draw, projection } of tiles) {
         drape.renderer?.drawTile(

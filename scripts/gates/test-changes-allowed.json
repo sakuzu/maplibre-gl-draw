@@ -1665,6 +1665,11 @@
       "path": "src/view/layer/table-companions.test.ts",
       "change": "the draws of a run of points with an area in it are two, since the drape paints the area between them",
       "unit": "the order of the rows on terrain"
+    },
+    {
+      "path": "src/view/terrain/drape/renderer.test.ts",
+      "change": "the loop over the runs of a cell is found by its new start (what is checked does not change)",
+      "unit": "the order of the rows on terrain"
     }
   ]
 }

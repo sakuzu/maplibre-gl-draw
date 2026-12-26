@@ -21,7 +21,7 @@ import { TERRAIN_ATLAS_TEXTURE_UNIT } from '../state.js';
 import { DRAPE_EDGE_START_UNIT, DRAPE_FRAGMENT_SOURCE, EDGE_UNITS } from './renderer.js';
 
 /** The starting position of the scan (the run loop) */
-const loopStart = DRAPE_FRAGMENT_SOURCE.indexOf('for (int r = 0');
+const loopStart = DRAPE_FRAGMENT_SOURCE.indexOf('for (int r = first');
 
 /** The position where the selection highlight is actually composed */
 const blendAt = DRAPE_FRAGMENT_SOURCE.indexOf('acc = over(acc, u_selection_color');

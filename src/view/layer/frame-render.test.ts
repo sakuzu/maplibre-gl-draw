@@ -277,6 +277,7 @@ describe('the painting of the drape among the layers', () => {
     });
     Object.assign(deps, { store: { getLayer: () => null } });
     Object.assign(deps.drape, {
+      hasSelection: true,
       renderer: {
         drawTile: (draw: { wrap: number }, ...rest: unknown[]) => {
           const { paintFrom, paintTo, emitSelection } = rest[6] as Record<string, number>;
@@ -306,6 +307,14 @@ describe('the painting of the drape among the layers', () => {
     const painted = log.filter((each) => !each.startsWith('copy'));
     expect(painted.slice(-2)).toEqual(['points', 'areas']);
     expect(painted.filter((each) => each.includes(':'))).toHaveLength(6);
+  });
+
+  it('composes the highlight of the selection only when something is selected', () => {
+    const { deps, frame, log } = cutFrame();
+    Object.assign(deps.drape, { hasSelection: false });
+    renderSegment(deps, frame, 0);
+    expect(log).toContain('0: 2-3');
+    expect(log.some((each) => each.endsWith('!'))).toBe(false);
   });
 
   it('paints each tile once, before the layers over it, and leaves them in their state', () => {

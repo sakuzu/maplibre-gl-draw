@@ -380,7 +380,20 @@ void main() {
     float selFill = 0.0;
     float selStroke = 0.0;
 
-    for (int r = 0; r < runCount; r++) {
+    // The runs of a cell are in draw order (binning.ts), so a segment that does not compose the
+    // selection starts at its own first run, found by halves: the elements of the sections painted
+    // before are not read again for every pixel
+    int first = 0;
+    if (u_emit_selection < 0.5 && u_paint_range.x > 0.0) {
+        int end = runCount;
+        while (first < end) {
+            int middle = (first + end) / 2;
+            if (fetchData(u_run_tex, runStart + middle).x < u_paint_range.x) first = middle + 1;
+            else end = middle;
+        }
+    }
+
+    for (int r = first; r < runCount; r++) {
         vec4 run = fetchData(u_run_tex, runStart + r);
         int elementIndex = int(run.x);
         int edgeStart = int(run.y);
@@ -390,10 +403,8 @@ void main() {
         // Range drawing. Only the elements in u_paint_range are painted. The coverage
         // of the selection is accumulated from outside the range as well, but only by
         // the segment that composes it (u_emit_selection); the other segments skip it.
-        // The runs of a cell are in draw order (binning.ts), so a segment that does not
-        // compose the selection is done once it passes the end of its range: with k
-        // images between the sections, a section no longer pays for the runs of the
-        // sections after it
+        // A segment that does not compose the selection is done once it passes the end of
+        // its range, so it does not pay for the runs of the sections after it either
         if (u_emit_selection < 0.5 && float(elementIndex) >= u_paint_range.y) break;
         bool paints = float(elementIndex) >= u_paint_range.x
             && float(elementIndex) < u_paint_range.y;
