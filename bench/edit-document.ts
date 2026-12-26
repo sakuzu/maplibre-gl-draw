@@ -73,6 +73,25 @@ export function runLimitFromSearch(search: string): { runMs: number | null } | {
   return { runMs };
 }
 
+/** The longest a scene may take when the address does not say, preparation included (ms) */
+export const DEFAULT_SCENE_LIMIT_MS = 20_000;
+
+/**
+ * Reads the longest a scene may take, preparation included, from the address (`limit`, in ms)
+ *
+ * @returns The limit (that of the page when `limit` is not given), or an error to show when it
+ *   is not a whole number of 1 or more
+ */
+export function sceneLimitFromSearch(search: string): { limitMs: number } | { error: string } {
+  const value = new URLSearchParams(search).get('limit');
+  if (value === null || value === '') return { limitMs: DEFAULT_SCENE_LIMIT_MS };
+  const limitMs = Number(value);
+  if (!Number.isInteger(limitMs) || limitMs < 1) {
+    return { error: `limit=${value} is not a whole number of milliseconds, 1 or more` };
+  }
+  return { limitMs };
+}
+
 /**
  * Reads from the address whether the map has the terrain of the page (`terrain`: `1` with it,
  * `0` or nothing without it)

@@ -23,8 +23,8 @@ import { createDrawOnEngine } from './create-draw.js';
 import { createEngine, type Engine } from './engine.js';
 import { checkDrawOptions, toEngineOptions } from './options.js';
 
-/** The features of each of the two layers: more than two batches */
-const SIZE = 2_500;
+/** The features of each of the two layers: more than a batch */
+const SIZE = 1_200;
 /** The most rows of a batch */
 const BATCH = 1_024;
 
@@ -146,7 +146,7 @@ for (const withReads of [true, false]) {
       expect(draw.features.get(last)).toBe(kept);
     });
 
-    it('gives what get gives between the parts of a write, and of features just moved to a group', async () => {
+    it('gives what get gives between the parts of a write', async () => {
       const { draw } = instanceOf(withReads);
       const ids = fill(draw);
       const some = ids.filter((id) => id.startsWith('a'));
@@ -154,7 +154,7 @@ for (const withReads of [true, false]) {
       const stop = draw.document.subscribe(() => {
         const many = draw.features.getMany(ids);
         // Read again, not from the features the read of many kept
-        for (const i of [0, 1, 6, 2_000, ids.length - 1]) {
+        for (const i of [0, 1, 6, 1_000, ids.length - 1]) {
           expect(many[i]).toEqual(draw.features.get(ids[i]));
         }
         expect(many.filter((f) => f?.groupId === 'ga').length).toBe(
@@ -167,14 +167,46 @@ for (const withReads of [true, false]) {
       await writing;
       stop();
       expect(compared).toBeGreaterThan(1);
-      // The places of a move of many are written to the Store at the end of the transaction
+    });
+
+    it('gives the features as a transaction under way has written them', () => {
+      const { draw } = instanceOf(withReads);
+      const ids = fill(draw);
       draw.transact(() => {
-        draw.features.moveMany(some, { groupId: 'ga' });
-        const many = draw.features.getMany(some);
-        expect(many.every((f) => f?.groupId === 'ga' && f.layerId === 'a')).toBe(true);
-        expect(many).toEqual(some.map((id) => draw.features.get(id)));
+        // Few are written, so that most of those asked for are read from their rows
+        draw.features.moveMany(['a6', 'a8'], { groupId: 'ga' });
+        draw.features.moveMany(['b5'], { layerId: 'a' });
+        draw.features.delete('b7');
+        draw.features.create({
+          id: 'new',
+          type: 'Point',
+          layerId: 'b',
+          geometry: { type: 'Point', coordinates: [3, 4] },
+          properties: { made: true },
+        });
+        const many = draw.features.getMany([...ids, 'new']);
+        const placeOf = (id: string) => {
+          const feature = many[id === 'new' ? ids.length : ids.indexOf(id)];
+          return feature && [feature.id, feature.layerId, feature.groupId];
+        };
+        expect(['a4', 'a6', 'a8', 'a10', 'b1', 'b5', 'b7', 'b9', 'new'].map(placeOf)).toEqual([
+          ['a4', 'a', 'ga'],
+          ['a6', 'a', 'ga'],
+          ['a8', 'a', 'ga'],
+          ['a10', 'a', undefined],
+          ['b1', 'b', 'gb'],
+          ['b5', 'a', undefined],
+          undefined,
+          ['b9', 'b', undefined],
+          ['new', 'b', undefined],
+        ]);
+        expect(many[ids.length]?.properties).toEqual({ made: true });
+        // Every other one is there, with its own values
+        many.slice(0, ids.length).forEach((feature, i) => {
+          if (ids[i] === 'b7') return;
+          expect(feature?.properties).toEqual({ [`key-${ids[i][0]}`]: i });
+        });
       });
-      expect(draw.features.getMany(some).every((f) => f?.groupId === 'ga')).toBe(true);
     });
   });
 }

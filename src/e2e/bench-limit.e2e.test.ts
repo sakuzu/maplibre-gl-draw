@@ -6,7 +6,8 @@
  * bulk edit stops when its time has run out and gives its result, though the edit writes its
  * parts in later tasks, and the page is writable again after it. The page is given no time to run
  * a scene once it is prepared (`run=0`), so every scene runs out of time whatever the speed of the
- * machine, on a document small enough to be prepared well within the 20 seconds of the page
+ * machine. It is given longer than its own 20 seconds to prepare one (`limit`), as the other
+ * browser tests run at the same time
  *
  * The benchmark is built with its own vite configuration (in memory, the library from its
  * sources) and served to headless Chromium from that build; nothing goes to the network. The
@@ -34,7 +35,7 @@ const CONTENT_TYPES: Record<string, string> = {
 const COUNT = 3_000;
 
 /** The limit of a scene of the page, preparation included (ms) */
-const SCENE_LIMIT_MS = 20_000;
+const SCENE_LIMIT_MS = browserTimeout(60_000);
 
 /** The scenes of the bulk edits, each written in parts */
 const SCENES = ['translateAll', 'rotateAll', 'scaleAll', 'translateLayer'];
@@ -86,7 +87,7 @@ beforeAll(async () => {
   });
   page = await context.newPage();
   // No time to run a scene once it is prepared: the edit is stopped at its next part
-  await page.goto(`${ORIGIN}/edit.html?n=${COUNT}&run=0`);
+  await page.goto(`${ORIGIN}/edit.html?n=${COUNT}&limit=${SCENE_LIMIT_MS}&run=0`);
   await page.evaluate(() => (window as unknown as BenchWindow).editReady);
 }, browserTimeout(120_000));
 
@@ -110,8 +111,8 @@ describe(`the editing benchmark with ${COUNT.toLocaleString('en')} features`, ()
       expect(result.scene).toBe(scene);
       expect(result.completed).toBe(false);
       expect(result.error).toMatch(/time ran out/);
-      // The scene gave its result in about its time: an edit left writing would take minutes
-      expect(took).toBeLessThan(SCENE_LIMIT_MS * 2);
+      // The scene was stopped by `run`, before the limit of the page
+      expect(took).toBeLessThan(SCENE_LIMIT_MS);
       // The edit was called, and gave the number of features it changed
       const detail = JSON.stringify({ took, result });
       expect(typeof result.notes.changed, detail).toBe('number');
@@ -122,7 +123,7 @@ describe(`the editing benchmark with ${COUNT.toLocaleString('en')} features`, ()
   }
 
   it('the page is writable after the last of them', {
-    timeout: browserTimeout(60_000),
+    timeout: browserTimeout(120_000),
   }, async () => {
     // Refused if the scene before had left the page read-only. The load is stopped in its turn
     const result = await run('open');
@@ -131,7 +132,7 @@ describe(`the editing benchmark with ${COUNT.toLocaleString('en')} features`, ()
   });
 
   it('a scene after a load that was stopped starts from the whole document', {
-    timeout: browserTimeout(60_000),
+    timeout: browserTimeout(120_000),
   }, async () => {
     expect((await run('open')).completed).toBe(false);
     // It selects every feature by its ID, and is refused when one of them is not there

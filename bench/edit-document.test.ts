@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   countFromSearch,
   DEFAULT_COUNT,
+  DEFAULT_SCENE_LIMIT_MS,
   dashedFromSearch,
   EDIT_COUNTS,
   featureIdsOf,
@@ -19,6 +20,7 @@ import {
   makeDocument,
   makeEmptyDocument,
   makeFeatureCollection,
+  sceneLimitFromSearch,
 } from './edit-document';
 import { SCENES } from './edit-scenes';
 
@@ -197,6 +199,23 @@ describe('the number of features from the address', () => {
   it('is an error otherwise', () => {
     for (const value of ['0', '-5', '1.5', 'abc', String(MAX_COUNT + 1)]) {
       expect(countFromSearch(`?n=${value}`)).toHaveProperty('error');
+    }
+  });
+});
+
+describe('the limit of a scene from the address', () => {
+  it('is that of the page without it', () => {
+    expect(sceneLimitFromSearch('')).toEqual({ limitMs: DEFAULT_SCENE_LIMIT_MS });
+    expect(sceneLimitFromSearch('?limit=&run=0')).toEqual({ limitMs: DEFAULT_SCENE_LIMIT_MS });
+  });
+
+  it('reads a whole number of milliseconds', () => {
+    expect(sceneLimitFromSearch('?limit=60000')).toEqual({ limitMs: 60_000 });
+  });
+
+  it('gives an error for another value', () => {
+    for (const value of ['0', '-1', '1.5', 'abc']) {
+      expect(sceneLimitFromSearch(`?limit=${value}`)).toHaveProperty('error');
     }
   });
 });

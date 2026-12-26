@@ -102,6 +102,7 @@ layer.
 | Parameter | Meaning | Default |
 | --- | --- | --- |
 | `n` | Number of features (1 to 250,000) | `1000` |
+| `limit` | Longest time a scene may take, preparation included (ms) | `20000` |
 | `run` | Time a scene may run once it is prepared (ms) | none |
 | `terrain` | `1` puts hills made in the page under the features | `0` |
 | `dash` | `1` dashes one polygon in ten and one line in ten | `0` |
@@ -118,11 +119,12 @@ the page in the state it starts from (the document opened, the selection
 made, the camera over the whole grid), which is not measured. Then it
 makes the edit while every frame is drawn (`triggerRepaint` in every
 animation frame), until the drawing has nothing left to do. A scene stops
-after 20 seconds, preparation included, and nothing runs after it: an
+after 20 seconds (or `limit`), preparation included, and nothing runs
+after it: an
 edit written in parts is stopped at its next part (the page makes the
 instance read-only, and writable again after the scene). With `run`, a
 scene stops once it has run that long after its preparation (which still
-has the 20 seconds): with `run=0`, an edit written in parts writes its
+has the `limit`): with `run=0`, an edit written in parts writes its
 first part and is stopped at the next.
 
 | Scene | What it does |
