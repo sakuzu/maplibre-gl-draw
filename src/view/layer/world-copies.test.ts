@@ -17,7 +17,7 @@
 import type { CustomRenderMethodInput, Map as MapLibreMap, ProjectionData } from 'maplibre-gl';
 import { LngLatBounds } from 'maplibre-gl';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { TerrainAnchors } from '../../api/extension/index.js';
+import type { TerrainAnchors } from '../../api/extension/context.js';
 import { createDocumentAccess } from '../../api/impl/document-access.js';
 import { createRenderContext } from '../../api/impl/render-context.js';
 import type { HitTestStrategy } from '../../dispatcher/hit-test/strategies/base.js';
