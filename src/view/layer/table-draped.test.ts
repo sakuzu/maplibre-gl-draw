@@ -27,6 +27,7 @@ import {
 } from '../../test-utils.js';
 import { BatchManager } from '../renderers/batch-manager.js';
 import { DRAPED_ROWS_PART, type RowsChunk, RowsRenderer } from '../renderers/rows/rows-renderer.js';
+import { DrapeRenderer } from '../terrain/drape/renderer.js';
 import { getTerrainDrapeDebug, setTerrainDrapeDebug } from '../terrain/state.js';
 import { BulkFramesRenderer } from '../ui/bulk-frames.js';
 import { DrapePlanner } from './drape-planner.js';
@@ -254,8 +255,88 @@ describe('the rows on a frame the drape paints', () => {
       Array.from({ length: 14 }, (_, i) => (i % 2 ? area : dot)) as never,
     );
     settle(instance);
-    const [first] = parts();
-    expect(first).not.toBe('0-1');
+    expect(parts()).toEqual(['0-20']);
+  });
+
+  it('are among the areas in the order of the document in every frame of edits at random', () => {
+    let withDelta = 0;
+    for (let seed = 1; seed <= 12; seed++) {
+      let state = seed;
+      const random = (): number => {
+        state = (state * 48271) % 2147483647;
+        return state / 2147483647;
+      };
+      const pick = <T>(list: readonly T[]): T => list[Math.floor(random() * list.length)];
+      const instance = instanceOf();
+      const { features, layers } = instance.draw;
+      const [dot, , area] = shapes(3);
+      const ids = ['a', 'b'].map((name) => layers.create({ name })?.id as string);
+      const make = (count: number, layerId: string): void => {
+        features.createMany(
+          Array.from({ length: count }, () => ({
+            ...(random() < 0.5 ? dot : area),
+            layerId,
+          })) as never,
+        );
+      };
+      for (const id of ids) make(5, id);
+      settle(instance);
+      const renderer = rendererOf(instance);
+      const { rowsRead } = renderer;
+      // The elements the drape paints and the points drawn, in one list
+      const log: Array<{ from: number; to: number } | TableDrawRecord> = [];
+      const paint = vi
+        .spyOn(DrapeRenderer.prototype, 'drawTile')
+        .mockImplementation((...args: Parameters<DrapeRenderer['drawTile']>) => {
+          const { paintFrom: from, paintTo: to } = args[7] ?? { paintFrom: 0, paintTo: 0 };
+          const last = log.at(-1);
+          // (once for each tile)
+          if (!last || 'kind' in last || last.from !== from) log.push({ from, to });
+        });
+      renderer.recordDraws(log as TableDrawRecord[]);
+      for (let step = 0; step < 15; step++) {
+        const all = features.list();
+        const one = pick(all);
+        const layerId = pick(ids);
+        // Fewer places than an entry is cut at
+        if (all.length > 13) features.delete(one.id);
+        else {
+          pick([
+            () => make(1, layerId),
+            () => features.move(one.id, { layerId, index: Math.floor(random() * 5) }),
+            () =>
+              features.update(one.id, {
+                style: one.type === 'Point' ? { pointRadius: 9 } : { fillColor: '#123456' },
+              }),
+          ])();
+        }
+        log.length = 0;
+        instance.map.render(renderInput());
+
+        const inOrder = layers.list().flatMap(({ id }) => features.list({ layerId: id }));
+        const areas = inOrder.filter(({ type }) => type !== 'Point');
+        const drawn = log.flatMap((each) => {
+          if (!('kind' in each)) {
+            return areas.slice(each.from, each.to).map(({ id }) => id);
+          }
+          const table = rowsRead.table(each.layerId);
+          const insert = each.delta && rowsRead.deltaInserts(table as never);
+          const group = insert
+            ? insert.find(({ rows }) => rows.handle === each.group)?.rows
+            : table?.group(each.group);
+          if (!group) throw new Error('rows of no group are drawn');
+          if (each.delta) withDelta++;
+          return Array.from({ length: each.to - each.from }, (_, i) => each.from + i)
+            .filter((row) => !rowsRead.notDrawn(group, row))
+            .filter((row) => rowsRead.typeOf(group, row) === 'Point')
+            .map((row) => rowsRead.idOf(rowsRead.refOf(group, row)));
+        });
+        expect(drawn, `seed ${seed}, step ${step}`).toEqual(inOrder.map(({ id }) => id));
+      }
+      renderer.recordDraws(null);
+      paint.mockRestore();
+    }
+    expect(withDelta).toBeGreaterThan(0);
   });
 
   it('draw the points from chunks of their own, the rows the drape paints joined to them', () => {

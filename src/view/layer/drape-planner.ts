@@ -531,8 +531,10 @@ export class DrapePlanner {
     shaderData: CustomRenderMethodInput['shaderData'];
     mapTerrain: MapTerrain;
     getProjectionData: CustomRenderMethodInput['getProjectionData'];
-    /** Whether the layers and the datasets are drawn from their rows (else in immediate mode) */
+    /** Whether the layers are drawn from their rows (else in immediate mode) */
     useRows: boolean;
+    /** Whether the datasets are (they are whatever the layers do, where there are chunks) */
+    datasetRows: boolean;
   }): DrapeFrameDraws {
     const { store, terrain } = this.deps;
     const { mapTerrain, getProjectionData } = input;
@@ -644,7 +646,7 @@ export class DrapePlanner {
           const at = Math.min(brk.afterElements, elementsTotal);
           pendingQuads.push({ at, order, feature: quadFeature });
         });
-        cuts = this.cutPlaces(breaks, input.useRows);
+        cuts = this.cutPlaces(breaks, input);
       }
     }
     return { ready, tileDraws, pendingQuads, cuts, fallbackQuads };
@@ -658,7 +660,10 @@ export class DrapePlanner {
    * to have something drawn, and is not cut inside: it draws its polygons in their order, or its
    * rows are others. A place in a layer is used while its row is in the layer.
    */
-  private cutPlaces(breaks: readonly DrapeBreak[], useRows: boolean): DrapeCutPlace[] {
+  private cutPlaces(
+    breaks: readonly DrapeBreak[],
+    { useRows, datasetRows }: { readonly useRows: boolean; readonly datasetRows: boolean },
+  ): DrapeCutPlace[] {
     const reader = useRows ? this.deps.drawnRows?.() : null;
     const inLayer = (layerId: string, id: string): boolean => {
       const ref = reader?.refOfId(id);
@@ -672,7 +677,7 @@ export class DrapePlanner {
       const dataset = datasets.get(entry);
       const draws =
         dataset !== undefined && (dataset.drawsOwnFills || dataset.contentsGeneration !== contents);
-      return { draws, usable: () => useRows && dataset !== undefined && !draws };
+      return { draws, usable: () => datasetRows && dataset !== undefined && !draws };
     });
   }
 

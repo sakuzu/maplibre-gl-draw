@@ -555,6 +555,7 @@ export function buildFrameState(input: FrameBuildInput): FrameState {
     mapTerrain,
     getProjectionData: renderOptions.getProjectionData,
     useRows,
+    datasetRows: r.batchManager.getRetainedRenderers() !== undefined,
   });
 
   // The copies of the world in view, and what all of them show together

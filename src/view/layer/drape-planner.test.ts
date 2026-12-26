@@ -419,6 +419,7 @@ describe('DrapePlanner collection of the datasets', () => {
         mapTerrain: {} as MapTerrain,
         getProjectionData: () => ({}) as never,
         useRows: true,
+        datasetRows: true,
       });
       return draws.cuts.map((each) => each.entry);
     };
@@ -452,7 +453,7 @@ describe('DrapePlanner collection of the datasets', () => {
       cut('layer-1', 'f3'),
     ];
     const layerOf = { f1: 'layer-1', f2: 'layer-2' };
-    const rowsWith = (one: DrapePlannerDataset, useRows = true) => {
+    const rowsWith = (one: DrapePlannerDataset, useRows = true, datasetRows = true) => {
       const { planner, frame } = createPlanner({ list: [one], layerOf });
       frame();
       const { cuts } = planner.buildDraws({
@@ -461,6 +462,7 @@ describe('DrapePlanner collection of the datasets', () => {
         mapTerrain: {} as MapTerrain,
         getProjectionData: () => ({}) as never,
         useRows,
+        datasetRows,
       });
       return cuts.map((each) => each.cut?.row ?? each.entry);
     };
@@ -468,7 +470,8 @@ describe('DrapePlanner collection of the datasets', () => {
     expect(rowsWith(dataset(1))).toEqual([5, 'f1']);
     expect(rowsWith({ ...dataset(1), drawsOwnFills: true })).toEqual(['layer-1', 'f1']);
     expect(rowsWith(dataset(2))).toEqual(['layer-1', 'f1']);
-    // Drawn from features, the layers and the datasets do not stop among them
-    expect(rowsWith(dataset(1), false)).toEqual(['layer-1']);
+    // A layer drawn from its features does not stop among them, nor does a dataset drawn so
+    expect(rowsWith(dataset(1), false)).toEqual([5]);
+    expect(rowsWith(dataset(1), false, false)).toEqual(['layer-1']);
   });
 });

@@ -48,6 +48,7 @@ const RENDERERS = {
   },
   boxSelectionRenderer: { ensureShader: () => {}, setOffsetUniforms: () => {} },
   selectionUIRenderer: { extensions: {} },
+  batchManager: { getRetainedRenderers: () => undefined },
 };
 
 /** A frame of a map across the antimeridian, narrowed down to the view or not */

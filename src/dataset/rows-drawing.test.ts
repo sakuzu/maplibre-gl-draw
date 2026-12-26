@@ -317,9 +317,11 @@ describe('the painting of the drape among the rows', () => {
     frame([drawing], { surface: DRAPED });
     expect(drawing.drawsOwnFills).toBe(false);
     expect(requestRepaint).toHaveBeenCalled();
+    expect(drawing.hasPendingBuild).toBe(true);
     requestRepaint.mockClear();
     frame([drawing], { surface: DRAPED });
     expect(requestRepaint).not.toHaveBeenCalled();
+    expect(drawing.hasPendingBuild).toBe(false);
   });
 });
 

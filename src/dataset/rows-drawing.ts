@@ -140,6 +140,8 @@ export class DatasetRowsDrawing {
   private begun = false;
   /** Whether the contents were replaced since the last draw */
   private replaced = false;
+  /** Whether the painting of the drape in the last frame was cut for the chunks before */
+  private miscut = false;
   /** Advances when the contents are replaced: a triangulation asked before builds nothing again */
   private contents = 0;
   /** What is called when the triangles of a polygon of a chunk are there */
@@ -161,9 +163,12 @@ export class DatasetRowsDrawing {
     return this.pictures.on;
   }
 
-  /** Whether the last frame drawn left a chunk unbuilt, or the contents were replaced since */
+  /**
+   * Whether the last frame drawn left a chunk unbuilt, was drawn among sections of the drape cut
+   * for other chunks, or the contents were replaced since
+   */
   get hasPendingBuild(): boolean {
-    return this.replaced || this.chunks?.pending === true;
+    return this.replaced || this.miscut || this.chunks?.pending === true;
   }
 
   /**
@@ -253,6 +258,7 @@ export class DatasetRowsDrawing {
     this.rows = null;
     this.sets = [];
     this.replaced = false;
+    this.miscut = false;
   }
 
   /** Releases the chunks and the textures of the sets, and the styles */
@@ -279,6 +285,7 @@ export class DatasetRowsDrawing {
     this.frame = frame;
     this.budget = budget;
     this.frameCount++;
+    this.miscut = false;
     this.chunks?.beginFrame();
     this.followDrawnRows();
     for (const set of this.sets) if (set.texture && set.dirty) this.textureOf(set);
@@ -319,7 +326,7 @@ export class DatasetRowsDrawing {
     const { drawsOwnFills } = this;
     for (const set of this.sets) chunks.advance(set);
     // The painting of the drape was cut for what was drawn here before the chunks changed
-    if (this.drawsOwnFills !== drawsOwnFills) this.host.requestRepaint();
+    if (this.drawsOwnFills !== drawsOwnFills) this.miscut = true;
     if (this.pictures.on) this.resolvePictures(frame, chunks, factors);
     const { sections } = pass;
     const stops = (sections?.of(this.host.datasetId)?.inside ?? []).map(({ index, before }) => ({
@@ -338,7 +345,7 @@ export class DatasetRowsDrawing {
     }
     // What is painted after the last row, before the highlight of the selection is drawn
     passStops(stops, Number.POSITIVE_INFINITY, stop);
-    if (chunks.pending) this.host.requestRepaint();
+    if (chunks.pending || this.miscut) this.host.requestRepaint();
   }
 
   /** Asks where the pictures of the chunks about to be drawn are */
