@@ -406,11 +406,13 @@ vec2 screenOffset(vec2 at, vec2 ndc) {
 // A place hidden behind a rise of the ground may be drawn right at the pixel. The way to it over
 // the ground then goes up to the rise and back down on the screen, so what that way is longer than
 // the straight one counts too, twice, as the way is known by its halfway point alone. A little of
-// it is let pass, for the bumps of a ground in view
-float screenDistance(vec2 at, vec2 ndc) {
+// it is let pass, for the bumps of a ground in view. Past painted, where nothing is painted
+// either way, the straight one is enough
+float screenDistance(vec2 at, vec2 ndc, float painted) {
     vec2 there = screenOffset(at, ndc);
-    vec2 halfway = screenOffset(mix(v_tile, at, 0.5), ndc);
     float straight = length(there);
+    if (straight > painted) return straight;
+    vec2 halfway = screenOffset(mix(v_tile, at, 0.5), ndc);
     float detour = length(halfway) + length(there - halfway) - straight;
     return straight + 2.0 * max(0.0, detour - ${DRAPE_DETOUR_PX}.0);
 }
@@ -599,8 +601,9 @@ void main() {
         // the one it has
         float reach = ${DRAPE_MEASURED_WIDTHS}.0
             * (2.0 * halfWidth + u_selection_stroke_extra + 2.0);
-        if (minDist < reach) minDist = screenDistance(closest, ndc);
-        if (dashDist < reach) dashDist = screenDistance(closestDash, ndc);
+        float painted = halfWidth + u_selection_stroke_extra * 0.5 + 1.0;
+        if (minDist < reach) minDist = screenDistance(closest, ndc, painted);
+        if (dashDist < reach) dashDist = screenDistance(closestDash, ndc, painted);
         // The outline is drawn where its dashes are (the whole of it when it is solid)
         float strokeDist = dashed ? dashDist : minDist;
 
