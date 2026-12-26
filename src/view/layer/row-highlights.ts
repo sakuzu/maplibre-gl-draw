@@ -308,8 +308,12 @@ export function rowByte(
   return byte | (lit.numberOf(reader.refOf(group, row)) << ROW_STATE_HIGHLIGHT_SHIFT);
 }
 
-/** Whether two sets hold the same values */
-function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+/**
+ * Whether two sets hold the same values
+ *
+ * @internal
+ */
+export function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
   if (a.size !== b.size) return false;
   for (const value of a) if (!b.has(value)) return false;
   return true;

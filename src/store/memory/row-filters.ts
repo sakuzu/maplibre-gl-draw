@@ -139,12 +139,18 @@ interface KeptFilter {
  * @internal
  */
 export class RowFilters {
-  readonly #tables: Pick<FeatureTables, 'get' | 'getRowRef' | 'getRowId' | 'readValues'>;
+  readonly #tables: Pick<FeatureTables, 'get' | 'getRowRef' | 'readValues'>;
+  readonly #readDeleted: (refs: Int32Array) => Uint8Array | undefined;
   readonly #filters = new Map<string, KeptFilter>();
   #hidden: FilteredRows = new Map();
 
-  constructor(tables: Pick<FeatureTables, 'get' | 'getRowRef' | 'getRowId' | 'readValues'>) {
+  /** @param readDeleted - Whether each row is deleted (1), the rows being those of any layers */
+  constructor(
+    tables: Pick<FeatureTables, 'get' | 'getRowRef' | 'readValues'>,
+    readDeleted: (refs: Int32Array) => Uint8Array | undefined,
+  ) {
     this.#tables = tables;
+    this.#readDeleted = readDeleted;
   }
 
   /** The filter of a layer */
@@ -166,11 +172,8 @@ export class RowFilters {
 
   /** The references whose rows are there and that no filter hides */
   listShown(refs: Int32Array): Int32Array {
-    return refs.filter((ref) => {
-      if (this.#hides(ref)) return false;
-      const id = this.#tables.getRowId(ref);
-      return id !== undefined && this.#tables.getRowRef(id) === ref;
-    });
+    const deleted = this.#readDeleted(refs);
+    return refs.filter((ref, i) => !deleted?.[i] && !this.#hides(ref));
   }
 
   /** Sets the filter of a layer (throws what `isShown` throws, and keeps the one before) */

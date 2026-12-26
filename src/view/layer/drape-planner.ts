@@ -60,6 +60,7 @@ import {
   setDrapePaintedDatasets,
   setTerrainDrapeDebug,
 } from '../terrain/state.js';
+import { sameSet } from './row-highlights.js';
 
 /**
  * Whether an update of a layer changed only its opacity
@@ -334,6 +335,12 @@ export class DrapePlanner {
 
   /** Revision of the features and styles (advanced by a Store change; triggers re-binning) */
   private revision = 0;
+  /**
+   * What this client hid when it was last read: the IDs, copied since the Store writes its set in
+   * place, and the rows the filters hide, a map made anew on every change
+   */
+  private hidden: ReadonlySet<string> = new Set();
+  private filteredRows: ReturnType<DocumentAccess['listFilteredRows']> | null = null;
   /** Key of the conditions under which the elements were collected most recently */
   private collectKey = '';
   /** The set of elements collected most recently */
@@ -662,6 +669,7 @@ export class DrapePlanner {
   ): DrapeCollectResult {
     const { store, datasets: manager } = this.deps;
     const datasets = manager?.listInternal() ?? [];
+    this.followHidden();
     const key = [
       this.revision,
       this.deps.rowsRevision?.() ?? 0,
@@ -697,6 +705,17 @@ export class DrapePlanner {
       );
     }
     return collected;
+  }
+
+  /** Marks the elements stale when what this client hides changed: they hold only what is shown */
+  private followHidden(): void {
+    const { store } = this.deps;
+    const hidden = store.listHidden();
+    const filtered = store.listFilteredRows();
+    if (filtered === this.filteredRows && sameSet(hidden, this.hidden)) return;
+    this.filteredRows = filtered;
+    this.hidden = new Set(hidden);
+    this.invalidate();
   }
 
   /**

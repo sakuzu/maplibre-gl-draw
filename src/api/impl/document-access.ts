@@ -136,7 +136,7 @@ export function createDocumentAccess(
   const places = createPlaceReads(store, tables, counts, features, pending);
   const order = createOrderReads(store, tables, places, pending);
   const endKeys = createEndKeys(store, order);
-  const filters = new RowFilters(tables);
+  const filters = new RowFilters(tables, (refs) => places.readRowFields(refs, []).deleted);
   const shown = createShownRows(store, tables, counts, client, sets, places, pending, filters);
   const markers = createPointMarkers(store, tables, counts, places);
   const matching = createMatchingRows(store, tables, features, places, order);

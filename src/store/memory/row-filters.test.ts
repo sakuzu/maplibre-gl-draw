@@ -20,7 +20,6 @@ function tablesOf(refs: number[]) {
   return {
     get: () => ({ rowCount: refs.length, listRowRefs: () => Int32Array.from(refs) }),
     getRowRef: (id: string) => (refs.includes(Number(id)) ? Number(id) : undefined),
-    getRowId: (ref: number) => String(ref),
     readValues: (rows: Int32Array) => ({
       rows,
       fields: new Map([['properties:n', [...rows]]]),
@@ -31,7 +30,7 @@ function tablesOf(refs: number[]) {
 
 /** The bits a filter that hides some references makes */
 function bitsOf(refs: number[], hidden: number[]): ReadonlyMap<string, RowRefBits> {
-  const filters = new RowFilters(tablesOf(refs));
+  const filters = new RowFilters(tablesOf(refs), () => undefined);
   filters.set('L', { propertyKeys: ['n'], isShown: ([n]) => !hidden.includes(n as number) });
   return filters.hidden;
 }

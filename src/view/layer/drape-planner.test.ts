@@ -127,6 +127,9 @@ function tile(x: number): RenderableTerrainTile {
   return { x, y: 0, z: 12, tileID: `t${x}` };
 }
 
+const NONE_HIDDEN = new Set<string>();
+const NONE_FILTERED = new Map();
+
 function createPlanner(options: { timeSlicing?: boolean } = {}) {
   const terrain = new TerrainContext();
   const layer = { id: 'layer-1', opacity: 1 };
@@ -142,6 +145,8 @@ function createPlanner(options: { timeSlicing?: boolean } = {}) {
     store: {
       getLayerOrder: () => ['layer-1'],
       getLayer: (id: string) => (id === 'layer-1' ? layer : undefined),
+      listHidden: () => NONE_HIDDEN,
+      listFilteredRows: () => NONE_FILTERED,
     } as unknown as Store,
     drawn: { over: (feature) => feature },
     terrain,

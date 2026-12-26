@@ -18,7 +18,7 @@ import { createCountedInstance, rowWrites } from '../../test-utils.js';
 import { drapeRowsOf } from '../../view/layer/table-drape-rows.js';
 import type { DrawEvents } from '../events.js';
 import type { PluginContext } from '../extension/context.js';
-import type { FeatureInput, Layer } from '../model.js';
+import type { FeatureInput, FeatureValues, Layer } from '../model.js';
 import type { RowFilter } from '../row-filters.js';
 
 type Instance = ReturnType<typeof createCountedInstance>;
@@ -230,6 +230,7 @@ describe('set, get and remove', () => {
     const gone = ref('c');
     draw.features.delete('c');
     expect([...draw.rowFilters.listShown(Int32Array.of(gone))]).toEqual([]);
+    expect([...draw.rowFilters.listShown(Int32Array.of(-1, 1_000_000))]).toEqual([]);
   });
 });
 
@@ -481,6 +482,61 @@ describe('the changes of the document', () => {
     it.draw.layers.create({ id: 'L', name: 'L' });
     it.draw.features.create(point('a', 0, 'x'));
     expect(hiddenOf(it)).toEqual([]);
+  });
+
+  it('tells no event for a layer deleted in parts', async () => {
+    const it = made();
+    const count = 50;
+    it.draw.features.createMany(
+      Array.from({ length: count }, (_, i) => point(`p${i}`, i / count, 'x')),
+    );
+    it.draw.rowFilters.set('L', hidesX().filter);
+    it.events.length = 0;
+    // The clock goes on by more than a part takes at every reading, so that each part is small
+    let clock = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => {
+      clock += 100;
+      return clock;
+    });
+    let partsWithLayer = 0;
+    const stop = it.store.subscribe(() => {
+      if (it.store.getLayer('L')) partsWithLayer++;
+    });
+    await it.draw.layers.delete('L');
+    stop();
+    expect(partsWithLayer).toBeGreaterThan(0);
+    expect(it.draw.layers.has('L')).toBe(false);
+    expect(it.draw.rowFilters.get('L')).toBeUndefined();
+    expect(it.events).toEqual([]);
+  });
+
+  it('asks about the rows a restore of the instance brings back', async () => {
+    const it = made();
+    it.draw.rowFilters.set('L', hidesX().filter);
+    const values: FeatureValues[] = [];
+    const stop = it.draw.document.subscribe(
+      (change) => {
+        if (change.previousValues) values.push(change.previousValues);
+      },
+      { previousValues: true },
+    );
+    await it.draw.features.deleteMany(['a', 'b']);
+    stop();
+    expect(hiddenOf(it)).toEqual([]);
+    await it.draw.features.restore(values);
+    expect(it.draw.features.has('a')).toBe(true);
+    expect(it.draw.features.has('b')).toBe(true);
+    expect(hiddenOf(it)).toEqual(['a']);
+  });
+
+  it('asks the filter of the layer a row moved to, when both layers have one', () => {
+    const it = made();
+    it.draw.rowFilters.set('L', hidesX().filter);
+    it.draw.rowFilters.set('M', { propertyKeys: ['kind'], isShown: ([kind]) => kind !== 'y' });
+    it.draw.features.moveMany(['a', 'b'], { layerId: 'M' });
+    expect(hiddenOf(it)).toEqual(['b']);
+    it.draw.features.moveMany(['a', 'b'], { layerId: 'L' });
+    expect(hiddenOf(it)).toEqual(['a']);
   });
 
   it('asks about every row again when the whole document is replaced', () => {

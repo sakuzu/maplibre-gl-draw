@@ -263,6 +263,33 @@ describe('the rows on a frame the drape paints', () => {
     expect(draws.map((draw) => [draw.kind, draw.from, draw.to])).toEqual([['rows', 0, 600]]);
   });
 
+  it('are collected again when this client hides rows or shows them', () => {
+    const instance = instanceOf();
+    const made = instance.draw.features.createMany(shapes(600) as never) as Array<{
+      id: string;
+      layerId: string;
+    }>;
+    settle(instance);
+    const painted = (): number => {
+      settle(instance);
+      expect(drapeUsed(instance)).toBe(true);
+      return getTerrainDrapeDebug(instance.engine.customLayer.getTerrainContext()).featureCount;
+    };
+    const all = painted();
+    expect(all).toBe(400);
+    const { rowFilters, hidden } = instance.draw;
+    rowFilters.set(made[0].layerId, { propertyKeys: [], isShown: () => false });
+    // The drape has nothing to paint
+    settle(instance);
+    expect(drapeUsed(instance)).toBe(false);
+    rowFilters.remove(made[0].layerId);
+    expect(painted()).toBe(all);
+    hidden.addMany([made[1].id, made[2].id]);
+    expect(painted()).toBe(all - 2);
+    hidden.clear();
+    expect(painted()).toBe(all);
+  });
+
   it('draw no point one at a time, and make no feature, in a frame', () => {
     const instance = instanceOf();
     instance.draw.features.createMany(shapes(600) as never);
