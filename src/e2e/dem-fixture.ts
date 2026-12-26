@@ -8,7 +8,8 @@
  * protocol registered with maplibre, and each tile is drawn with the terrarium encoding into an
  * OffscreenCanvas and handed over as a PNG. The surface is a steep peak on a tilted plane, so
  * reading the DEM half a pixel off moves the elevation by meters, not by rounding. A flat
- * surface at 0 m is there too, for what must look the same with the terrain as without it.
+ * surface at 0 m is there too, for what must look the same with the terrain as without it, and
+ * a rough one, for what the fine relief of real elevation tiles must not disturb.
  *
  * It runs in the page (it is bundled into `page-entry.ts`).
  */
@@ -23,6 +24,9 @@ export const TEST_DEM_SOURCE = 'e2e-dem';
 
 /** The deepest zoom of the elevation tiles */
 const DEM_MAX_ZOOM = 12;
+
+/** The deepest zoom of the elevation tiles of the rough terrain (as fine as real ones get) */
+const ROUGH_DEM_MAX_ZOOM = 16;
 
 /** The side of an elevation tile in pixels */
 const DEM_TILE_SIZE = 256;
@@ -49,6 +53,21 @@ export function testElevation(lng: number, lat: number): number {
   return 1000 + peak + 200 * dx + ridges;
 }
 
+/**
+ * The elevation of the rough terrain in meters
+ *
+ * Low hills a kilometer or two apart, and on them a height of its own, within a meter, for
+ * every pixel of the deepest tiles (about 2 m on the ground). `x` and `y` are in those pixels.
+ */
+function roughElevation(x: number, y: number): number {
+  const hills = 60 * Math.sin(x / 125) + 60 * Math.sin(y / 110);
+  const random = Math.sin(Math.floor(x) * 12.9898 + Math.floor(y) * 78.233) * 43758.5453;
+  return 500 + hills + (random - Math.floor(random) - 0.5);
+}
+
+/** The surfaces the elevation tiles are of */
+type Surface = 'peak' | 'flat' | 'rough';
+
 /** The longitude and latitude of a point of a tile (fractions of the tile) */
 function tilePointToLngLat(z: number, x: number, y: number, fx: number, fy: number): number[] {
   const n = 2 ** z;
@@ -61,16 +80,24 @@ function tilePointToLngLat(z: number, x: number, y: number, fx: number, fy: numb
 /**
  * One elevation tile as a terrarium PNG
  *
- * @param flat Whether the tile is of the flat terrain (0 m everywhere) instead of the peak
+ * @param surface The peak, the flat terrain (0 m everywhere) or the rough one
  */
-async function renderTile(z: number, x: number, y: number, flat: boolean): Promise<ArrayBuffer> {
+async function renderTile(z: number, x: number, y: number, surface: Surface): Promise<ArrayBuffer> {
   const size = DEM_TILE_SIZE;
+  const elevationAt = (i: number, j: number): number => {
+    if (surface === 'flat') return 0;
+    if (surface === 'rough') {
+      const scale = 2 ** (ROUGH_DEM_MAX_ZOOM - z);
+      return roughElevation((x * size + i + 0.5) * scale, (y * size + j + 0.5) * scale);
+    }
+    const [lng, lat] = tilePointToLngLat(z, x, y, (i + 0.5) / size, (j + 0.5) / size);
+    return testElevation(lng, lat);
+  };
   const pixels = new Uint8ClampedArray(size * size * 4);
   for (let j = 0; j < size; j++) {
     for (let i = 0; i < size; i++) {
       // A DEM pixel describes the cell centred on it
-      const [lng, lat] = tilePointToLngLat(z, x, y, (i + 0.5) / size, (j + 0.5) / size);
-      const v = (flat ? 0 : testElevation(lng, lat)) + 32768;
+      const v = elevationAt(i, j) + 32768;
       const o = (j * size + i) * 4;
       pixels[o] = Math.floor(v / 256);
       pixels[o + 1] = Math.floor(v) % 256;
@@ -89,10 +116,10 @@ async function renderTile(z: number, x: number, y: number, flat: boolean): Promi
 /** Registers the protocol of the elevation tiles (once per page) */
 export function installTestDem(maplibregl: typeof MapLibre): void {
   maplibregl.addProtocol(PROTOCOL, async (params) => {
-    const match = /^e2e-dem:\/\/(flat\/)?(\d+)\/(\d+)\/(\d+)$/.exec(params.url);
+    const match = /^e2e-dem:\/\/(?:(flat|rough)\/)?(\d+)\/(\d+)\/(\d+)$/.exec(params.url);
     if (!match) throw new Error(`unexpected elevation tile ${params.url}`);
     const [z, x, y] = match.slice(2).map(Number);
-    return { data: await renderTile(z, x, y, match[1] !== undefined) };
+    return { data: await renderTile(z, x, y, (match[1] as Surface | undefined) ?? 'peak') };
   });
 }
 
@@ -103,6 +130,11 @@ export interface TestTerrainOptions {
    * terrain (the widths of the lines)
    */
   flat?: boolean;
+  /**
+   * Low hills with a fine relief on them, read from tiles as deep as zoom 16, for what is drawn
+   * at a high zoom
+   */
+  rough?: boolean;
 }
 
 /**
@@ -115,11 +147,12 @@ export async function addTestTerrain(
   exaggeration: number,
   options: TestTerrainOptions = {},
 ): Promise<void> {
+  const surface = options.flat ? 'flat/' : options.rough ? 'rough/' : '';
   map.addSource(TEST_DEM_SOURCE, {
     type: 'raster-dem',
-    tiles: [`${PROTOCOL}://${options.flat ? 'flat/' : ''}{z}/{x}/{y}`],
+    tiles: [`${PROTOCOL}://${surface}{z}/{x}/{y}`],
     tileSize: DEM_TILE_SIZE,
-    maxzoom: DEM_MAX_ZOOM,
+    maxzoom: options.rough ? ROUGH_DEM_MAX_ZOOM : DEM_MAX_ZOOM,
     encoding: 'terrarium',
   });
   map.setTerrain({ source: TEST_DEM_SOURCE, exaggeration });

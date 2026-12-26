@@ -193,6 +193,16 @@ export interface DrapeTileDraw {
  */
 export const DRAPE_LIFT_RATIO = 1 / 2_500;
 
+/**
+ * How far from a vertex the slope of the ground is taken, to each side (in cells of the mesh)
+ *
+ * The width of a line is measured on the screen, so it follows the slope of the ground. Taken
+ * from the triangle under the pixel, the slope jumps from triangle to triangle, and on a ground
+ * with fine relief the edges of a line come out torn. Over a few cells the fine relief evens out,
+ * while a hillside is still followed.
+ */
+const DRAPE_SLOPE_CELLS = 4;
+
 const VERTEX_SOURCE = (prelude: string, define: string): string => `#version 300 es
 ${prelude}
 ${define}
@@ -200,9 +210,24 @@ layout(location = 0) in vec2 a_pos;
 // A very slight lift from the ground surface (meters), in order to win against the
 // terrain surface in depth
 uniform float u_drape_lift_m;
+// How far to each side the slope of the ground is taken (in tile coordinates)
+uniform float u_slope_reach;
 out vec2 v_tile;
+// How the clip coordinates (x, y, w) change along the two axes of the tile, per side of the tile
+out vec3 v_clip_du;
+out vec3 v_clip_dv;
 ${TERRAIN_SAMPLE_GLSL}
 ${EDGE_CONSTRAIN_GLSL}
+
+// The change of the clip coordinates (x, y, w) along an axis of the tile, over the ground around
+// the vertex (kept inside the tile, whose DEM ends there)
+vec3 clipSlope(vec2 along) {
+    vec2 a = max(a_pos - along * u_slope_reach, vec2(0.0));
+    vec2 b = min(a_pos + along * u_slope_reach, vec2(${TILE_EXTENT}.0));
+    vec4 ca = projectTileWithElevation(a, drape_get_elevation(a));
+    vec4 cb = projectTileWithElevation(b, drape_get_elevation(b));
+    return (cb - ca).xyw * (${TILE_EXTENT}.0 / dot(b - a, along));
+}
 
 void main() {
     // A boundary vertex is constrained to the coarser side's polyline only when the
@@ -213,6 +238,8 @@ void main() {
     // closed only in the form where adjacent tiles share the same polyline.
     gl_Position = projectTileWithElevation(a_pos, ele + u_drape_lift_m);
     v_tile = a_pos / ${TILE_EXTENT}.0;
+    v_clip_du = clipSlope(vec2(1.0, 0.0));
+    v_clip_dv = clipSlope(vec2(0.0, 1.0));
 }`;
 
 /**
@@ -225,7 +252,11 @@ precision highp int;
 precision highp sampler2D;
 
 in vec2 v_tile;
+in vec3 v_clip_du;
+in vec3 v_clip_dv;
 
+// The size of the drawing buffer (pixels)
+uniform vec2 u_viewport;
 uniform sampler2D u_edge_tex;
 uniform sampler2D u_run_tex;
 uniform sampler2D u_cell_tex;
@@ -347,22 +378,15 @@ vec4 over(vec4 below, vec3 rgb, float a) {
 void main() {
     vec2 p = v_tile;
 
-    // The inverse Jacobian, mapping a displacement in tile-local coordinates to a
-    // displacement in screen pixels. The derivatives are taken before entering a
-    // branch (under uniform control flow).
-    vec2 dpdx = dFdx(p);
-    vec2 dpdy = dFdy(p);
-    float det = dpdx.x * dpdy.y - dpdy.x * dpdx.y;
-    mat2 jacobianInverse;
-    if (abs(det) < 1e-24) {
-        // When the derivatives vanish, for instance on a surface seen exactly edge
-        // on, the matrix cannot be built. An isotropic approximation stands in for
-        // it (discarding would leave that pixel unpainted)
-        float s = max(max(length(dpdx), length(dpdy)), 1e-12);
-        jacobianInverse = mat2(1.0 / s, 0.0, 0.0, 1.0 / s);
-    } else {
-        jacobianInverse = mat2(dpdy.y, -dpdx.y, -dpdy.x, dpdx.x) / det;
-    }
+    // The Jacobian, mapping a displacement in tile-local coordinates to a displacement in
+    // screen pixels. It comes from the slope of the ground around the pixel (interpolated from
+    // the vertices), not from the derivatives of v_tile: those are of one triangle of the mesh
+    // and jump at its edges, where the width of a line would jump with them
+    vec2 ndc = gl_FragCoord.xy / u_viewport * 2.0 - 1.0;
+    vec2 pixelsPerClip = 0.5 * u_viewport * gl_FragCoord.w;
+    mat2 jacobian = mat2(
+        (v_clip_du.xy - ndc * v_clip_du.z) * pixelsPerClip,
+        (v_clip_dv.xy - ndc * v_clip_dv.z) * pixelsPerClip);
 
     ivec2 cell = ivec2(clamp(floor(p * u_cells), vec2(0.0), vec2(u_cells - 1.0)));
     int cellIndex = u_cell_base + cell.y * int(u_cells) + cell.x;
@@ -457,8 +481,8 @@ void main() {
             // around the pixel first. The closest point found on the ground and mapped
             // afterwards is not the closest one on the screen where the ground is seen
             // at a slant, and the line came out thinner between its vertices than at them
-            vec2 sa = jacobianInverse * (a - p);
-            vec2 sb = jacobianInverse * (b - p);
+            vec2 sa = jacobian * (a - p);
+            vec2 sb = jacobian * (b - p);
             if (wantsEdges) minDist = min(minDist, length(closestVector(sa, sb)));
             if (wantsDashes) {
                 int at = edgeStart + e;
@@ -648,6 +672,8 @@ export class DrapeRenderer {
       'u_shade_strength',
       'u_tile_meters',
       'u_drape_lift_m',
+      'u_slope_reach',
+      'u_viewport',
       'u_selection_color',
       'u_selection_stroke_extra',
       'u_paint_range',
@@ -804,6 +830,12 @@ export class DrapeRenderer {
     }
     if (set.u_light_dir) {
       gl.uniform3f(set.u_light_dir, light.direction[0], light.direction[1], light.direction[2]);
+    }
+    if (set.u_slope_reach) {
+      gl.uniform1f(set.u_slope_reach, (TILE_EXTENT / mesh.meshSize) * DRAPE_SLOPE_CELLS);
+    }
+    if (set.u_viewport) {
+      gl.uniform2f(set.u_viewport, gl.drawingBufferWidth, gl.drawingBufferHeight);
     }
     if (set.u_shade_strength) gl.uniform1f(set.u_shade_strength, light.strength);
     if (set.u_tile_meters) gl.uniform1f(set.u_tile_meters, draw.groundMeters);
