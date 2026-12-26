@@ -50,8 +50,9 @@ draw.features.create({
 - A refused write does not throw: the methods that return what they wrote
   (`create`, `update`, `union` and the rest) return `null`, those that
   return a boolean (`features.delete`, `move`, `reorder`) return `false`,
-  and those that return a promise (`document.load`, `deleteMany`,
-  `layers.delete`, `selection.delete` and the other bulk edits) resolve to
+  and those that return a promise (`document.load`,
+  `features.deleteMany`, `layers.delete`, `layers.deleteMany`,
+  `selection.delete` and the other bulk edits) resolve to
   `null`
 - A wrong argument still throws a `DrawError`, read-only or not
 - It covers every path: the API, the drawing modes, the keyboard,

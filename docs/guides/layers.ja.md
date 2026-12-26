@@ -93,8 +93,9 @@ Delete キー) は、少なくとも 1 つのレイヤーを残します。
 2. レイヤーの中では、`layers.listItemIds` (地物とグループ)
 3. グループの中では、`groups.listFeatureIds`
 
-`features.list()` は、地物をこの順に奥から、10,000 件まで返します。
-`features.iterate()` では、いくつでも順に読めます。
+`features.list()` は、すべての地物をこの順に奥から返します。10,000 件を
+超えると `tooManyItems` を投げるので、多いときは `features.iterate()` で
+順に読んでください。
 `layers.reorder` はすべてのレイヤーの ID を奥から並べて受け取り
 (重なりの順のほかの項目も置けます。後で述べます)、
 `features.move` と `groups.move` が地物とグループを置きます。`index` を

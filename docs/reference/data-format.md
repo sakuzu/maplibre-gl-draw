@@ -95,7 +95,7 @@ function orderedFeatures(doc: DrawDocument): DocumentFeature[] {
 ```
 
 `draw.features.list()` and `draw.features.iterate()` give the features in
-the same order (`list` up to 10,000 of them). In an instance `items` and
+the same order (`list` throws above 10,000 of them). In an instance `items` and
 `featureIds` are read with `layers.listItemIds` and
 `groups.listFeatureIds`, and changed with `features.move` and
 `groups.move`. How grouping and

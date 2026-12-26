@@ -52,8 +52,9 @@ draw.features.create({
 - 断った書き込みは例外を投げません。書いたものを返すメソッド
   (`create`、`update`、`union` など) は `null` を、真偽値を返す
   メソッド (`features.delete`、`move`、`reorder`) は `false` を返し
-  ます。Promise を返すメソッド (`document.load`、`deleteMany`、
-  `layers.delete`、`selection.delete` とほかのまとめての編集) は `null`
+  ます。Promise を返すメソッド (`document.load`、
+  `features.deleteMany`、`layers.delete`、`layers.deleteMany`、
+  `selection.delete` とほかのまとめての編集) は `null`
   で解決します
 - 引数の誤りは、読み取り専用かどうかにかかわらず `DrawError` を投げます
 - すべての経路に効きます。API、描画モード、キーボード、形状

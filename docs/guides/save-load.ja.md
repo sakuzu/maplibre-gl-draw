@@ -647,22 +647,28 @@ true を返します。その中で動けず、終わるのを待ちたい処理
 
 <!-- docs-check:
 declare function sendToServer(change: unknown): void;
-type IdSet = import('@sakuzu/maplibre-gl-draw').IdSet;
 -->
 
 ```ts
-draw.on('document.changed', ({ features, layers, groups }) => {
+draw.on('document.changed', ({ features, ...rest }) => {
   // 地物は ID の集まりで届き、そのままでは JSON にならないので、中身を読む
-  const read = (ids: IdSet) => [...ids.iterate()].map((id) => draw.features.get(id));
+  const { created, updated, moved, deleted } = features;
+  const ids = new Set([created, updated, moved].flatMap((set) => [...set.iterate()]));
   sendToServer({
-    written: [...read(features.created), ...read(features.updated)],
-    moved: read(features.moved),
-    deleted: [...features.deleted.iterate()],
-    layers,
-    groups,
+    ...rest, // reset, layers, groups, metadata, files, source ...
+    deleted: [...deleted.iterate()],
+    written: [...ids].map((id) => ({
+      feature: draw.features.get(id),
+      position: draw.features.getPosition(id),
+    })),
   });
 });
 ```
+
+受け取るサーバーは、`reset` が true なら先に自分の複製を空にし、削除を
+書き込みより先に当てはめてください。文書を置き換える読み込みでは、同じ ID が
+両方に入ることがあります。`files` が持つ `Blob` も JSON にはならないので、
+別に送ってください。
 
 `draw.document.subscribe(listener)` も同じ `DocumentChange` を届けます。
 オプション `previousValues` を付けると、地物の変更前の値も届きます。

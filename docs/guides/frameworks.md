@@ -179,8 +179,8 @@ const stops = [
 for (const stop of stops) stop();
 ```
 
-`document.changed` arrives once per transaction, so loading a file of
-thousands of features updates the state once. In React the assignments
+`document.changed` arrives once per transaction, however many features it
+writes; a load of many features comes in a few parts. In React the assignments
 become calls of the setters of `useState`, in Svelte assignments to
 `$state` variables, and in Vue assignments to a `ref`.
 

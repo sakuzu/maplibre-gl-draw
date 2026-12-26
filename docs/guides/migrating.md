@@ -165,15 +165,19 @@ the features and not the features:
 | `editing` | the event `editingFeatures.changed` |
 | `mode` | the event `mode.changed` |
 
-Read a feature created or updated with `features.get`. A `DocumentChange`
-can no longer be given to `JSON.stringify` or `postMessage`, where its
-sets come out empty or are refused: read the sets first (see
-[A store of your own](save-load.md#a-store-of-your-own)). To put back
-what a change did, subscribe with `draw.document.subscribe` and the option
+Read a feature created or updated with `features.get`. A
+`DocumentChange` can no longer be given to `JSON.stringify` or
+`postMessage`, where its sets come out empty or are refused: read the
+sets first (see [A store of your
+own](save-load.md#a-store-of-your-own)). To put back what a change did,
+subscribe with `draw.document.subscribe` and the option
 `previousValues`, and call `features.restore([change.previousValues])`,
 with the values of every change of an edit in parts. `previousValues` is
-there only when the change wrote features. The events `feature.updated` and `feature.deleted`
-still carry the feature as it was, one event per feature.
+there only when the change wrote features. `restore` writes back
+features and the groups deleted with them, not layers nor metadata: when
+a layer was deleted, create it again first, from `change.layers`. The
+events `feature.updated` and `feature.deleted` still carry the feature
+as it was, one event per feature.
 
 - `feature.updated` has no `intermediate` any more. A drag writes nothing
   until it is let go of; `drag.changed` tells what it shows meanwhile
@@ -236,6 +240,15 @@ const store: Store = {
     metadata.title === '' ? false : base.setMetadata(metadata),
 };
 const draw = createDraw(map, { store });
+```
+
+### The standard UI
+
+The version of `@sakuzu/maplibre-gl-draw-ui` for core 3.0 is 2.0. Update
+the two packages together:
+
+```sh
+npm install @sakuzu/maplibre-gl-draw@^3.0.0 @sakuzu/maplibre-gl-draw-ui@^2.0.0
 ```
 
 ### Points drawn outside a dataset
@@ -359,8 +372,8 @@ working without a word.
 
 These sections move an application or an extension of 1.0 to 3.0. The
 [migration table](../../CHANGELOG.md#migration-table) of 2.0.0 in the
-change log lists every name of 1.0 with its name in 2.0; the few that
-changed again are under [Names](#names).
+change log lists every name of 1.0 with its name in 2.0; what changed
+again is in [From 2.x to 3.0](#from-2x-to-30).
 
 In 1.0 the instance had 81 methods side by side, named in several
 styles, and each kind of extension was registered its own way. 2.0
@@ -385,7 +398,8 @@ resources:
   `createMany`, `update`, `updateMany`, `delete` and `deleteMany`. A
   collection of things added and removed (datasets, hidden items,
   extensions) has `get`, `list`, `count`, `has`, `add`, `addMany`,
-  `remove` and `removeMany`
+  `remove` and `removeMany`; `draw.hidden` holds IDs alone, and has no
+  `get`
 - The single resources are singular: `draw.selection`,
   `draw.vertexSelection`, `draw.metadata`, `draw.options` and
   `draw.document`
@@ -406,7 +420,8 @@ Four rules hold everywhere:
   bulk edits are written in parts and return a promise
 - A wrong argument (an unknown ID, an input of the wrong shape) throws
   a `DrawError` with a `code` (`notFound`, `alreadyExists`,
-  `invalidInput`, `unsupportedFormat`, `invalidState`). A write
+  `invalidInput`, `unsupportedFormat`, `invalidState`, `tooManyItems`).
+  The bulk edits count an unknown ID instead. A write
   refused because of the state (read-only, a lock) returns `null` or
   `false`. In both cases nothing changes
 - Events are named `resource.pastParticiple`: `feature.created`,
@@ -695,8 +710,8 @@ draw.options.update({ snapping: { enabled: false } });
 draw.options.update({ rendering: { renderScale: 0.5 } });
 ```
 
-Every option but `defaultMode`, `store`, `initDefaultLayer` and
-`generateId` can change at run time through `draw.options`. The default
+Every option but `defaultMode`, `store`, `initDefaultLayer`, `generateId`
+and `acceptsId` can change at run time through `draw.options`. The default
 styles are keyed `point`, `line`, `polygon`, `circle` and `image`, with
 the keys of `FeatureStyle`, and every color is a CSS color string. The look of the
 shape being drawn is `previewStyle` (`style.tentative` in 1.0), and the
@@ -1051,5 +1066,5 @@ through the API as well.
 The select mode does the jobs of `simple_select` and `direct_select`:
 the vertices of a selected feature can be dragged there. A feature
 needs no `mode` property; its type decides. There is no built-in undo:
-the events carry the previous state of every change (see
-[save and load](save-load.md)).
+`draw.document.subscribe` gives the state before each change, and
+`features.restore` writes it back (see [save and load](save-load.md)).

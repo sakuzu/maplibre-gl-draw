@@ -164,7 +164,8 @@ draw.on('document.changed', ({ features, source }) => {
 });
 ```
 
-`updated` の各項目には、`feature` と変わる前の `previous` が入ります。
+`created`、`updated`、`deleted`、`moved` は、地物の ID の集まりです。地物は
+`draw.features.get(id)` で読みます。
 `source` は変更の出どころを表し、たとえば利用者の編集と API の呼び出し
 なら `'local'`、GeoJSON の読み込みなら `'load'` です。同じイベントで、
 レイヤー、グループ、文書の題の変更も届きます。

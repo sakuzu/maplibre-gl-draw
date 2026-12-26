@@ -166,7 +166,8 @@ draw.on('document.changed', ({ features, source }) => {
 });
 ```
 
-Each entry of `updated` holds the `feature` and its `previous` state.
+`created`, `updated`, `deleted` and `moved` are sets of the IDs of the
+features; read a feature with `draw.features.get(id)`.
 `source` says where the change came from, for example `'local'` for the
 user's edits and calls of the API, and `'load'` for a GeoJSON load.
 The same event covers layers, groups and the title of the document.

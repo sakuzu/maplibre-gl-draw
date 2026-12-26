@@ -177,7 +177,9 @@ ID を持ちます。
 `previousValues` を付けて購読し、
 `features.restore([change.previousValues])` を呼びます。部分に分かれた
 編集では、すべての変更の値を渡してください。`previousValues` は、地物を
-書いた変更にだけあります。
+書いた変更にだけあります。`restore` が戻すのは、地物と、一緒に削除された
+グループです。レイヤーとメタデータは戻しません。レイヤーを削除した変更では、
+先に `change.layers` からレイヤーを作り直してください。
 `feature.updated` と `feature.deleted` は、今までどおり、地物ごとに前の
 地物を届けます。
 
@@ -240,6 +242,15 @@ const store: Store = {
     metadata.title === '' ? false : base.setMetadata(metadata),
 };
 const draw = createDraw(map, { store });
+```
+
+### 標準の UI
+
+core 3.0 に合う `@sakuzu/maplibre-gl-draw-ui` の版は 2.0 です。2 つの
+パッケージを一緒に更新してください。
+
+```sh
+npm install @sakuzu/maplibre-gl-draw@^3.0.0 @sakuzu/maplibre-gl-draw-ui@^2.0.0
 ```
 
 ### データセットの外で描く点
@@ -365,7 +376,7 @@ const draw = createDraw(map, { store });
 ここからの節では、1.0 のアプリケーションと拡張を 3.0 へ移します。変更
 履歴の 2.0.0 にある [移行の表](../../CHANGELOG.md#migration-table) が、
 1.0 のすべての名前を 2.0 の名前に対応させています。その後でもう一度
-変わった少しの名前は、[名前](#名前) にあります。
+変わったことは、[2.x から 3.0 へ](#2x-から-30-へ) にあります。
 
 1.0 のインスタンスには 81 のメソッドが平らに並び、名前の付け方も
 いくつかの流儀が混ざっていて、拡張は種類ごとに違う作法で登録して
@@ -390,7 +401,8 @@ GeoJSON の書き出しにもそのまま出ます。1.0 の名前はすべて�
   `createMany`、`update`、`updateMany`、`delete`、`deleteMany` を
   持ちます。付け外しするコレクション (データセット、非表示、拡張)
   は `get`、`list`、`count`、`has`、`add`、`addMany`、`remove`、
-  `removeMany` を持ちます
+  `removeMany` を持ちます。`draw.hidden` は ID だけを持つので、`get` は
+  ありません
 - 1 つしかない資源は単数形です。`draw.selection`、
   `draw.vertexSelection`、`draw.metadata`、`draw.options`、
   `draw.document` です
@@ -413,7 +425,8 @@ GeoJSON の書き出しにもそのまま出ます。1.0 の名前はすべて�
   ほかのまとめての編集は、部分に分けて書き、Promise を返します
 - 引数の誤り (無い ID、形の合わない入力) は、`code` (`notFound`、
   `alreadyExists`、`invalidInput`、`unsupportedFormat`、
-  `invalidState`) を持つ `DrawError` を投げます。状態のために拒む
+  `invalidState`、`tooManyItems`) を持つ `DrawError` を投げます。ただし、
+  まとめての編集は無い ID を数えるだけです。状態のために拒む
   書き込み (読み取り専用、ロック) は `null` か `false` を返します。
   どちらのときも何も変わりません
 - イベントの名前は `資源.過去分詞` の形です。`feature.created`、
@@ -705,8 +718,8 @@ draw.options.update({ snapping: { enabled: false } });
 draw.options.update({ rendering: { renderScale: 0.5 } });
 ```
 
-`defaultMode`、`store`、`initDefaultLayer`、`generateId` 以外の設定は、
-実行中に `draw.options` で変えられます。既定の見た目の鍵は `point`、
+`defaultMode`、`store`、`initDefaultLayer`、`generateId`、`acceptsId`
+以外の設定は、実行中に `draw.options` で変えられます。既定の見た目の鍵は `point`、
 `line`、`polygon`、`circle`、`image` で、中身は `FeatureStyle` の鍵です。
 色はすべて CSS の色の文字列です。描いている途中の形の見た目は
 `previewStyle` (1.0 の `style.tentative`)、範囲選択の枠の見た目は
@@ -1066,5 +1079,6 @@ API で行った書き込みでも発火します。
 選択モードは `simple_select` と `direct_select` の両方の役目を
 果たします。選んだ地物の頂点は、選択モードのままドラッグできます。
 地物に `mode` のプロパティーは要らず、地物の型が決めます。組み込みの
-取り消しはありません。イベントがすべての変化の前の状態を運びます
+取り消しはありません。`draw.document.subscribe` が変更ごとに前の状態を
+届け、`features.restore` がそれを書き戻します
 ([保存と読み込み](save-load.ja.md) を参照)。

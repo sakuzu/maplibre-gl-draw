@@ -188,8 +188,8 @@ const stops = [
 for (const stop of stops) stop();
 ```
 
-`document.changed` は取引ごとに 1 回届くので、数千の地物を持つ
-ファイルを読み込んでも、状態の更新は 1 回で済みます。React では
+`document.changed` は、書いた地物の数によらず、取引ごとに 1 回届きます。
+多くの地物の読み込みは、いくつかの部分に分かれて届きます。React では
 代入が `useState` の setter の呼び出しに、Svelte では `$state` の
 変数への代入に、Vue では `ref` への代入になります。
 

@@ -660,22 +660,28 @@ of the instance is often enough:
 
 <!-- docs-check:
 declare function sendToServer(change: unknown): void;
-type IdSet = import('@sakuzu/maplibre-gl-draw').IdSet;
 -->
 
 ```ts
-draw.on('document.changed', ({ features, layers, groups }) => {
+draw.on('document.changed', ({ features, ...rest }) => {
   // The features come as sets of IDs, which JSON does not hold: read them
-  const read = (ids: IdSet) => [...ids.iterate()].map((id) => draw.features.get(id));
+  const { created, updated, moved, deleted } = features;
+  const ids = new Set([created, updated, moved].flatMap((set) => [...set.iterate()]));
   sendToServer({
-    written: [...read(features.created), ...read(features.updated)],
-    moved: read(features.moved),
-    deleted: [...features.deleted.iterate()],
-    layers,
-    groups,
+    ...rest, // reset, layers, groups, metadata, files, source ...
+    deleted: [...deleted.iterate()],
+    written: [...ids].map((id) => ({
+      feature: draw.features.get(id),
+      position: draw.features.getPosition(id),
+    })),
   });
 });
 ```
+
+A server that applies it empties its copy first when `reset` is true, and
+deletes before it writes: a load that replaces the document can name an ID
+in both. The `files` hold `Blob`s, which JSON does not hold either: send
+them apart.
 
 `draw.document.subscribe(listener)` delivers the same `DocumentChange`,
 and with the option `previousValues` also what the features were before.

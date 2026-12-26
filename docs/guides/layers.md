@@ -94,8 +94,9 @@ The front is at the end of every list:
 2. inside a layer, `layers.listItemIds` (features and groups)
 3. inside a group, `groups.listFeatureIds`
 
-`features.list()` returns the features in this order, from the back, up to
-10,000 of them; `features.iterate()` goes through any number.
+`features.list()` returns the features in this order, from the back, and
+throws `tooManyItems` when there are more than 10,000;
+`features.iterate()` goes through any number.
 `layers.reorder` takes the IDs of every layer from the back (and may
 place other entries of the stacking order, below), and
 `features.move` and `groups.move` place features and groups. Without an
