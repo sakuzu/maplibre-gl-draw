@@ -414,6 +414,21 @@ for (const size of [20, FEATURES_KEPT + 100]) {
       instance.draw.hidden.add(layerId);
       expect(boxOf(instance, 'a')).toBeNull();
     });
+
+    it('leaves out the rows the filter of their layer hides, and takes them in again', () => {
+      const { instance, ids, bottom, full, above } = made();
+      const { draw } = instance;
+      draw.features.updateMany(bottom.map((id) => ({ id, patch: { properties: { kind: 'x' } } })));
+      const layerId = draw.features.get(ids[0])?.layerId as string;
+      expectBox(boxOf(instance, 'a'), full);
+      draw.rowFilters.set(layerId, {
+        propertyKeys: ['kind'],
+        isShown: ([kind]) => kind !== 'x',
+      });
+      expectBox(boxOf(instance, 'a'), above);
+      draw.rowFilters.remove(layerId);
+      expectBox(boxOf(instance, 'a'), full);
+    });
   });
 }
 
@@ -736,6 +751,7 @@ describe('the rows of the sets read again after features are deleted', () => {
     instance.draw.features.delete(ids[4]);
     const local = {
       listHidden: () => [] as string[],
+      listFilteredRows: store.listFilteredRows,
       getLayer: store.getLayer,
       getGroup: store.getGroup,
       getSelection: () => ({ type: 'feature' as const, ids: selected }),

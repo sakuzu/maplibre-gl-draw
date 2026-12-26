@@ -217,7 +217,8 @@ interaction lock ([Read-only](read-only.md)).
 
 `visible: false` on a feature, a group or a layer hides it for everyone
 who shares the document; it is saved and written out. To hide something on
-this client only, use `draw.hidden.add(id)` ([Read-only](read-only.md)).
+this client only, use `draw.hidden.add(id)`, or `draw.rowFilters` to hide
+the features of a layer by their properties ([Read-only](read-only.md)).
 Hidden features are not drawn, hit-tested, snapped to or used by the
 geometry operations, and they cannot be selected.
 

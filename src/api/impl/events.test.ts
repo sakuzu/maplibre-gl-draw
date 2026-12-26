@@ -51,6 +51,7 @@ const ALL_EVENTS: ReadonlyArray<keyof DrawEvents> = [
   'drag.written',
   'mode.changed',
   'hidden.changed',
+  'rowFilter.changed',
   'readOnly.changed',
   'interactionLock.changed',
   'options.changed',

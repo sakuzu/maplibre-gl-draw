@@ -102,7 +102,9 @@ function graphFeature(id: string, geometry: Geometry, type: string = geometry.ty
 export function traceSourceOf(ctx: ModeContext): TraceSource {
   const { draw } = ctx;
   // What this client hides is read through the instance, which holds it
-  const hidden = { isHidden: (id: string) => draw.hidden.has(id) };
+  const hidden = {
+    isHidden: (id: string) => draw.hidden.has(id) || draw.rowFilters.isHidden(id),
+  };
   const shown = (feature: PublicFeature): boolean => {
     if (!feature.visible) return false;
     if (!draw.layers.get(feature.layerId)?.visible) return false;

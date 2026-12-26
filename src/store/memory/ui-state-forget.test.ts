@@ -44,6 +44,7 @@ function stateOver(ids: Set<string>) {
     idSetWithout: (_type: string, set: IdSet, leaves: (id: string) => boolean) =>
       setOf([...set.iterate()].filter((id) => !leaves(id))),
     shownFeatureSetOf: (set: IdSet) => set,
+    isFilteredOut: () => false,
   };
   const told: ClientChange[] = [];
   state.attach({

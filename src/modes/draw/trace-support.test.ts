@@ -293,6 +293,19 @@ describe('computeTracePath', () => {
     ).toBeNull();
   });
 
+  it('does not use a feature the filter of its layer hides as material', () => {
+    addStoreLine('f1', LINE);
+    addStoreLine('f2', NEXT);
+    const path = () =>
+      computeTracePath(context, vertexAnchor('f1', 0, LINE), vertexAnchor('f2', 2, NEXT));
+    expect(path()).not.toBeNull();
+
+    store.updateFeature('f2', { properties: { kind: 'x' } });
+    store.setRowFilter('l1', { propertyKeys: ['kind'], isShown: ([kind]) => kind !== 'x' });
+
+    expect(path()).toBeNull();
+  });
+
   it('holds from an endpoint snapped to the middle of an edge as well', () => {
     addStoreLine('f1', LINE);
 

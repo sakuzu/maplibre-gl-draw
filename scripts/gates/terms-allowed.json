@@ -601,6 +601,118 @@
       "lines": [null]
     },
     {
+      "where": "declarations/main/Draw.rowFilters",
+      "term": "\\brows?\\b",
+      "reason": "the name draw.rowFilters: a filter of the rows of a layer, whose references are those of the /store entry; the text says features",
+      "hits": 1,
+      "why": "the main entry words of the rows",
+      "lines": [null]
+    },
+    {
+      "where": "declarations/main/RowFilter",
+      "term": "\\brows?\\b",
+      "reason": "the name draw.rowFilters: a filter of the rows of a layer, whose references are those of the /store entry; the text says features",
+      "hits": 1,
+      "why": "the main entry words of the rows",
+      "lines": [null]
+    },
+    {
+      "where": "declarations/main/RowFilter.propertyKeys",
+      "term": "\\brows?\\b",
+      "reason": "the name draw.rowFilters: a filter of the rows of a layer, whose references are those of the /store entry; the text says features",
+      "hits": 1,
+      "why": "the main entry words of the rows",
+      "lines": [null]
+    },
+    {
+      "where": "declarations/main/RowFilter.isShown",
+      "term": "\\brows?\\b",
+      "reason": "the name draw.rowFilters: a filter of the rows of a layer, whose references are those of the /store entry; the text says features",
+      "hits": 1,
+      "why": "the main entry words of the rows",
+      "lines": [null]
+    },
+    {
+      "where": "declarations/main/RowFilterCollection",
+      "term": "\\brows?\\b",
+      "reason": "the name draw.rowFilters: a filter of the rows of a layer, whose references are those of the /store entry; the text says features",
+      "hits": 1,
+      "why": "the main entry words of the rows",
+      "lines": [null]
+    },
+    {
+      "where": "declarations/main/RowFilterCollection.set",
+      "term": "\\brows?\\b",
+      "reason": "the name draw.rowFilters: a filter of the rows of a layer, whose references are those of the /store entry; the text says features",
+      "hits": 1,
+      "why": "the main entry words of the rows",
+      "lines": [null]
+    },
+    {
+      "where": "declarations/main/RowFilterCollection.get",
+      "term": "\\brows?\\b",
+      "reason": "the name draw.rowFilters: a filter of the rows of a layer, whose references are those of the /store entry; the text says features",
+      "hits": 1,
+      "why": "the main entry words of the rows",
+      "lines": [null]
+    },
+    {
+      "where": "declarations/main/RowFilterCollection.isHidden",
+      "term": "\\brows?\\b",
+      "reason": "the name draw.rowFilters: a filter of the rows of a layer, whose references are those of the /store entry; the text says features",
+      "hits": 1,
+      "why": "the main entry words of the rows",
+      "lines": [null]
+    },
+    {
+      "where": "declarations/main/RowFilterCollection.listShown",
+      "term": "\\brows?\\b",
+      "reason": "the name draw.rowFilters: a filter of the rows of a layer, whose references are those of the /store entry; the text says features",
+      "hits": 1,
+      "why": "the main entry words of the rows",
+      "lines": [null]
+    },
+    {
+      "where": "declarations/main/RowFilterCollection.remove",
+      "term": "\\brows?\\b",
+      "reason": "the name draw.rowFilters: a filter of the rows of a layer, whose references are those of the /store entry; the text says features",
+      "hits": 1,
+      "why": "the main entry words of the rows",
+      "lines": [null]
+    },
+    {
+      "where": "declarations/main/DrawEvents.rowFilter.changed",
+      "term": "\\brows?\\b",
+      "reason": "the name draw.rowFilters: a filter of the rows of a layer, whose references are those of the /store entry; the text says features",
+      "hits": 1,
+      "why": "the main entry words of the rows",
+      "lines": [null]
+    },
+    {
+      "where": "declarations/main/DrawEvents.rowFilter.changed.layerIds",
+      "term": "\\brows?\\b",
+      "reason": "the name draw.rowFilters: a filter of the rows of a layer, whose references are those of the /store entry; the text says features",
+      "hits": 1,
+      "why": "the main entry words of the rows",
+      "lines": [null]
+    },
+    {
+      "where": "declarations/main/RowFilterCollection.listShown",
+      "term": "\\brow ref",
+      "reason": "the references of the rows, as the /store entry names them (RowRef)",
+      "hits": 1,
+      "why": "the main entry words of the rows",
+      "lines": [null]
+    },
+    {
+      "where": "declarations/main/RowFilterCollection.listShown",
+      "term": "(?<!vertex )\\brefs?\\b",
+      "reason": "the references of the rows, as the /store entry names them (RowRef)",
+      "hits": 1,
+      "why": "the main entry words of the rows",
+      "lines": [null]
+    },
+    {
       "where": "declarations/main/Table",
       "term": "\\bsent\\b",
       "reason": "the declarations of the table, those of the published version: the table is sent from a Worker to the main thread",

@@ -812,6 +812,14 @@ the file again. For a file of one state of the document, call
 `draw.setReadOnly(true)` until the last part. See
 [saving and loading](save-load.md#a-large-document).
 
+## Showing some of many drawn features
+
+`draw.rowFilters` hides the features of a layer by their properties
+without writing the document, so nothing is sent to the other users and no
+feature object is made. Setting a filter reads the properties it names of
+every feature of the layer once; a later change reads only the features it
+wrote. See [read-only](read-only.md#showing-some-rows-of-a-layer).
+
 ## Limits
 
 - A dataset cannot be edited. Copy a row into the document with

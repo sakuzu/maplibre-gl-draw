@@ -26,6 +26,7 @@ import { createHighlights } from './highlights.js';
 import { createLayers } from './layers.js';
 import { createMetadata } from './metadata.js';
 import { checkDrawOptions, createOptions, toEngineOptions } from './options.js';
+import { createRowFilters } from './row-filters.js';
 import { createSelection, createVertexSelection } from './selection.js';
 import type { ResourceDeps } from './shared.js';
 import { invalidInput, notFound, requireRecord, withLocksIgnored } from './shared.js';
@@ -118,6 +119,7 @@ export function createDrawOnEngine(
     groups,
     datasets: createDatasets(engine.datasets, events, context.eventEmitter),
     hidden: createHidden(deps),
+    rowFilters: createRowFilters(deps),
     highlights: createHighlights(engine.highlights, deps, (id) => engine.highlightBox(id)),
     selection: createSelection(deps, { features, groups, edits }),
     vertexSelection: createVertexSelection(deps),

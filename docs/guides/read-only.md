@@ -141,6 +141,36 @@ draw.hidden.clear(); // show everything this client hid
 
 Datasets do not take part; show and hide one with its `setVisible`.
 
+## Showing some rows of a layer
+
+`draw.rowFilters` hides the features of a layer by their properties, with
+a function of your own. Like `draw.hidden`, it changes only what this
+client sees, and works under read-only.
+
+```ts
+draw.rowFilters.set(layerId, {
+  propertyKeys: ['category', 'floor'],
+  isShown: ([category, floor]) => category === 'shop' && Number(floor) <= 2,
+});
+draw.rowFilters.isHidden(featureId); // hidden by the filter of its layer
+draw.rowFilters.remove(layerId); // show every feature of the layer
+```
+
+- `isShown` gets the values of `propertyKeys`, in that order, and
+  `undefined` for a property a feature does not have
+- `set` asks about every feature of the layer before it returns. After
+  that, only the features a change creates, moves into the layer or
+  writes one of the properties of are asked about again, so the answer
+  must depend on the values alone. To change the condition, call `set`
+  again
+- A feature the filter hides is treated as one hidden with `draw.hidden`,
+  and the two are apart: showing it in one does not show it in the other
+- A layer has one filter, which goes when the layer is deleted
+- When the function throws in `set`, the error is thrown and the filter
+  before stays. When it throws after a change of the document, the
+  feature is shown and the error is logged
+- `rowFilter.changed` tells the layers whose hidden features changed
+
 ## With a store of your own
 
 These states live in the instance around the store. A store of your own

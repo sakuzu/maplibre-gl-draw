@@ -856,6 +856,16 @@ shared `visible` flag hides over the same three levels, and
 `getDisplayFeatures(store)` is that list without the locally hidden ones.
 The result is "visible in the document and not hidden here".
 
+The filters of the rows (`draw.rowFilters`, `store/memory/row-filters.ts`)
+hide rows of a layer on this client too. The rows they hide are kept as one
+bit per reference, by layer (`listFilteredRows()`), in a map that is made
+anew when they change and never written in place, so a reader finds the rows
+that changed by comparing the map it read with the one now. `isHidden(id)`
+answers for the filters as well, so what asks by ID needs nothing more; what
+reads rows (`markShownRows`, `rowByte`, the drape, the boxes of the sets)
+looks at the bits. The filters are asked as the Store tells a change, before
+the selection follows it.
+
 Local hiding is applied in six places.
 
 - Rendering. The immediate path (`view/layer/display-list.ts`) and the

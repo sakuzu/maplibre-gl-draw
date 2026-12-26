@@ -54,6 +54,8 @@ export interface ClientDocument {
    * rows without the features being made (the set itself when every one is seen)
    */
   shownFeatureSetOf(ids: IdSet): IdSet;
+  /** Whether the filter of the rows of its layer hides a feature */
+  isFilteredOut(featureId: string): boolean;
 }
 
 /**
@@ -311,6 +313,17 @@ export class ClientState {
       else this.#locallyHidden.delete(id);
       this.#changed({ uiStateChanged: true });
       if (hidden) this.pruneInvisible();
+    });
+  }
+
+  /**
+   * The rows the filters of the layers hide changed: those hidden now leave the selection (see
+   * pruneInvisible)
+   */
+  filteredRowsChanged(hides: boolean): void {
+    this.#write(() => {
+      this.#changed({ uiStateChanged: true });
+      if (hides) this.pruneInvisible();
     });
   }
 
@@ -633,7 +646,8 @@ function namedBy(document: ClientDocument, type: SelectionType, id: string): boo
 
 /**
  * Whether a selected item can be seen: it exists, its own visible flag and the ones of its
- * group and layer are on, and neither it nor its group nor its layer is hidden locally.
+ * group and layer are on, neither it nor its group nor its layer is hidden locally, and the filter
+ * of the rows of its layer does not hide it.
  * Each layer and group is looked up once per call site (a document can take time to read a
  * layer).
  */
@@ -672,7 +686,7 @@ function createShownLookup(
     if (type === 'layer') return layerShown(id);
     if (type === 'group') return groupShown(id);
     const feature = given ?? document.getFeature(id);
-    if (!feature?.visible || hidden.has(id)) return false;
+    if (!feature?.visible || hidden.has(id) || document.isFilteredOut(id)) return false;
     if (feature.groupId && !groupShown(feature.groupId)) return false;
     return layerShown(feature.layerId);
   };

@@ -219,7 +219,8 @@ function isLocked(id: string): boolean {
 
 地物、グループ、レイヤーの `visible: false` は、文書を共有する全員に
 対して隠します。保存され、書き出しにも入ります。この端末だけで隠すには
-`draw.hidden.add(id)` を使います ([読み取り専用](read-only.ja.md))。
+`draw.hidden.add(id)` を使います。レイヤーの地物を属性で絞り込むには
+`draw.rowFilters` を使います ([読み取り専用](read-only.ja.md))。
 隠れた地物は、描画、当たり判定、吸着、幾何演算の対象にならず、選ぶことも
 できません。
 

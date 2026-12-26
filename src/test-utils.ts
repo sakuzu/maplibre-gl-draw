@@ -40,6 +40,7 @@ import { createHidden } from './api/impl/hidden.js';
 import { bridgeMode, createInputRoute } from './api/impl/input.js';
 import { createLayers } from './api/impl/layers.js';
 import { checkDrawOptions, toEngineOptions } from './api/impl/options.js';
+import { createRowFilters } from './api/impl/row-filters.js';
 import { createSelection } from './api/impl/selection.js';
 import type { ResourceDeps } from './api/impl/shared.js';
 import { withLocksIgnored } from './api/impl/shared.js';
@@ -545,6 +546,7 @@ export function createModeHarness(options: {
     selection: createSelection(deps, { features, groups }),
     // What this client hides, which the modes read through the instance
     hidden: createHidden(deps),
+    rowFilters: createRowFilters(deps),
     extensions: collections,
     getMap: () => map,
     getStore: () => store,
@@ -2664,6 +2666,7 @@ const PARITY_EVENT_READS: { [K in keyof DrawEvents]-?: (p: DrawEvents[K]) => unk
   }),
   'mode.changed': (p) => ({ mode: p.mode, previous: p.previous }),
   'hidden.changed': (p) => ({ ids: p.ids.toArray() }),
+  'rowFilter.changed': (p) => ({ layerIds: [...p.layerIds] }),
   'editingFeatures.changed': (p) => ({ ids: p.ids.toArray() }),
   'readOnly.changed': (p) => ({ readOnly: p.readOnly }),
   'interactionLock.changed': (p) => ({ locked: p.locked }),
@@ -2700,6 +2703,7 @@ const PARITY_EVENT_READS: { [K in keyof DrawEvents]-?: (p: DrawEvents[K]) => unk
  */
 const PARITY_EVENTS_AFTER: ReadonlySet<string> = new Set([
   'editingFeatures.changed',
+  'rowFilter.changed',
   'drag.changed',
   'drag.written',
 ]);

@@ -53,6 +53,14 @@ features, groups, files and layers without writing it.
   during a drag. `getBBox` gives the box of a set as it is drawn now. As
   many sets as its `capacity` (255) are drawn at once; one more throws a
   `DrawError` with the code `tooManyItems`.
+- `draw.rowFilters` shows some rows of a layer on this client, without
+  changing the document: `set(layerId, { propertyKeys, isShown })` asks a
+  function of the application about the values of the properties of each
+  row, and then only about the rows a change creates, moves or writes one
+  of the properties of. A row hidden is treated as one hidden with
+  `draw.hidden`, and it works under read-only. `isHidden` and `listShown`
+  tell the rows hidden, and the event `rowFilter.changed` the layers whose
+  hidden rows changed.
 - `features.summarize(target)` gives what a set of features has in
   common, without the features being made: their number, their types and
   layers, how many are locked, the keys of the look that are the same for

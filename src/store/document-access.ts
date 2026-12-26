@@ -16,6 +16,7 @@
  */
 
 import type { IdSet, ItemFilter } from '../api/model.js';
+import type { RowFilter } from '../api/row-filters.js';
 import type { FeatureSample } from '../shared/feature-sample.js';
 import type {
   FeatureRowField,
@@ -23,6 +24,7 @@ import type {
   RowValues,
   StoreTransactOptions,
 } from './built-in/types.js';
+import type { FilteredRows } from './memory/row-filters.js';
 import type { ClientState } from './memory/ui-state.js';
 import type {
   BoundingBox,
@@ -292,10 +294,26 @@ export interface ClientStateAccess {
   isInteractionLocked(): boolean;
   /** Turns the interaction lock on or off */
   setInteractionLock(value: boolean): void;
-  /** Whether this feature, group or layer is hidden on this client only */
+  /**
+   * Whether this feature, group or layer is hidden on this client only: hidden itself, or a
+   * feature the filter of its layer hides
+   */
   isHidden(id: string): boolean;
-  /** Every ID hidden on this client only */
+  /** Every ID hidden itself on this client only (the rows filtered out are not among them) */
   listHidden(): ReadonlySet<string>;
+  /** The filter of the rows of a layer on this client only */
+  getRowFilter(layerId: string): RowFilter | undefined;
+  /**
+   * Sets the filter of the rows of a layer (null takes it away) and asks it about every row: an
+   * error it throws is thrown, and the filter before stays
+   */
+  setRowFilter(layerId: string, filter: RowFilter | null): void;
+  /** Whether the filter of its layer hides the feature of an ID */
+  isFilteredOut(featureId: string): boolean;
+  /** The references whose rows are there and that no filter hides, in the order given */
+  listUnfilteredRows(refs: Int32Array): Int32Array;
+  /** The rows the filters hide, as bits by layer: the same map until they change */
+  listFilteredRows(): FilteredRows;
   /** Hides or shows a feature, a group or a layer on this client only */
   setLocallyHidden(id: string, hidden: boolean): void;
 }

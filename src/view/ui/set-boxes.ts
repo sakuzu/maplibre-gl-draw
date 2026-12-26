@@ -45,6 +45,11 @@
 import type { DrawnRows } from '../../store/built-in/drawn-rows.js';
 import { type DocumentAccess, FEATURES_KEPT } from '../../store/document-access.js';
 import { isLocallyHidden } from '../../store/local-visibility.js';
+import {
+  type FilteredRows,
+  filteredRowsChanged,
+  hasRowBit,
+} from '../../store/memory/row-filters.js';
 import type { Feature, StoreChange } from '../../store/types.js';
 import type { HighlightSet, HighlightSets } from '../highlight-sets.js';
 import type { RowHighlights, SetRowsRead } from '../layer/row-highlights.js';
@@ -63,7 +68,13 @@ export interface SetBoxesDeps {
   readonly sets: HighlightSets;
   readonly store: Pick<
     DocumentAccess,
-    'getFeature' | 'getLayer' | 'getGroup' | 'isHidden' | 'listHidden' | 'subscribe'
+    | 'getFeature'
+    | 'getLayer'
+    | 'getGroup'
+    | 'isHidden'
+    | 'listHidden'
+    | 'listFilteredRows'
+    | 'subscribe'
   >;
   readonly drawn: Pick<DrawnShapes, 'over' | 'subscribe' | 'subscribeMoves'>;
   /**
@@ -225,6 +236,8 @@ export class SetBoxes {
   readonly #layersShown = new Map<string, boolean>();
   /** What this client hides, as last read */
   #hidden: ReadonlySet<string> = new Set();
+  /** The rows the filters of the layers hide, as last read */
+  #filtered: FilteredRows = new Map();
   #classification: string | null = null;
   /** The reader of the rows whose writes are followed (null for none) */
   #followed: DrawnRows | null = null;
@@ -405,6 +418,13 @@ export class SetBoxes {
     if (!sameSet(hidden, this.#hidden)) {
       this.#hidden = new Set(hidden);
       this.#allStale = true;
+    }
+    const filtered = deps.store.listFilteredRows();
+    if (filtered !== this.#filtered) {
+      // The rows hidden or shown are read alone, as rows written are
+      if (!this.#followed) this.#allStale = true;
+      else this.#rowsTouched([...filteredRowsChanged(this.#filtered, filtered)]);
+      this.#filtered = filtered;
     }
     const all = this.#allStale;
     this.#allStale = false;
@@ -612,6 +632,7 @@ export class SetBoxes {
     const placed = placedOf(reader);
     const { store } = deps;
     const hidden = this.#hidden;
+    const filtered = this.#filtered;
     const layers = new Map<string, boolean>();
     const layerShown = (layerId: string): boolean => {
       let value = layers.get(layerId);
@@ -640,7 +661,7 @@ export class SetBoxes {
       if (!place) return false;
       const { group, row, layerId } = place;
       if (reader.notDrawn(group, row) || !reader.hasGeometry(group, row)) return false;
-      if (!layerShown(layerId)) return false;
+      if (!layerShown(layerId) || hasRowBit(filtered.get(layerId), ref)) return false;
       if (hidden.size > 0) {
         const id = reader.idOf(ref);
         const groupId = reader.groupIdOf(group, row);

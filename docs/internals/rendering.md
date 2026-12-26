@@ -1164,6 +1164,9 @@ too much is still correct, rebuilding too little leaves a stale picture.
 - The locally hidden set (`store.listHidden()`) is updated in place,
   so `RetainedInvalidationWatch` (`store-retained-invalidation.ts`)
   compares its size and elements with the previous frame
+- The rows the filters of `draw.rowFilters` hide discard nothing: they are
+  one bit of the state of the row (`RowHighlights`), and only the rows
+  whose bit changed are written again
 - The companion registry has a generation number that changes on every
   registration and removal. Comparing one integer per frame catches a
   change of the "has a companion" classification, which only the drawing by

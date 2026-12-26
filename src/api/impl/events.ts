@@ -7,7 +7,7 @@
  *
  * One transaction of the Store is one notification. From it come first the events of each
  * resource (features, layers, groups, metadata, selection, editing, vertex selection, mode, hidden,
- * read-only, interaction lock, the shape being drawn), in that order, and last one
+ * the filters of the rows, read-only, interaction lock, the shape being drawn), in that order, and last one
  * `document.changed`, in the words of the features, when the transaction changed the document,
  * with the changes of the subscribers of `draw.document.subscribe`. The engine announces the rest
  * on its internal emitter (snapping, clicks, images, the stacking order, failed loads,
@@ -20,6 +20,7 @@ import { geometryFromCoordinates } from '../../shared/utils/coordinates.js';
 import type { EngineSignals, EventEmitter } from '../../shared/utils/event-emitter.js';
 import { countWork, type WorkCounts } from '../../shared/work-counts.js';
 import type { InstanceDocument } from '../../store/document-access.js';
+import { filteredLayersChanged } from '../../store/memory/row-filters.js';
 import type {
   FeatureCoordinates,
   StoreChange,
@@ -229,6 +230,7 @@ export function connectStoreEvents(hub: EventHub, store: InstanceDocument): () =
   const { client } = store;
   let vertexSelection = client.getVertexSelection();
   let hidden: readonly string[] = Object.freeze([...client.listHidden()]);
+  let filtered = store.listFilteredRows();
   let readOnly = client.isReadOnly();
   let locked = client.isInteractionLocked();
   const readsChanges = (): boolean => hub.has('document.changed') || hub.subscribers().length > 0;
@@ -267,6 +269,14 @@ export function connectStoreEvents(hub: EventHub, store: InstanceDocument): () =
     if (!sameIds(hidden, nextHidden)) {
       hidden = Object.freeze([...nextHidden]);
       hub.emit('hidden.changed', { ids: makeIdSet(hidden) });
+    }
+    const nextFiltered = store.listFilteredRows();
+    if (nextFiltered !== filtered) {
+      const layerIds = filteredLayersChanged(filtered, nextFiltered).filter((id) =>
+        store.getLayer(id),
+      );
+      filtered = nextFiltered;
+      if (layerIds.length > 0) hub.emit('rowFilter.changed', { layerIds: Object.freeze(layerIds) });
     }
     const nextReadOnly = client.isReadOnly();
     if (nextReadOnly !== readOnly) {

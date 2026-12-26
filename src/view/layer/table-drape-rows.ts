@@ -8,14 +8,15 @@
  * A layer is read in the order its rows are drawn: its row groups in their order, with the rows
  * of the parts of its delta at their places among them (`DrawnRows.deltaInserts`). The rows left
  * out are those its features would not be shown for (`getDisplayFeatures`): a row not drawn
- * (hidden by its own flag or by its group, deleted, read elsewhere), a row this client hides, or
- * whose group it hides; a layer hidden, or hidden on this client, gives no row. The styles are
+ * (hidden by its own flag or by its group, deleted, read elsewhere), a row this client hides, itself
+ * or by the filter of its layer, or whose group it hides; a layer hidden, or hidden on this client, gives no row. The styles are
  * resolved once per number of style, type and color of the style rule (`RowStyleSlots`), as the
  * drawing of the rows resolves them.
  */
 
 import type { DeltaInsert, DrawnRows, RowGroup } from '../../store/built-in/drawn-rows.js';
 import type { DocumentAccess } from '../../store/document-access.js';
+import { hasRowBit } from '../../store/memory/row-filters.js';
 import type { RetainedStyleResolver } from '../renderers/retained.js';
 import { applyRuleColor } from '../style-rule.js';
 import type { DrapeStoreRow, DrapeStoreRows } from '../terrain/drape/pass.js';
@@ -37,6 +38,7 @@ export function drapeRowsOf(
 ): DrapeStoreRows {
   // What this client hides, read once for the collection
   const hidden = new Set(store.listHidden());
+  const filteredRows = store.listFilteredRows();
   const rows = rowsToDrawOf(reader);
   return {
     forEachRow(layerId, visit) {
@@ -44,6 +46,7 @@ export function drapeRowsOf(
       if (!layer || layer.visible === false || hidden.has(layerId)) return;
       const table = reader.table(layerId);
       if (!table) return;
+      const filtered = filteredRows.get(layerId);
       const slots = new RowStyleSlots(resolver, rows, layer.styleRule, applyRuleColor);
       const inserts = new Map<number, DeltaInsert[]>();
       for (const insert of reader.deltaInserts(table)) {
@@ -56,7 +59,9 @@ export function drapeRowsOf(
       }
       const visitRow = (group: RowGroup, row: number): void => {
         if (reader.notDrawn(group, row)) return;
-        const id = reader.idOf(reader.refOf(group, row));
+        const ref = reader.refOf(group, row);
+        if (hasRowBit(filtered, ref)) return;
+        const id = reader.idOf(ref);
         if (id === undefined || hidden.has(id)) return;
         const groupId = reader.groupIdOf(group, row);
         if (groupId !== undefined && hidden.has(groupId)) return;

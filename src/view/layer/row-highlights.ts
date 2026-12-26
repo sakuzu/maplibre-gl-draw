@@ -30,6 +30,11 @@
 import type { IdSet } from '../../api/model.js';
 import type { DrawnRows, RowGroup } from '../../store/built-in/drawn-rows.js';
 import type { DocumentAccess, RowRefBits } from '../../store/document-access.js';
+import {
+  type FilteredRows,
+  filteredRowsChanged,
+  hasRowBit,
+} from '../../store/memory/row-filters.js';
 import type { SelectionType } from '../../store/types.js';
 import type { HighlightSet, HighlightSets } from '../highlight-sets.js';
 import {
@@ -107,7 +112,8 @@ export class RowBits {
 }
 
 /**
- * What this client hides and selects: the ids of the features, groups and layers it hides, the
+ * What this client hides and selects: the ids of the features, groups and layers it hides, the rows
+ * the filters of the layers hide, the
  * rows of the features it selects, and the ids of the groups and layers it selects
  *
  * @internal
@@ -116,6 +122,8 @@ export interface ClientState {
   readonly hiddenFeatures: Set<string>;
   readonly hiddenGroups: Set<string>;
   readonly hiddenLayers: Set<string>;
+  /** The rows the filters of the layers hide, by layer */
+  readonly filteredRows: FilteredRows;
   readonly selectedRows: RowBits;
   readonly selectedGroups: Set<string>;
   readonly selectedLayers: Set<string>;
@@ -142,6 +150,7 @@ export function emptyClientState(selectedRows = new RowBits(new Int32Array(0))):
     hiddenFeatures: new Set(),
     hiddenGroups: new Set(),
     hiddenLayers: new Set(),
+    filteredRows: new Map(),
     selectedRows,
     selectedGroups: new Set(),
     selectedLayers: new Set(),
@@ -161,12 +170,17 @@ export function emptyClientState(selectedRows = new RowBits(new Int32Array(0))):
 export function readClientState(
   store: Pick<
     DocumentAccess,
-    'listHidden' | 'getLayer' | 'getGroup' | 'getSelection' | 'rowsOfFeatureSet'
+    | 'listHidden'
+    | 'listFilteredRows'
+    | 'getLayer'
+    | 'getGroup'
+    | 'getSelection'
+    | 'rowsOfFeatureSet'
   >,
   before: ClientState,
   read: SelectionRead,
 ): { next: ClientState; read: SelectionRead; groupsChanged: boolean } {
-  let next = emptyClientState();
+  let next: ClientState = { ...emptyClientState(), filteredRows: store.listFilteredRows() };
   for (const id of store.listHidden()) {
     if (store.getLayer(id)) next.hiddenLayers.add(id);
     else if (store.getGroup(id)) next.hiddenGroups.add(id);
@@ -206,8 +220,8 @@ export function readClientState(
 }
 
 /**
- * Calls `byId` with the features hidden or shown, and `byRef` with the rows selected or no longer
- * selected, between what this client hid and selected and what it hides and selects now
+ * Calls `byId` with the features hidden or shown, and `byRef` with the rows the filters hide or show
+ * and those selected or no longer selected, between what this client hid and selected and what it hides and selects now
  *
  * @internal
  */
@@ -219,6 +233,7 @@ export function forEachRowChanged(
 ): void {
   for (const id of before.hiddenFeatures) if (!next.hiddenFeatures.has(id)) byId(id);
   for (const id of next.hiddenFeatures) if (!before.hiddenFeatures.has(id)) byId(id);
+  for (const ref of filteredRowsChanged(before.filteredRows, next.filteredRows)) byRef(ref);
   if (next.selectedRows === before.selectedRows) return;
   const { selectedRows: was } = before;
   const { selectedRows: now } = next;
@@ -272,6 +287,10 @@ export function rowByte(
         if (client.selectedGroups.has(groupId)) selected = true;
       }
     }
+  }
+  if (!hidden) {
+    const filtered = client.filteredRows.get(layerId);
+    if (filtered && hasRowBit(filtered, reader.refOf(group, row))) hidden = true;
   }
   if (hidden) byte |= ROW_STATE_HIDDEN;
   if (selected) byte |= ROW_STATE_SELECTED;

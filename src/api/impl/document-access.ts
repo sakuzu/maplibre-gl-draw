@@ -45,6 +45,7 @@ import type {
   MoveDestination,
   RowRefBits,
 } from '../../store/document-access.js';
+import { type FilteredChange, RowFilters } from '../../store/memory/row-filters.js';
 import { ClientState } from '../../store/memory/ui-state.js';
 import type {
   DocumentFeature,
@@ -58,6 +59,7 @@ import type {
   VertexSelection,
 } from '../../store/types.js';
 import type { IdSet, ItemFilter } from '../model.js';
+import type { RowFilter } from '../row-filters.js';
 import { createChangeReading } from './document-access/change-reading.js';
 import { createColumnWrites } from './document-access/column-writes.js';
 import { createDocumentWrites } from './document-access/document-writes.js';
@@ -134,7 +136,8 @@ export function createDocumentAccess(
   const places = createPlaceReads(store, tables, counts, features, pending);
   const order = createOrderReads(store, tables, places, pending);
   const endKeys = createEndKeys(store, order);
-  const shown = createShownRows(store, tables, counts, client, sets, places, pending);
+  const filters = new RowFilters(tables);
+  const shown = createShownRows(store, tables, counts, client, sets, places, pending, filters);
   const markers = createPointMarkers(store, tables, counts, places);
   const matching = createMatchingRows(store, tables, features, places, order);
   const boxes = createFeatureBoxes(tables, features);
@@ -166,6 +169,7 @@ export function createDocumentAccess(
     matching,
     movesBefore,
     reading,
+    filters,
   );
   const buffer = createPlaceBuffer(tables, storeEntry, features, places, movesBefore, notify);
   const writes = createDocumentWrites(
@@ -220,6 +224,18 @@ export function createDocumentAccess(
   onClearing(tables, writes.clearingElsewhere);
 
   const { write } = writes;
+
+  /** Sets or takes away the filter of the rows of a layer, as one change of this client */
+  const setRowFilter = (layerId: string, filter: RowFilter | null): void =>
+    client.hold(() =>
+      notify.ownTransact(() => {
+        places.writePendingPlaces();
+        const change: FilteredChange = filter
+          ? notify.withoutWrites(() => filters.set(layerId, filter))
+          : filters.remove(layerId);
+        if (change) client.filteredRowsChanged(change.hides);
+      }, 'local'),
+    );
 
   const layer: InstanceDocument = {
     // The reads of the document
@@ -377,9 +393,14 @@ export function createDocumentAccess(
     setReadOnly: (value: boolean) => client.setReadOnly(value),
     isInteractionLocked: () => client.isInteractionLocked(),
     setInteractionLock: (value: boolean) => client.setInteractionLock(value),
-    isHidden: (id: string) => client.isHidden(id),
+    isHidden: (id: string) => client.isHidden(id) || filters.hidesFeature(id),
     listHidden: () => client.listHidden(),
     setLocallyHidden: (id: string, hidden: boolean) => client.setLocallyHidden(id, hidden),
+    getRowFilter: (layerId: string) => filters.get(layerId),
+    setRowFilter,
+    isFilteredOut: (featureId: string) => filters.hidesFeature(featureId),
+    listUnfilteredRows: (refs: Int32Array) => filters.listShown(refs),
+    listFilteredRows: () => filters.hidden,
 
     // The drawing state
     getTentative: () => drawing.getTentative(),
@@ -412,6 +433,7 @@ export function createDocumentAccess(
       idSetWithout: (type: SelectionType, ids: IdSet, leaves: (id: string) => boolean) =>
         sets.idSetWithoutOf(type, ids, leaves),
       shownFeatureSetOf: (ids: IdSet) => shown.shownFeatureSetOf(ids),
+      isFilteredOut: (featureId: string) => filters.hidesFeature(featureId),
     },
     merge: (change) => notify.merge(change),
     transact: (fn) => notify.ownTransact(fn, 'local'),

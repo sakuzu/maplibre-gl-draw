@@ -161,6 +161,8 @@ const MAIN = [
   'RenderingOptions',
   'RestoreOptions',
   'Rotation',
+  'RowFilter',
+  'RowFilterCollection',
   'RuntimeOptions',
   'Scaling',
   'ScreenContext',

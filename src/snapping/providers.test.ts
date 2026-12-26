@@ -323,6 +323,15 @@ describe('the built-in vertex provider', () => {
     expect(vertexCandidates()).toHaveLength(0);
   });
 
+  it('leaves out the features the filter of their layer hides', () => {
+    putFeature('f1', 'Point', [0, 0]);
+    putFeature('f2', 'Point', [0.1, 0]);
+    store.updateFeature('f1', { properties: { kind: 'x' } });
+    store.setRowFilter('l1', { propertyKeys: ['kind'], isShown: ([kind]) => kind !== 'x' });
+
+    expect(vertexCandidates().map((c) => c.featureId)).toEqual(['f2']);
+  });
+
   it('delegates a custom type to the registered getSnapTargets', () => {
     putFeature('marker', 'Marker', [0.1, 0.1]);
     snapTargets.register('Marker', (feature) => {

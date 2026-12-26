@@ -78,6 +78,7 @@ export type {
 export type { LayersCollection } from './api/layers.js';
 export type { GroupsCollection } from './api/groups.js';
 export type { HiddenCollection } from './api/hidden.js';
+export type { RowFilter, RowFilterCollection } from './api/row-filters.js';
 export type { Highlight, HighlightsCollection } from './api/highlights.js';
 export type { EditingFeaturesResource } from './api/model.js';
 export type { SelectionResource, VertexSelectionResource } from './api/selection.js';

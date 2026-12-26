@@ -196,6 +196,23 @@ describe('the drawing of the rows of a layer', () => {
     });
     expect(hidden).toMatchObject({ chunksBuilt: 0, rowsPacked: 0, stateRowsWritten: 1 });
     expect(hidden.statesUploaded).toBeGreaterThan(0);
+    instance.draw.features.update(ids[30], { properties: { kind: 'x' } });
+    settle(instance);
+    const layerId = instance.draw.features.get(ids[30])?.layerId as string;
+    const filtered = statsDuring(renderer, () => {
+      instance.draw.rowFilters.set(layerId, {
+        propertyKeys: ['kind'],
+        isShown: ([kind]) => kind !== 'x',
+      });
+      settle(instance);
+    });
+    expect(filtered).toMatchObject({ chunksBuilt: 0, rowsPacked: 0, stateRowsWritten: 1 });
+    // A write of another property asks the filter nothing, and writes the state of no row
+    const written = statsDuring(renderer, () => {
+      instance.draw.features.update(ids[30], { properties: { other: 1 } });
+      settle(instance);
+    });
+    expect(written.stateRowsWritten).toBe(0);
   });
 
   it('builds the chunks again over the frames within the budget, drawing the old ones meanwhile', () => {

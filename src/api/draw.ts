@@ -22,6 +22,7 @@ import type { LayersCollection } from './layers.js';
 import type { MetadataResource } from './metadata.js';
 import type { EditingFeaturesResource } from './model.js';
 import type { DrawOptions, OptionsResource } from './options.js';
+import type { RowFilterCollection } from './row-filters.js';
 import type { SelectionResource, VertexSelectionResource } from './selection.js';
 import type { DragResource, RenderedResource, SketchesCollection } from './sketches.js';
 import type { LayerStackEntry, Mode, TerrainDiagnostics } from './state.js';
@@ -57,6 +58,8 @@ export interface Draw {
   readonly datasets: DatasetsCollection;
   /** What this client hides without changing the document */
   readonly hidden: HiddenCollection;
+  /** The features of the layers this client shows, by a function per layer */
+  readonly rowFilters: RowFilterCollection;
   /** What this client has selected */
   readonly selection: SelectionResource;
   /** The selected vertices of one feature in this client */

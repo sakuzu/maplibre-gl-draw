@@ -4,7 +4,7 @@
 /**
  * The reads of the rows that are shown and that can be selected, read as columns without the
  * features being made: the visible flags of the rows, their groups and their layers, and what
- * this client hides
+ * this client hides, itself or by the filters of the rows
  */
 
 import { countWork, type WorkCounts } from '../../../shared/work-counts.js';
@@ -16,6 +16,7 @@ import type {
   Store as RowStore,
 } from '../../../store/built-in/types.js';
 import type { SelectableRows, ShownInOrder, ShownPoints } from '../../../store/document-access.js';
+import { hasRowBit, type RowFilters } from '../../../store/memory/row-filters.js';
 import type { ClientState } from '../../../store/memory/ui-state.js';
 import type { BoundingBox } from '../../../store/types.js';
 import type { IdSet } from '../../model.js';
@@ -55,6 +56,7 @@ export function createShownRows(
   sets: RowSets,
   places: PlaceReads,
   pending: Pick<PendingWrites, 'flush'>,
+  filters: Pick<RowFilters, 'hidden'>,
 ) {
   const { rowIds, featureSetOfRows, featureRowsOf, rowsOfFeatureSet, ownSetKept } = sets;
   const { layerIdsInOrder, rowsOfLayer } = places;
@@ -114,9 +116,11 @@ export function createShownRows(
       }
       return lets;
     };
+    const filtered = filters.hidden.get(layerId);
     const marks = new Uint8Array(refs.length);
     for (let i = 0; i < refs.length; i++) {
       if (visible[i] === false || hidden.rows?.has(refs[i])) continue;
+      if (hasRowBit(filtered, refs[i])) continue;
       if (selectable && locked[i] === true) continue;
       const parent = parents[i] as string;
       if (parent !== layerId && !groupLets(parent)) continue;

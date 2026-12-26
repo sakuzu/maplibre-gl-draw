@@ -93,6 +93,7 @@ change is made.
 | `vertexSelection.changed` | `{ selection; previous }` |
 | `mode.changed` | `{ mode; previous }` |
 | `hidden.changed` | `{ ids }` |
+| `rowFilter.changed` | `{ layerIds }` |
 | `readOnly.changed` | `{ readOnly }` |
 | `interactionLock.changed` | `{ locked }` |
 | `options.changed` | `{ options: RuntimeOptions; previous: RuntimeOptions }` |
@@ -208,7 +209,8 @@ therefore save on every `document.changed`.
 
 Neither the shape being drawn nor the state of a drag fires
 `document.changed`. Hiding an item on this client (`draw.hidden`),
-read-only, the interaction lock and the options fire `hidden.changed`,
+setting a filter of rows (`draw.rowFilters`), read-only, the interaction
+lock and the options fire `hidden.changed`, `rowFilter.changed`,
 `readOnly.changed`, `interactionLock.changed` and `options.changed`, and
 never `document.changed`.
 
@@ -227,7 +229,8 @@ The events of one transaction are emitted in this order.
 7. `selection.changed`
 8. `mode.changed`
 9. `vertexSelection.changed`
-10. `hidden.changed`, `readOnly.changed`, then `interactionLock.changed`
+10. `hidden.changed`, `rowFilter.changed`, `readOnly.changed`, then
+    `interactionLock.changed`
 11. `document.changed`
 
 In a change with `reset`, everything the change took out is told before
@@ -345,6 +348,15 @@ vertex is selected.
 Fires when the items this client hides change: `draw.hidden`, or the
 deletion of a hidden item. `ids` is the whole set after the change, not the
 difference.
+
+### rowFilter.changed
+
+Fires when the rows the filters of `draw.rowFilters` hide change: a filter
+is set or taken away, or a change of the document creates, writes, moves
+or deletes rows. `layerIds` lists the layers whose hidden rows changed. It
+fires once per change, however many layers it lists, and not at all when
+the same rows stay hidden. A layer deleted with its rows is not listed:
+`layer.deleted` tells it.
 
 ### readOnly.changed and interactionLock.changed
 

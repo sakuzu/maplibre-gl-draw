@@ -84,7 +84,8 @@ features that have companions, are put in stacking order once by the layer
   may still use a distance internally, for example to pick the nearest
   part of a Multi feature
 - Visibility is decided by the `visible` flag of the feature, the layer and
-  the group, and by local hiding (what this client alone has hidden). The
+  the group, and by local hiding (what this client alone has hidden, with
+  `draw.hidden` or by a filter of `draw.rowFilters`). The
   result of viewport thinning is not used: thinning in the rendering is an
   optimization and has no meaning for the test
 - A dataset with `interactive: false` returns

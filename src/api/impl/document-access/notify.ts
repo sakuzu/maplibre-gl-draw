@@ -29,6 +29,7 @@ import type {
   StoreTransactOptions,
 } from '../../../store/built-in/types.js';
 import type { ItemPosition } from '../../../store/document-access.js';
+import type { FilteredChange, RowFilters } from '../../../store/memory/row-filters.js';
 import type { ClientState } from '../../../store/memory/ui-state.js';
 import type { StoreChange, UpdateSource } from '../../../store/types.js';
 import type { ChangedIds } from '../../model.js';
@@ -78,6 +79,7 @@ export function createNotify(
   matching: MatchingRows,
   movesBefore: MovesBefore,
   reading: ChangeReading,
+  filters: RowFilters,
 ) {
   const { setOfRows, rowsLeaveSets, rowsArriveInSets } = sets;
   const { trimCache } = features;
@@ -432,6 +434,38 @@ export function createNotify(
    */
   let ownPart: { readonly operationId: number; readonly more: boolean } | null = null;
 
+  /** What the changes of the Store not followed yet did to the rows the filters hide */
+  let filteredNow: FilteredChange = null;
+
+  /** Whether a row updated was deleted before a change of the Store */
+  const broughtBackBy = (change: RowChange): ((layerId: string, ref: number) => boolean) => {
+    const back = new Set<number>();
+    for (const { rows, deleted } of change.previousValues?.values() ?? []) {
+      if (!deleted) continue;
+      for (let i = 0; i < rows.length; i++) if (deleted[i] !== 0) back.add(rows[i]);
+    }
+    return (_layerId, ref) => back.has(ref) || storeEntry.isBroughtBack(ref);
+  };
+
+  /** Asks the filters about the rows a change of the Store wrote */
+  const followFilters = (change: RowChange): void => {
+    const done = withoutWrites(() => filters.follow(change, broughtBackBy(change)));
+    if (done) filteredNow = { hides: done.hides || filteredNow?.hides === true };
+  };
+
+  /**
+   * Tells what the filters hide now with the change being told, and forgets the filters of the
+   * layers gone once no operation that may bring them back is under way
+   */
+  const tellFilters = (part: { readonly more: boolean } | null): void => {
+    const change = filteredNow;
+    filteredNow = null;
+    if (change) client.filteredRowsChanged(change.hides);
+    if (part && !part.more && !replacing()) {
+      filters.forgetGone((layerId) => store.getLayer(layerId) !== undefined);
+    }
+  };
+
   /** Takes the changes of the document the writes made into the change, and follows them */
   const followDocument = (): void => {
     const part = ownPart;
@@ -444,8 +478,12 @@ export function createNotify(
       notes.hasMoreParts = partScope.more;
     }
     if (isEmptyChange(documentPending)) {
-      if (part && !part.more && openOperations.has(part.operationId)) {
-        busTransact(() => endOperation(part.operationId), busSource);
+      const ends = part && !part.more && openOperations.has(part.operationId);
+      if (ends || filteredNow) {
+        busTransact(() => {
+          if (ends) endOperation(part.operationId);
+          tellFilters(part);
+        }, busSource);
       }
       return;
     }
@@ -456,6 +494,7 @@ export function createNotify(
       appendChange(pending, change, pendingFolds);
       if (part) followChange(change, part);
       else client.followDocument(change);
+      tellFilters(part);
     }, busSource);
   };
 
@@ -603,10 +642,19 @@ export function createNotify(
     if (closedDepth > 0) {
       throw new DrawError(
         'invalidState',
-        'The document is not written, nor the state of this client changed, while a function given to a bulk edit is called',
+        'The document is not written, nor the state of this client changed, while a function given to a bulk edit or a filter of rows is called',
       );
     }
     return busTransact(fn, source);
+  }
+
+  function withoutWrites<T>(fn: () => T): T {
+    closedDepth += 1;
+    try {
+      return fn();
+    } finally {
+      closedDepth -= 1;
+    }
   }
 
   function busTransact<T>(fn: () => T, source: UpdateSource): T {
@@ -775,6 +823,8 @@ export function createNotify(
       rowsLeaveIterators(change);
       rowsLeaveSets(change);
       rowsArriveInSets(change, client.heldFeatureSets());
+      // Before the marks of the writes of the instance are cleared, and before anything reads them
+      followFilters(change);
       const read = reading.readChange(change);
       const foreign = read.change;
       let places = read.places;
@@ -818,7 +868,7 @@ export function createNotify(
       // An empty change is told when it ends an operation (see `toldWhenEmpty`), and followed
       // when it ends one under way
       const ends = !change.hasMoreParts && openOperations.has(change.operationId);
-      if (isEmptyChange(foreign) && !toldWhenEmpty(rowNotes) && !ends) {
+      if (isEmptyChange(foreign) && !toldWhenEmpty(rowNotes) && !ends && !filteredNow) {
         releaseTokensOf(foreign);
         return;
       }
@@ -831,6 +881,7 @@ export function createNotify(
             if (placed) movesBefore.mergeIntoRowPlaces(placed);
             appendChange(pending, foreign, pendingFolds);
             followChange(foreign, part);
+            tellFilters(part);
           }, source),
         );
       // Written only as columns by the instance, or elsewhere
@@ -906,14 +957,7 @@ export function createNotify(
      * state of this client made then throws `invalidState`, as a write of a listener of the Store
      * does while it is told a change
      */
-    withoutWrites: <T>(fn: () => T): T => {
-      closedDepth += 1;
-      try {
-        return fn();
-      } finally {
-        closedDepth -= 1;
-      }
-    },
+    withoutWrites,
     transact,
     transactUntilRefused,
     attempt,
