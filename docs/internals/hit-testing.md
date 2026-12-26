@@ -954,10 +954,10 @@ screen position of the click. No geographic search is involved.
 - The reach in pixels is the click tolerance plus the registered candidate
   reach of the type. Occluded points are candidates too, since they are
   visible
-- While the projector returns null (terrain disabled, no frame yet), the
-  whole path falls back to the geographic one. The position of the click
-  is projected first: when it gives null, no point is read at all, so hit
-  testing without terrain reads no point
+- While the projector returns null (terrain disabled, no frame yet, or the
+  map drawn as a globe), the whole path falls back to the geographic one.
+  The position of the click is projected first: when it gives null, no point
+  is read at all, so hit testing without terrain reads no point
 - Vertex handles already share the anchor of the selection UI drawing, so
   they need no special path
 

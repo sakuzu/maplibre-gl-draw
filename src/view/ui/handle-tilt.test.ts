@@ -65,6 +65,36 @@ const AREA: Feature = {
   style: {},
 };
 
+describe('the frame of a feature a sketch turns', () => {
+  it('is taken as it is drawn, leaning', () => {
+    const transform = tilted(0);
+    const leaning = {
+      topLeft: [-3, 0] as Coordinate,
+      topRight: [0, 3] as Coordinate,
+      bottomRight: [3, 0] as Coordinate,
+      bottomLeft: [0, -3] as Coordinate,
+      center: [0, 0] as Coordinate,
+    };
+    const frames = { boxOf: () => leaning, wholeOf: () => leaning, wholeTurns: () => true };
+    const hit = (lng: number, lat: number) =>
+      hitTestHandles(
+        transform.project([lng, lat]),
+        [AREA],
+        transform,
+        DEFAULT_SELECTION_CONFIG,
+        ZOOM,
+        createSelectionScope(),
+        undefined,
+        undefined,
+        true,
+        frames,
+      )?.type ?? null;
+    expect(hit(1, 1)).toBe('move');
+    // In the level box of the feature, out of the frame drawn
+    expect(hit(2.5, 1.8)).toBeNull();
+  });
+});
+
 describe('the frame of several features', () => {
   it('is taken everywhere inside, when they are more than half the world apart', () => {
     const areaOf = (west: number, south: number, east: number, north: number): Feature => ({

@@ -508,7 +508,8 @@ export function hitTestGlobalAuxiliaryHandles(
  *   out (another sketch gives it a geometry: its vertices are named on the geometry the document
  *   holds, and none of its handles is drawn), so that the point is tested as where no handle is
  * @param frames The boxes the frames and the handles are drawn from, as the CPU reads them
- *   (`CustomLayerInterface.getSelectionFrames`): the rotate and resize handles are tested on them,
+ *   (`CustomLayerInterface.getSelectionFrames`): the frames and the rotate and resize handles are
+ *   tested on them,
  *   on the newest box read back from the GPU while a `transform` sketch moves the features (on the
  *   boxes of the features given when omitted); the resize handles are not, as they are not drawn,
  *   while a sketch turns that box (`FrameBoxes.wholeTurns`: it leans until the move is written)
@@ -530,6 +531,7 @@ export function hitTestHandles(
   if (features.length === 0) {
     return null;
   }
+  const map = transform;
   transform = alignToPointer(transform, screenPoint);
 
   const { lng, lat } = transform.unproject(screenPoint);
@@ -554,10 +556,16 @@ export function hitTestHandles(
 
   // When only single-coordinate features (Point and the like) are selected, one or several, the
   // rotate and resize handles are not drawn, and are not tested
+  const boxOf = (feature: Feature) =>
+    frames ? frames.boxOf(feature) : computeBoundingBox(feature, scope.extensions);
   const isPointOnly = !features.some((feature) => {
-    const bbox = frames ? frames.boxOf(feature) : computeBoundingBox(feature, scope.extensions);
+    const bbox = boxOf(feature);
     return bbox !== null && !hasZeroArea(bbox);
   });
+  // Nothing of a point on the far side of the globe is drawn, an auxiliary handle included
+  if (features.length === 1 && isPointOnly && transform.isBeyondHorizon?.(rawBbox.center)) {
+    return null;
+  }
   // A Circle has no rotate handle; it has a radius handle instead
   const isCircle = features.length === 1 && features[0].type === 'Circle';
 
@@ -611,16 +619,20 @@ export function hitTestHandles(
   }
 
   // 6. Inside of the frames (move)
-  const isInside =
-    isOnMap(screenPoint, transform, { lng, lat }) &&
-    isInsideFrames(
-      { lngLat: [lng, lat], zoom },
-      features,
-      marginedBbox,
-      transform,
-      config,
-      scope.extensions,
-    );
+  const isInside = isInsideFrames(
+    {
+      screenPoint,
+      lngLat: [lng, lat],
+      isOnMap: isOnMap(screenPoint, transform, { lng, lat }),
+      zoom,
+      transform: map,
+    },
+    features,
+    boxOf,
+    marginedBbox,
+    config,
+    scope.extensions,
+  );
   return isInside ? { type: 'move' } : null;
 }
 

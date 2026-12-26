@@ -40,7 +40,8 @@
  * depth test so they do not need it, and adding it would make them disagree with
  * `map.project`.
  *
- * `map.project` itself is not used for hit testing, although with the same elevation it lands
+ * `map.project` itself is used for hit testing only while the map is drawn as a globe, whose
+ * projection is not copied here. On a flat map it is not, although with the same elevation it lands
  * within hundredths of a pixel of this projection. Hit testing must follow what the shader
  * draws, and `map.project` is fast only where a drawn tile covers the point: measured on
  * maplibre 6.11.1 with 10 000 points it takes 2.6 ms (pitch 0) to 4.2 ms (pitch 60) inside

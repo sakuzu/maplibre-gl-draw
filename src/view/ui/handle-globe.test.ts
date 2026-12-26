@@ -79,5 +79,36 @@ describe('hitTestHandles on a globe', () => {
     const atEdge = [point([89.98, 0])];
     expect(hit(atEdge, 8_999, 0, edged)).toBe('move');
     expect(hit(atEdge, 9_050, 0, edged)).toBeNull();
+    // The frame of the marker is drawn past the edge
+    expect(hit(atEdge, 9_010, 0, edged)).toBe('move');
+    const line = featureOf('LineString', {
+      type: 'LineString',
+      coordinates: [
+        [80, -5],
+        [90, 5],
+      ],
+    });
+    expect(hit([line], 8_990, 0, edged)).toBe('move');
+    expect(hit([line], 9_005, 0, edged)).toBeNull();
+  });
+
+  it('takes no auxiliary handle of a point of the far side', () => {
+    // Placed beside where the map projects the point, on the near side
+    const handle = () => [
+      { providerId: 'p', handle: { id: 'h', position: [10.3, 0] as Coordinate } },
+    ];
+    const at = (lng: number) =>
+      hitTestHandles(
+        { x: 1_030, y: 0 },
+        [point([lng, 0])],
+        transform,
+        DEFAULT_SELECTION_CONFIG,
+        ZOOM,
+        createSelectionScope(),
+        undefined,
+        handle,
+      )?.type ?? null;
+    expect(at(10)).toBe('auxiliary');
+    expect(at(170)).toBeNull();
   });
 });

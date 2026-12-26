@@ -14,13 +14,12 @@
  */
 
 import type { SelectionUIConfig } from '../../shared/config/selection.js';
-import type { CoordinateTransform } from '../../shared/math/index.js';
+import type { CoordinateTransform, ScreenPoint } from '../../shared/math/index.js';
 import { applyMarginToBoundingBox, clampCoordinate } from '../../shared/math/index.js';
 import { nearestLongitude } from '../../shared/math/longitude.js';
 import type { Coordinate, Feature } from '../../store/types.js';
 import {
   type BoundingBoxCoords,
-  computeBoundingBox,
   hasZeroArea,
   resolvePointFrameCornersWith,
   type SelectionExtensionRegistry,
@@ -59,133 +58,96 @@ export function widenBox(
   };
 }
 
-/**
- * Compute the bounding box with a margin of a feature in geographic coordinates
- *
- * Supports every feature type:
- * - Point: the icon size + the margin are computed in screen coordinates and converted
- *   into geographic coordinates
- * - LineString/Polygon: the margin is applied by applyMarginToBoundingBox
- *
- * @param feature The target feature
- * @param transform The coordinate transform
- * @param config The selection UI configuration
- * @param place The zoom and the pointer
- * @returns The bounding box with a margin in geographic coordinates, or null when it
- * cannot be computed, or when the feature is a point on the far side of the globe (its marker is
- * not drawn, and has no place on the screen)
- */
-export function computeFeatureGeoBoundingBox(
-  feature: Feature,
-  transform: CoordinateTransform,
-  config: SelectionUIConfig,
-  place: GeoBoxPlace,
-  extensions?: SelectionExtensionRegistry,
-): BoundingBoxCoords | null {
-  const margin = config.boundingBox.margin;
-
-  // Compute the bbox for the selection UI (the draw instance's custom types included)
-  const selectionBbox = computeBoundingBox(feature, extensions);
-  if (!selectionBbox) return null;
-
-  // Zero area (a single-coordinate feature such as Point) is expanded in pixels on screen
-  if (hasZeroArea(selectionBbox)) {
-    if (transform.isBeyondHorizon?.(selectionBbox.center)) return null;
-    return computeSingleCoordGeoBoundingBox(
-      feature,
-      selectionBbox.center,
-      transform,
-      margin,
-      place,
-      extensions,
-    );
-  }
-
-  // A bbox that has a size is expanded by the margin
-  return widenBox(selectionBbox, margin, place);
+/** What the frames are tested with */
+export interface FramePress {
+  readonly screenPoint: ScreenPoint;
+  /** The place under the pointer, as `unproject` gives it, on any copy of the world */
+  readonly lngLat: Coordinate;
+  /** Whether that place is under the pointer: beside the globe it is the nearest one of its edge */
+  readonly isOnMap: boolean;
+  readonly zoom: number;
+  readonly transform: CoordinateTransform;
 }
 
 /**
- * Whether a place is inside a frame drawn for the features selected
+ * Whether a press is inside a frame drawn for the features selected
  *
  * The frames are the one around each feature and, of several, the one around all of them. The
  * frame of a point stands around its marker, so it can stick out of the one around all of them.
  *
- * @param place The place under the pointer, and the zoom
+ * @param press The press
  * @param features The features selected
+ * @param boxOf The box the frame of a feature is drawn from
  * @param whole The box of all of them, widened ({@link widenBox})
- * @param transform The coordinate transform
  * @param config The selection UI configuration
- * @param extensions The draw instance's extension points (custom bounding boxes and point
- *   frame extents)
+ * @param extensions The draw instance's extension points (the frames of points)
  */
 export function isInsideFrames(
-  place: { readonly lngLat: Coordinate; readonly zoom: number },
-  features: Feature[],
+  press: FramePress,
+  features: readonly Feature[],
+  boxOf: (feature: Feature) => BoundingBoxCoords | null,
   whole: BoundingBoxCoords,
-  transform: CoordinateTransform,
   config: SelectionUIConfig,
   extensions?: SelectionExtensionRegistry,
 ): boolean {
-  const { lngLat, zoom } = place;
-  if (features.length > 1 && isPointInGeoBoundingBox(lngLat, whole)) return true;
+  const { lngLat, isOnMap, zoom } = press;
+  const { margin } = config.boundingBox;
+  if (features.length > 1 && isOnMap && isPointInGeoBoundingBox(lngLat, whole)) return true;
   return features.some((feature) => {
-    const at = { zoom, pointerLng: lngLat[0] };
-    const box = computeFeatureGeoBoundingBox(feature, transform, config, at, extensions);
-    return box !== null && isPointInGeoBoundingBox(lngLat, box);
+    const box = boxOf(feature);
+    if (!box) return false;
+    // Not only a Point: a MultiPoint with a single point has no area either
+    if (hasZeroArea(box)) return isInsidePointFrame(press, feature, box.center, margin, extensions);
+    if (!isOnMap) return false;
+    return isPointInGeoBoundingBox(lngLat, widenBox(box, margin, { zoom, pointerLng: lngLat[0] }));
   });
 }
 
 /**
- * Compute the bounding box with a margin of a single-coordinate feature in geographic coordinates
+ * Whether a press is inside the frame of a single coordinate
  *
- * The extent of the frame of a point (registrable per type; the marker of a built-in point, or
- * a 12px square when unregistered)
- * plus the margin is computed in screen coordinates and converted into geographic ones.
- * The coordinate received is the center of the bbox (since features other than Point can
- * also be zero-area, e.g. a MultiPoint with a single point; coordinates must not be
- * treated as a Coordinate).
+ * The frame is drawn on the screen around the point projected (the outline or the extent of its
+ * marker, and the margin), so it is tested there. A point on the far side of the globe is
+ * projected on the near side and not drawn, which is asked last: it costs a way back from the
+ * screen.
  */
-function computeSingleCoordGeoBoundingBox(
+function isInsidePointFrame(
+  { screenPoint, lngLat, transform }: FramePress,
   feature: Feature,
   coord: Coordinate,
-  transform: CoordinateTransform,
   margin: number,
-  place: GeoBoxPlace,
   extensions: SelectionExtensionRegistry | undefined,
-): BoundingBoxCoords {
+): boolean {
   const center = transform.project(coord);
-
-  // The corners of the frame of the point (its outline, or its extent) + the margin
   const corners = extensions
     ? extensions.resolvePointFrameCorners(feature, center, margin)
     : resolvePointFrameCornersWith(undefined, undefined, feature, center, margin);
 
-  // Convert the 4 corners in screen coordinates into geographic coordinates, on the copy of the
-  // world nearest to the pointer: a globe gives the corners across the antimeridian on another one
-  const lng = nearestLongitude(coord[0], place.pointerLng);
-  const [topLeft, topRight, bottomRight, bottomLeft] = corners.map((corner): Coordinate => {
-    const at = transform.unproject(corner);
-    return [nearestLongitude(at.lng, lng), at.lat];
-  });
-
-  return { topLeft, topRight, bottomRight, bottomLeft, center: coord };
+  // The point is drawn on the copy of the world nearest to the pointer, and its frame with it
+  const lng = nearestLongitude(coord[0], lngLat[0]);
+  const drawn = lng === coord[0] ? center : transform.project([lng, coord[1]]);
+  const x = screenPoint.x - (drawn.x - center.x);
+  const y = screenPoint.y - (drawn.y - center.y);
+  const isInside = isInsideQuad(
+    [x, y],
+    corners.map((corner): Coordinate => [corner.x, corner.y]),
+  );
+  return isInside && !transform.isBeyondHorizon?.(coord);
 }
 
 /**
  * Decide whether a point in geographic coordinates is inside a convex quadrilateral
- *
- * Uses the cross product method. It decides whether the point is inside the convex
- * quadrilateral enclosed by the 4 corners.
  *
  * @param lngLat The geographic coordinate to test [lng, lat]
  * @param bbox The bounding box in geographic coordinates
  * @returns true when the point is inside the bbox
  */
 export function isPointInGeoBoundingBox(lngLat: Coordinate, bbox: BoundingBoxCoords): boolean {
-  // Inside test for a convex quadrilateral (the cross product method)
-  const corners = [bbox.topLeft, bbox.topRight, bbox.bottomRight, bbox.bottomLeft];
+  return isInsideQuad(lngLat, [bbox.topLeft, bbox.topRight, bbox.bottomRight, bbox.bottomLeft]);
+}
 
+/** Whether a point is inside a convex quadrilateral, the corners in order (the cross product) */
+function isInsideQuad(point: Coordinate, corners: readonly Coordinate[]): boolean {
   // For each edge, decide which side the point is on
   // If it is on the same side for every edge, it is inside
   let sign: number | null = null;
@@ -199,8 +161,8 @@ export function isPointInGeoBoundingBox(lngLat: Coordinate, bbox: BoundingBoxCoo
     const edgeY = p2[1] - p1[1];
 
     // The vector to the point
-    const toPointX = lngLat[0] - p1[0];
-    const toPointY = lngLat[1] - p1[1];
+    const toPointX = point[0] - p1[0];
+    const toPointY = point[1] - p1[1];
 
     // The cross product (2D)
     const cross = edgeX * toPointY - edgeY * toPointX;

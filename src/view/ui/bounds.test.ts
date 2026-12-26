@@ -14,22 +14,14 @@ import { DEFAULT_SELECTION_CONFIG } from '../../shared/config/selection.js';
 import type { CoordinateTransform } from '../../shared/math/index.js';
 import { wrapLongitude } from '../../shared/math/longitude.js';
 import type { Coordinate, Feature } from '../../store/types.js';
-import {
-  computeFeatureGeoBoundingBox,
-  isInsideFrames,
-  isPointInGeoBoundingBox,
-  widenBox,
-} from './bounds.js';
-import { computeCombinedBoundingBox } from './selection-ui/index.js';
+import { isInsideFrames, widenBox } from './bounds.js';
+import { computeBoundingBox, computeCombinedBoundingBox } from './selection-ui/index.js';
 
 /** A planar transform where 1 degree = 100px (for the tests) */
 const transform: CoordinateTransform = {
   project: (lngLat) => ({ x: lngLat[0] * 100, y: -lngLat[1] * 100 }),
   unproject: (point) => ({ lng: point.x / 100, lat: -point.y / 100 }),
 };
-
-/** The zoom of the transform, and a pointer on the copy of the world the coordinates are on */
-const PLACE = { zoom: 7, pointerLng: 100 };
 
 function makeFeature(partial: Pick<Feature, 'type' | 'geometry'>): Feature {
   return {
@@ -44,17 +36,6 @@ function makeFeature(partial: Pick<Feature, 'type' | 'geometry'>): Feature {
   };
 }
 
-function expectFiniteBbox(bbox: ReturnType<typeof computeFeatureGeoBoundingBox>): void {
-  expect(bbox).not.toBeNull();
-  if (!bbox) return;
-  for (const corner of [bbox.topLeft, bbox.topRight, bbox.bottomRight, bbox.bottomLeft]) {
-    expect(Number.isFinite(corner[0])).toBe(true);
-    expect(Number.isFinite(corner[1])).toBe(true);
-  }
-  expect(Number.isFinite(bbox.center[0])).toBe(true);
-  expect(Number.isFinite(bbox.center[1])).toBe(true);
-}
-
 /** Whether a place is inside a frame of the features, at a zoom */
 function takesAt(
   lngLat: Coordinate,
@@ -66,45 +47,43 @@ function takesAt(
   const bbox = computeCombinedBoundingBox(features);
   if (!bbox) return false;
   const whole = widenBox(bbox, margin, { zoom, pointerLng: lngLat[0] });
-  return isInsideFrames({ lngLat, zoom }, features, whole, on, DEFAULT_SELECTION_CONFIG);
+  const press = { screenPoint: on.project(lngLat), lngLat, isOnMap: true, zoom, transform: on };
+  return isInsideFrames(press, features, computeBoundingBox, whole, DEFAULT_SELECTION_CONFIG);
 }
 
-describe('computeFeatureGeoBoundingBox the zero-area path', () => {
-  it('returns a finite bbox centered on the coordinate for a Point', () => {
-    const feature = makeFeature({
-      type: 'Point',
-      geometry: { type: 'Point', coordinates: [139.7, 35.7] },
-    });
-    const bbox = computeFeatureGeoBoundingBox(feature, transform, DEFAULT_SELECTION_CONFIG, PLACE);
-    expectFiniteBbox(bbox);
-    expect(bbox?.center).toEqual([139.7, 35.7]);
-  });
-
-  it('emits no NaN for a MultiPoint with a single point and centers on that point', () => {
-    const feature = makeFeature({
+describe('the frame of a feature without an area', () => {
+  const same: Record<string, Pick<Feature, 'type' | 'geometry'>> = {
+    'a Point': { type: 'Point', geometry: { type: 'Point', coordinates: [139.7, 35.7] } },
+    'a MultiPoint with a single point': {
       type: 'MultiPoint',
-      geometry: { type: 'MultiPoint', coordinates: [[139.74, 35.73]] },
-    });
-    const bbox = computeFeatureGeoBoundingBox(feature, transform, DEFAULT_SELECTION_CONFIG, PLACE);
-    expectFiniteBbox(bbox);
-    expect(bbox?.center).toEqual([139.74, 35.73]);
-  });
-
-  it('emits no NaN for a LineString whose vertices are all the same coordinate', () => {
-    const feature = makeFeature({
+      geometry: { type: 'MultiPoint', coordinates: [[139.7, 35.7]] },
+    },
+    'a LineString whose vertices are all the same': {
       type: 'LineString',
       geometry: {
         type: 'LineString',
         coordinates: [
-          [10, 20],
-          [10, 20],
+          [139.7, 35.7],
+          [139.7, 35.7],
         ],
       },
+    },
+  };
+  for (const [name, partial] of Object.entries(same)) {
+    it(`is around the coordinate of ${name}`, () => {
+      const feature = makeFeature(partial);
+      // 6 pixels and the margin of 10 on each side, at 100 pixels per degree
+      for (const [dx, dy] of [
+        [0, 0],
+        [0.15, 0.15],
+        [-0.15, -0.15],
+      ]) {
+        expect(takesAt([139.7 + dx, 35.7 + dy], [feature], transform, 7)).toBe(true);
+      }
+      expect(takesAt([139.7 + 0.17, 35.7], [feature], transform, 7)).toBe(false);
+      expect(takesAt([139.7, 35.7 - 0.17], [feature], transform, 7)).toBe(false);
     });
-    const bbox = computeFeatureGeoBoundingBox(feature, transform, DEFAULT_SELECTION_CONFIG, PLACE);
-    expectFiniteBbox(bbox);
-    expect(bbox?.center).toEqual([10, 20]);
-  });
+  }
 });
 
 describe('isInsideFrames', () => {
@@ -173,17 +152,10 @@ describe('on a globe', () => {
 
   it('a point at the antimeridian is taken from both sides of it', () => {
     const near: CoordinateTransform = { ...globe, isBeyondHorizon: () => false };
-    for (const pointerLng of [179.999, -179.999]) {
-      const place = { zoom: 2, pointerLng };
-      const box = computeFeatureGeoBoundingBox(
-        pointAt(180, 0),
-        near,
-        DEFAULT_SELECTION_CONFIG,
-        place,
-      );
-      expect(box && isPointInGeoBoundingBox([pointerLng, 0], box)).toBe(true);
-      expect(box && isPointInGeoBoundingBox([0, 0], box)).toBe(false);
-    }
+    const point = [pointAt(180, 0)];
+    expect(takesAt([179.999, 0], point, near, 2)).toBe(true);
+    expect(takesAt([-179.999, 0], point, near, 2)).toBe(true);
+    expect(takesAt([0, 0], point, near, 2)).toBe(false);
   });
 
   it('the box of an area stays around it, on the copy of the world of the pointer', () => {
@@ -206,9 +178,8 @@ describe('on a globe', () => {
   });
 
   it('the box of an area that reaches a pole can be projected', () => {
-    const place = { zoom: 2, pointerLng: 0 };
-    const area = areaOf(-180, -90, 180, -63);
-    const box = computeFeatureGeoBoundingBox(area, globe, DEFAULT_SELECTION_CONFIG, place);
+    const bbox = computeBoundingBox(areaOf(-180, -90, 180, -63));
+    const box = bbox && widenBox(bbox, 10, { zoom: 2, pointerLng: 0 });
     expect(
       box && [box.bottomLeft, box.bottomRight].map((corner) => globe.project(corner)),
     ).toHaveLength(2);

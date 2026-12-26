@@ -126,7 +126,8 @@ export interface CoordinateTransform {
  * instance holds the projector of its own terrain state and passes it to
  * `createCoordinateTransform`.
  *
- * When project returns null (terrain is disabled, or the frame state is not yet established),
+ * When project returns null (terrain is disabled, the frame state is not yet established, or the
+ * map is drawn as a globe),
  * it falls back to MapLibre's project. The path taken when there is no terrain is exactly the
  * same as before the injection existed (which guarantees zero regression).
  */

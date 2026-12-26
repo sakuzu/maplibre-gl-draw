@@ -979,25 +979,25 @@ Each item has the same five parts.
   from `z_globeness_threshold` (0.2) on. `map.project` projects such a
   position onto the near face.
 - What we rely on — assumption. Our shaders project through
-  `projectTileWithElevation`, so the clip hides what lies behind the
-  sphere. A marker and the selection frame of a point
+  `projectTileWithElevation`, so the clip hides what lies behind the sphere.
+  A marker and the selection frame of a point
   (`src/view/renderers/anchored-outline.ts`) put the depth of their anchor
-  on every vertex, so the far side clips them whole; the combined frame of
-  a multiple selection is a box on the map and is clipped like any line.
+  on every vertex, so the far side clips them whole; the combined frame of a
+  multiple selection is a box on the map and is clipped like any line.
   Nothing of a frame is made from `map.project` on the CPU. The box a
   selected point is grabbed by is made from it, so
   `CoordinateTransform.isBeyondHorizon` (`src/shared/math/transform.ts`)
   tells a position the near face covers: `map.unproject` gives another
   place, more than 200 km away, where `map.project` puts it. Such a point
-  has no box, and such a handle is not hit. The box of an area, and that
-  of several features, is widened on the map plane and not
-  through the screen (`widenBox` in `src/view/ui/bounds.ts`). Beside the
-  disc `map.unproject` gives the nearest place of its edge, and on it
-  `map.project` gives the same point back: a press more than 2 px from
-  there is on no frame (`isOnMap` in `src/view/ui/handle-test.ts`). A
-  position nearer than that beyond the edge still is, and so is one behind
-  the camera at a pitch near 85, which `map.unproject` gives back as it
-  is.
+  has no frame to grab, and such a handle is not hit. The frame of a point
+  is tested on the screen, and the box of an area, or of several features,
+  on the map plane (`isInsideFrames` and `widenBox` in
+  `src/view/ui/bounds.ts`). Beside the disc `map.unproject` gives the
+  nearest place of its edge, and on it `map.project` gives the same point
+  back: a press more than 2 px from there is in no such box (`isOnMap` in
+  `src/view/ui/handle-test.ts`). A position nearer than that beyond the edge
+  still is, and so is one behind the camera at a pitch near 85, which
+  `map.unproject` gives back as it is.
 - Symptoms when it breaks — the frame of a selected point behind the
   sphere is drawn on its near face, or a drag of the near face moves it.
 - Check when upgrading — `src/e2e/globe.e2e.test.ts` holds that a point

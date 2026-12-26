@@ -16,7 +16,6 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { DEFAULT_SELECTION_CONFIG } from '../../shared/config/selection.js';
 import type { CoordinateTransform } from '../../shared/math/index.js';
 import type { Feature } from '../../store/types.js';
-import { computeFeatureGeoBoundingBox } from './bounds.js';
 import { hitTestHandles } from './handle-test.js';
 import { createSelectionScope } from './selection-scope.js';
 import type { PointFrameExtent } from './selection-ui/index.js';
@@ -56,22 +55,18 @@ function makeFeature(partial: Pick<Feature, 'type' | 'geometry'>): Feature {
 const pointFeature = (): Feature =>
   makeFeature({ type: 'Point', geometry: { type: 'Point', coordinates: [0, 0] } });
 
-/** Take out the half width and half height of the frame in screen pixels */
+/** The half width and the half height of the frame in screen pixels, as presses find its edges */
 function framePx(feature: Feature): { halfWidth: number; halfHeight: number } {
-  const bbox = computeFeatureGeoBoundingBox(
-    feature,
-    transform,
-    DEFAULT_SELECTION_CONFIG,
-    { zoom: 10, pointerLng: 0 },
-    scope.extensions,
-  );
-  if (!bbox) throw new Error('bbox cannot be computed');
-  const topLeft = transform.project(bbox.topLeft);
-  const bottomRight = transform.project(bbox.bottomRight);
-  return {
-    halfWidth: (bottomRight.x - topLeft.x) / 2,
-    halfHeight: (bottomRight.y - topLeft.y) / 2,
+  const [lng, lat] = (
+    feature.geometry as { coordinates: number[] | number[][] }
+  ).coordinates.flat();
+  const center = transform.project([lng, lat]);
+  const reach = (dx: number, dy: number): number => {
+    let px = 0;
+    while (hit(center.x + dx * (px + 1), center.y + dy * (px + 1), feature)) px++;
+    return px;
   };
+  return { halfWidth: reach(1, 0), halfHeight: reach(0, 1) };
 }
 
 function hit(x: number, y: number, feature: Feature) {
@@ -159,21 +154,18 @@ describe('the outline of the selection box of a point', () => {
     makeFeature({ type: 'Turned', geometry: { type: 'Point', coordinates: [1, 1] } });
 
   it('draws the frame along the outline, every edge moved out by the margin', () => {
-    const bbox = computeFeatureGeoBoundingBox(
-      turned(),
-      transform,
-      DEFAULT_SELECTION_CONFIG,
-      { zoom: 10, pointerLng: 0 },
-      scope.extensions,
-    );
-    if (!bbox) throw new Error('bbox cannot be computed');
-    const top = transform.project(bbox.topLeft);
-    const right = transform.project(bbox.topRight);
     // The edges of the diamond are turned by 45 degrees, so its tips move by MARGIN * sqrt(2)
-    expect(top.x).toBeCloseTo(100);
-    expect(top.y).toBeCloseTo(-100 - (40 + MARGIN * Math.SQRT2));
-    expect(right.x).toBeCloseTo(100 + 40 + MARGIN * Math.SQRT2);
-    expect(right.y).toBeCloseTo(-100);
+    const tip = 40 + MARGIN * Math.SQRT2;
+    for (const [dx, dy] of [
+      [0, -1],
+      [1, 0],
+      [0, 1],
+      [-1, 0],
+    ]) {
+      const at = (px: number) => hit(100 + dx * px, -100 + dy * px, turned())?.type ?? null;
+      expect(at(tip - 0.01)).toBe('move');
+      expect(at(tip + 0.01)).toBeNull();
+    }
   });
 
   it('grabs the inside of the outline as a move, and no resize or rotate', () => {

@@ -304,7 +304,12 @@ application and an extension of 2.x change.
   place they were grabbed at was off by so much that a press on the middle
   of a handle could miss it.
 - On a globe with terrain, the handles and the vertices of the selection
-  can be grabbed.
+  can be grabbed. Over high ground, zoomed in or on a tilted map, they are
+  still grabbed some pixels away from where they are drawn.
+- `TerrainAnchors.project` returns `null` while the map is drawn as a
+  globe, where it gave a wrong point. Use `map.project` there.
+- Over terrain, with many points selected, moving the pointer no longer
+  holds the page (about 80 milliseconds a move with 1,024 points).
 - Of several features selected, what is grabbed is the frame drawn around
   them, all of it, and the frame of each. With features more than half the
   world apart, a part of the frame did not grab, and places outside it

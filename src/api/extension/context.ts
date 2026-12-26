@@ -26,7 +26,8 @@ export interface TerrainAnchors {
   /**
    * The point on the screen of a position lifted to the ground.
    *
-   * @returns The point, or `null` when the terrain is off or not ready
+   * @returns The point, or `null` when the terrain is off or not ready, or the map is drawn as a
+   *   globe: `map.project` gives the point then
    */
   project(lngLat: Position): ScreenPoint | null;
   /**
