@@ -2201,6 +2201,12 @@ pixel is inside a polygon or how far it is from a line.
   width: that of one triangle jumps at every edge of the mesh and tears the
   line on fine relief, and that of a wider slope spreads the line beside a
   bank
+- The projection of one place does not tell whether the ground hides it. A line
+  right behind a bank would show through the bank. The way to the place over the
+  ground, by way of its halfway point, turns back on the screen there, so what
+  it is longer than the straight way counts as distance too, past
+  `DRAPE_DETOUR_PX`. One row of pixels of a wide line can stay along the edge of
+  the bank
 - Edges are binned into cells within each tile on the CPU and passed as a
   float texture (`drape/binning.ts`). A tile over
   `DRAPE_MAX_EDGES_PER_TILE` (120,000) edges is degraded without being

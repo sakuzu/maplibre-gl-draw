@@ -15,8 +15,7 @@
  * our own triangles to disagree with the terrain). No lift (depth bias) is needed
  * either, so the "silhouette show-through" in which the fill on the far side of a
  * ridge shows through does not exist in principle. The line width can also be kept
- * constant in screen pixels (a Jacobian maps a distance in tile-local
- * coordinates to a screen distance).
+ * constant in screen pixels (the distance is measured to where the line is drawn on the screen).
  *
  * The limits and the degradation follow the upper limits of binning.ts. Only when
  * those limits are exceeded does the caller fall back to the conventional vertex
@@ -208,6 +207,12 @@ const DRAPE_SLOPE_CELLS = 4;
  */
 const DRAPE_MEASURED_WIDTHS = 4;
 
+/**
+ * How much longer than straight the way over the ground to a place may be on the screen before the
+ * place counts as hidden (pixels)
+ */
+const DRAPE_DETOUR_PX = 1;
+
 const VERTEX_SOURCE = (prelude: string, define: string): string => `#version 300 es
 ${prelude}
 ${define}
@@ -359,7 +364,10 @@ float closestAt(vec2 a, vec2 b) {
 // The elevation of the ground as it is drawn, at a place of the tile: the plane of the triangle of
 // the mesh it is in (mesh.ts; a cell is cut from its first corner to the opposite one)
 float groundElevation(vec2 at) {
-    vec2 place = clamp(at, vec2(0.0), vec2(1.0)) * u_mesh_cells;
+    // (beyond the tile, whose DEM ends there, the ground goes on with the slope around the pixel)
+    vec2 inTile = clamp(at, vec2(0.0), vec2(1.0));
+    float beyond = dot(at - inTile, v_slope);
+    vec2 place = inTile * u_mesh_cells;
     vec2 cell = min(floor(place), vec2(u_mesh_cells - 1.0));
     vec2 f = place - cell;
     float size = ${TILE_EXTENT}.0 / u_mesh_cells;
@@ -367,24 +375,37 @@ float groundElevation(vec2 at) {
     float far = drape_get_elevation((cell + 1.0) * size);
     bool right = f.x > f.y;
     float corner = drape_get_elevation((cell + (right ? vec2(1.0, 0.0) : vec2(0.0, 1.0))) * size);
-    return right
+    return beyond + (right
         ? near + f.x * (corner - near) + f.y * (far - corner)
-        : near + f.y * (corner - near) + f.x * (far - corner);
+        : near + f.y * (corner - near) + f.x * (far - corner));
 }
 
-// The distance on the screen from the pixel to a place of the ground (pixels)
+// Where a place of the ground is drawn on the screen, from the pixel (pixels)
 //
 // The place is projected with its own elevation, from the pixel on: the projection is linear in
 // the clip coordinates, so this is where it is drawn, whatever the ground does between the two
-float screenDistance(vec2 at, vec2 ndc) {
+vec2 screenOffset(vec2 at, vec2 ndc) {
     vec2 along = at - v_tile;
     vec3 change = v_clip_du * along.x + v_clip_dv * along.y
         + v_clip_de * (groundElevation(at) - v_ele);
     float w = 1.0 / gl_FragCoord.w;
     float wThere = w + change.z;
     // (behind the camera)
-    if (wThere <= 0.0) return 1.0e9;
-    return length(((ndc * w + change.xy) / wThere - ndc) * 0.5 * u_viewport);
+    if (wThere <= 0.0) return vec2(1.0e9);
+    return ((ndc * w + change.xy) / wThere - ndc) * 0.5 * u_viewport;
+}
+
+// The distance on the screen from the pixel to a place of the ground (pixels)
+//
+// A place hidden behind a rise of the ground may be drawn right at the pixel. The way to it over
+// the ground then goes up to the rise and back down on the screen, so what that way is longer than
+// the straight one counts too. A little of it is let pass, for the bumps of a ground in view
+float screenDistance(vec2 at, vec2 ndc) {
+    vec2 there = screenOffset(at, ndc);
+    vec2 halfway = screenOffset(mix(v_tile, at, 0.5), ndc);
+    float straight = length(there);
+    float detour = length(halfway) + length(there - halfway) - straight;
+    return max(straight, detour - ${DRAPE_DETOUR_PX}.0);
 }
 
 // The screen distance from the pixel to the dashes of a pattern on one edge, and where on the edge
