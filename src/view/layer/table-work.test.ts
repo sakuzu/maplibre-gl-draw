@@ -17,7 +17,8 @@ import {
   WORK_SCENES,
   workDuring,
 } from '../../test-utils.js';
-import type { TableLayerRenderer, TableWorkStats } from './table-retained.js';
+import type { TableWorkStats } from './table-draw-types.js';
+import type { TableLayerRenderer } from './table-retained.js';
 
 type Instance = ReturnType<typeof createCountedInstance>;
 

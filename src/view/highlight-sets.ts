@@ -29,8 +29,7 @@ import type { SelectionUIConfig } from '../shared/config/selection.js';
 export const HIGHLIGHT_CAPACITY = 255;
 
 /**
- * The most frames of features drawn one at a time (the images, the custom types, the features
- * with companions) in a frame, over every set
+ * The most frames of features drawn one at a time (the images, the custom types) in a frame, over every set
  *
  * A first value, as many as the selection frames one at a time; it is to be measured.
  */

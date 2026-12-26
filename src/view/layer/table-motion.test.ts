@@ -19,7 +19,8 @@ import { ROW_STATE_MOTION_MASK, ROW_STATE_MOTION_SHIFT } from '../renderers/row-
 import type { RowsChunkData } from '../renderers/rows/rows-format.js';
 import { type RowsChunk, RowsRenderer } from '../renderers/rows/rows-renderer.js';
 import { type InverseRegion, inverseRegion, regionMeets } from '../sketch/drawn-inverse.js';
-import type { TableDrawRecord, TableLayerRenderer } from './table-retained.js';
+import type { TableDrawRecord } from './table-draw-types.js';
+import type { TableLayerRenderer } from './table-retained.js';
 
 type Instance = ReturnType<typeof createCountedInstance>;
 

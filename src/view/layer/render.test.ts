@@ -35,7 +35,8 @@ import { BatchManager } from '../renderers/batch-manager.js';
 import { ViewportFilter } from '../viewport.js';
 import { type RenderLayersRange, renderLayers } from './render.js';
 import type { Renderers } from './renderers.js';
-import type { TableDrawDeps, TableLayerRenderer } from './table-retained.js';
+import type { TableDrawDeps } from './table-draw-types.js';
+import type { TableLayerRenderer } from './table-retained.js';
 
 function makeFeature(id: string, type: Feature['type'], layerId: string): Feature {
   return {

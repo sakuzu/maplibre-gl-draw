@@ -15,7 +15,8 @@ import { createFeatureCompanionRegistry } from '../feature-companion.js';
 import { frameRangeOf, type ViewPassFields } from '../viewport.js';
 import { renderLayers } from './render.js';
 import type { Renderers } from './renderers.js';
-import type { TableLayerFrame, TableLayerRenderer } from './table-retained.js';
+import type { TableLayerFrame } from './table-draw-types.js';
+import type { TableLayerRenderer } from './table-retained.js';
 
 const BOUNDS = { minX: -190, minY: -10, maxX: -170, maxY: 10 };
 

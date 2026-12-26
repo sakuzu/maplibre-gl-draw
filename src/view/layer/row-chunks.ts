@@ -941,27 +941,17 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
     }
     if (host.turnsOf(set, chunk, schedule).length === 0) return;
     const pass = this.pass as RowChunksPass;
+    const texture = this.textureToDraw(set, chunk);
     // A chunk of the frames the drape paints that cannot be drawn (not built yet, or refused for
     // the share of the parts that give way) draws its points from the chunks of the other frames,
     // or waits for them
-    const draped = chunk.type === 'rows' && chunk.draped;
-    if (!chunk.batches) {
-      this.left = true;
-      if (draped) this.drawFromOtherSide(set, from, to, false);
-      return;
-    }
-    // A set drawn for the first time, and a chunk built in this frame, are written now (in the
-    // pass before the main one otherwise), so that what the frame before drew is drawn in it
-    const texture = host.textureOf(set);
-    if (chunk.type === 'rows' && !chunk.batches.uploaded) this.rows?.flushUploads();
-    if (chunk.type === 'rows' && chunk.batches.refused > 0) {
-      this.refusedChunk(chunk);
-      this.drawFromOtherSide(set, from, to, true);
-      return;
-    }
-    if (!texture || (chunk.type === 'rows' && !chunk.batches.uploaded)) {
-      this.left = true;
-      if (draped) this.drawFromOtherSide(set, from, to, false);
+    if (!chunk.batches || !texture) {
+      const refused = isRefused(chunk);
+      if (refused) this.refusedChunk(chunk as RowsChunkState);
+      else this.left = true;
+      if (refused || (chunk.type === 'rows' && chunk.draped)) {
+        this.drawFromOtherSide(set, from, to, refused);
+      }
       return;
     }
     if (chunk.type === 'rows') {
@@ -971,6 +961,37 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
     }
     drawKindBatch(chunk.batches, pass.renderers, pass.zoom, pass.projectionData, pass.factors);
     host.record?.(set, chunk.range.kind, from, to);
+  }
+
+  /**
+   * Whether a chunk of a set draws its rows in this pass (`drawRange`), so that what is drawn among
+   * them is drawn with them: it is in view and on the GPU, or, in a frame the drape paints, its
+   * points are drawn from the chunks of the other frames
+   */
+  drawsRows(set: S, chunk: RowChunk): boolean {
+    if (chunk.type === 'immediate') return true;
+    if (this.host.turnsOf(set, chunk, this.schedule).length === 0) return false;
+    if (this.textureToDraw(set, chunk)) return true;
+    if (chunk.type !== 'rows' || !chunk.draped) return false;
+    const refused = isRefused(chunk);
+    if (refused) this.releaseRefused(chunk);
+    const { from, to } = chunk.range;
+    const others = this.otherSideInView(set, from, to, refused);
+    return others.length > 0 && others.every(({ batches }) => batches?.uploaded === true);
+  }
+
+  /**
+   * The texture of the state of the rows of a set when a chunk of it can be drawn from its batches
+   * (null while they are not built or not on the GPU, and when they were refused). A set drawn for
+   * the first time, and a chunk built in this frame, are written now (in the pass before the main
+   * one otherwise), so that what the frame before drew is drawn in it
+   */
+  private textureToDraw(set: S, chunk: RowsChunkState | KindChunkState): RowStateTexture | null {
+    if (!chunk.batches) return null;
+    const texture = this.host.textureOf(set);
+    if (chunk.type === 'retained') return texture;
+    if (!chunk.batches.uploaded) this.rows?.flushUploads();
+    return chunk.batches.refused === 0 && chunk.batches.uploaded ? texture : null;
   }
 
   /**
@@ -1002,27 +1023,38 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
    * for the surface of the frame are drawn. The rows not drawn wait for a later frame
    */
   private drawFromOtherSide(set: S, from: number, to: number, build: boolean): void {
-    if (!this.env.bothSides || this.host.cutOf(set).drawing !== 'draped') return;
-    const chunks = build ? this.builtOtherSide(set) : this.otherSideReady(set);
-    if (!chunks) {
-      this.left = true;
-      return;
-    }
     const pass = this.pass as RowChunksPass;
     const texture = this.host.textureOf(set);
-    for (const chunk of chunks) {
-      if (chunk.type !== 'rows') continue;
-      const a = Math.max(from, chunk.range.from);
-      const b = Math.min(to, chunk.range.to);
-      if (b <= a || this.host.turnsOf(set, chunk, this.schedule).length === 0) continue;
-      const gpu = chunk.batches;
-      if (gpu && !gpu.uploaded) this.rows?.flushUploads();
-      if (!gpu?.uploaded || !texture) {
+    for (const chunk of this.otherSideInView(set, from, to, build)) {
+      if (!chunk.batches?.uploaded || !texture) {
         this.left = true;
         continue;
       }
+      const a = Math.max(from, chunk.range.from);
+      const b = Math.min(to, chunk.range.to);
       this.turns.drawOtherSide(set, chunk, a, b, pass, texture);
     }
+  }
+
+  /**
+   * The chunks of the other frames of a set that hold rows of `[from, to)` in view, for a frame the
+   * drape paints (`drawFromOtherSide`), those built written to the GPU
+   */
+  private otherSideInView(set: S, from: number, to: number, build: boolean): RowsChunkState[] {
+    if (!this.env.bothSides || this.host.cutOf(set).drawing !== 'draped') return [];
+    const chunks = build ? this.builtOtherSide(set) : this.otherSideReady(set);
+    if (!chunks) {
+      this.left = true;
+      return [];
+    }
+    const inView: RowsChunkState[] = [];
+    for (const chunk of chunks) {
+      if (chunk.type !== 'rows' || chunk.range.to <= from || chunk.range.from >= to) continue;
+      if (this.host.turnsOf(set, chunk, this.schedule).length === 0) continue;
+      if (chunk.batches && !chunk.batches.uploaded) this.rows?.flushUploads();
+      inView.push(chunk);
+    }
+    return inView;
   }
 
   /**
@@ -1071,17 +1103,26 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
    * what it holds fits (its points are drawn from the chunks of the other frames until then)
    */
   private refusedChunk(chunk: RowsChunkState): void {
-    const gpu = chunk.batches as RowsChunk;
-    if (!gpu.disposed) {
-      this.cuts.drop(gpu);
-      this.rows?.disposeChunk(gpu);
-      this.host.makeRoom?.();
-    }
-    if (this.env.ledger.fits(gpu.refused)) {
+    this.releaseRefused(chunk);
+    if (this.env.ledger.fits((chunk.batches as RowsChunk).refused)) {
       this.invalidateChunk(chunk, false);
       this.left = true;
     }
   }
+
+  /** Lets go of a chunk refused, and of the chunks of its frames not used in this one */
+  private releaseRefused(chunk: RowsChunkState): void {
+    const gpu = chunk.batches as RowsChunk;
+    if (gpu.disposed) return;
+    this.cuts.drop(gpu);
+    this.rows?.disposeChunk(gpu);
+    this.host.makeRoom?.();
+  }
+}
+
+/** Whether the batches of a chunk were refused for the share of the parts that give way */
+function isRefused(chunk: RowChunk): boolean {
+  return chunk.type === 'rows' && chunk.batches !== null && chunk.batches.refused > 0;
 }
 
 /** The fields of the side a set draws, apart from the set */

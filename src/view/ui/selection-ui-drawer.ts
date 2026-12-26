@@ -184,7 +184,7 @@ export function renderSelectionUI(
 /**
  * Draw the selection UI of a selection of many features, but for the frames of its rows (drawn on
  * the GPU, `bulk-frames.ts`): the frames of the features framed from their features (the images,
- * the custom types, the features with companions, the ones drawn in this frame), the frame of every
+ * the custom types, the ones drawn at once in this frame), the frame of every
  * feature selected and its resize and rotate handles, as for a selection of several features
  *
  * @param framed The features framed from their features, on this copy of the world

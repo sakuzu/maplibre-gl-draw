@@ -27,7 +27,8 @@ import {
 } from '../../test-utils.js';
 import type { RowsChunk } from '../renderers/rows/rows-renderer.js';
 import type { RowsPass } from '../renderers/rows/rows-turns.js';
-import type { TableDrawRecord, TableLayerRenderer, TableWorkStats } from './table-retained.js';
+import type { TableDrawRecord, TableWorkStats } from './table-draw-types.js';
+import type { TableLayerRenderer } from './table-retained.js';
 
 type Instance = ReturnType<typeof createCountedInstance>;
 

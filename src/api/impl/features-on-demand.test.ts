@@ -380,7 +380,8 @@ describe('a provider of companions', () => {
     const drawn: string[] = [];
     renderer.forEachDrawnAtOnce((feature) => drawn.push(feature.id));
     const holders = ids.filter((_, i) => i % 500 === 0);
-    expect([...new Set(drawn)].sort()).toEqual([...holders].sort());
+    // They are in the chunks, as every other feature is
+    expect(drawn).toEqual([]);
     // A row that has none is written, then the chunks are cut again
     const made = renderer.stats.featuresMade;
     const { objectsCreated } = workDuring(instance.counts, () => {
@@ -391,12 +392,11 @@ describe('a provider of companions', () => {
     });
     expect(renderer.stats.featuresMade - made).toBeLessThanOrEqual(holders.length);
     expect(objectsCreated).toBeLessThan(60);
-    // A row that takes one is drawn at once from then on
+    // So is a row that takes one
     draw.features.update(ids[7], { properties: { lead: true } });
     settle(instance);
-    const then = new Set<string>();
-    renderer.forEachDrawnAtOnce((feature) => then.add(feature.id));
-    expect([...then].sort()).toEqual([...holders, ids[7]].sort());
+    renderer.forEachDrawnAtOnce((feature) => drawn.push(feature.id));
+    expect(drawn).toEqual([]);
   });
 });
 

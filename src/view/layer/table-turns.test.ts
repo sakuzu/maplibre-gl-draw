@@ -34,8 +34,9 @@ import type { RetainedChunkJob } from '../retained/chunk-scheduler.js';
 import { ProjectionUniformManager } from '../shaders/projection.js';
 import type { TerrainContext } from '../terrain/context.js';
 import { copyShares, type ViewRange } from '../viewport.js';
+import type { TableDrawRecord } from './table-draw-types.js';
 import type { TableMotion } from './table-motion.js';
-import type { TableDrawRecord, TableLayerRenderer } from './table-retained.js';
+import type { TableLayerRenderer } from './table-retained.js';
 
 type LngLat = [number, number];
 type Instance = ReturnType<typeof createCountedInstance>;

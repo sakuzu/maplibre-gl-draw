@@ -1162,9 +1162,11 @@ export const GHOST_SCENES: readonly GhostScene[] = (['grid', 'few', 'many'] as c
  *   texels wide: a point, lines of 2, 3 and 5 points, and a square
  * - `rows/layers/<map>`: four layers stacked, one with dashed or dotted rows after one without,
  *   so that one frame draws chunks with dashes and chunks without them in turn
+ * - `rows/companions/<map>`: features that have a companion (`LEAD_PROPERTY`) among features that
+ *   have none, each over the one before and under the one after, the companions across them
  */
 export interface RowsScene {
-  /** `rows/<address or small>`, or `rows/layers/<map>` */
+  /** `rows/<address or small>`, `rows/layers/<map>` or `rows/companions/<map>` */
   readonly name: string;
   readonly map: MapName;
   readonly document: DrawDocument;
@@ -1432,11 +1434,75 @@ function layersScene(map: MapName): RowsScene {
   };
 }
 
+/** The attribute of a feature that has a companion: where the line drawn from the feature ends */
+export const LEAD_PROPERTY = 'lead-to';
+
+/** The scene of features that have a companion among features that have none, overlapping */
+function companionsScene(map: MapName): RowsScene {
+  const at = placesOf(map);
+  const area = (id: string, x: number, y: number, color: string, lead?: [number, number]) =>
+    feature(
+      map,
+      id,
+      'Polygon',
+      {
+        type: 'Polygon',
+        coordinates: [[at(x, y), at(x + 3, y), at(x + 3, y - 3), at(x, y - 3), at(x, y)]],
+      },
+      { fillColor: color, fillOpacity: 0.8, strokeColor: '#202020', strokeWidth: 2 },
+      lead && { [LEAD_PROPERTY]: at(...lead) },
+    );
+  const point = (id: string, x: number, y: number, color: string, lead?: [number, number]) =>
+    feature(
+      map,
+      id,
+      'Point',
+      { type: 'Point', coordinates: at(x, y) },
+      { pointColor: color, pointRadius: 12, pointShape: 'circle' },
+      lead && { [LEAD_PROPERTY]: at(...lead) },
+    );
+  const line = (id: string, y: number, lineStyle: 'solid' | 'dashed', lead?: [number, number]) =>
+    feature(
+      map,
+      id,
+      'LineString',
+      { type: 'LineString', coordinates: [at(-6, y), at(0, y + 1), at(6, y)] },
+      { strokeColor: '#7b2cbf', strokeWidth: 5, lineStyle },
+      lead && { [LEAD_PROPERTY]: at(...lead) },
+    );
+  return {
+    name: `rows/companions/${map}`,
+    map,
+    document: layersDocument([
+      {
+        id: 'companions',
+        features: [
+          // The first row of the chunk
+          area('first', -6, 3, '#3a7d44', [-1, -3]),
+          area('between', -4, 2, '#f4a259'),
+          // Two one after the other
+          area('second', -2, 3, '#2e86ab', [4, -3]),
+          point('third', -3, 1, '#d1495b', [2, 3]),
+          line('under', -1, 'solid'),
+          line('fourth', 0, 'solid', [-5, -3]),
+          point('over', 0, 0, '#ffbf00'),
+          line('fifth', 1, 'dashed', [5, 3]),
+          area('sixth', 2, 1, '#5c4d7d', [-3, -2]),
+          // The last row
+          point('last', 4, 0, '#111111', [0, -3]),
+        ],
+      },
+    ]),
+    calls: [],
+  };
+}
+
 /** The scenes of the textures the rows are read from */
 export const ROWS_SCENES: readonly RowsScene[] = [
   addressScene(),
   smallScene(),
   ...MAPS.map((map) => layersScene(map)),
+  ...MAPS.map((map) => companionsScene(map)),
 ];
 
 /**

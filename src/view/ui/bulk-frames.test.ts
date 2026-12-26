@@ -435,6 +435,32 @@ describe('many features selected', () => {
     expect(framed.map((f) => f.type)).toEqual(['pin']);
   });
 
+  it('frame a feature that has a companion once, from its row', () => {
+    const instance = instanceOf();
+    instance.draw.extensions.companionProviders.add({
+      name: 'lead',
+      has: (feature) => feature.getProperty('lead') === true,
+      draw() {},
+      hitTest: () => null,
+    });
+    const ids = idsOf(
+      instance.draw.features.createMany(
+        gridPoints(1_500).map((each, i) =>
+          i === 7 ? { ...each, properties: { lead: true } } : each,
+        ),
+      ),
+    );
+    settle(instance);
+    const ui = watchSelectionUI();
+    instance.draw.selection.set('feature', ids);
+    instance.map.render();
+    expect(ui.many.mock.calls[0][0]).toEqual([]);
+    const rows = ui.groups.mock.calls[0][1] as BulkFrameRows;
+    const [entry] = drawnGroupsOf(instance);
+    const built = buildFrameInstances(entry.group, rows, (row) => entry.drawnAtOnce(row));
+    expect(built.count).toBe(1_500);
+  });
+
   it('frame the rows drawn one at a time in the frame from their features, not from their rows', () => {
     const instance = instanceOf();
     const ids = idsOf(

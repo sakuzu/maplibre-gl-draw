@@ -101,8 +101,9 @@ export function classifyRow<G extends object>(
     const sample = context.sampleOfRow(group, row);
     if (!sample || renderer.appliesTo.call(renderer, sample)) return 'immediate';
   }
-  // A feature with a companion needs a hook right before it
-  if (context.companions.any()) {
+  // The draw of a chunk by kind does not stop at a row, so a feature that has companions, which
+  // are drawn right before it, is drawn at once there
+  if (!context.oneDraw && context.companions.any()) {
     const holders = context.companions.holdersIn(context.document);
     const id = holders.size > 0 ? rows.featureIdOf(group, row) : undefined;
     if (id !== undefined && holders.has(id)) return 'immediate';

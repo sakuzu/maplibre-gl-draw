@@ -3,8 +3,7 @@
 
 /**
  * The boxes the frames of features drawn one at a time are drawn from, with the sketches: the
- * features with no row in the tables of the drawing (the images, the custom types, those with
- * companions), and every feature of an instance without these tables. The frames of the rows of a
+ * features with no row in the tables of the drawing (the images, the custom types), and every feature of an instance without these tables. The frames of the rows of a
  * table are drawn from the extents the GPU holds, and what the CPU reads of them is read back
  * (`layer/read-aggregates.ts`): their boxes are not worked out here while they move, as that would
  * move every position of each of them.

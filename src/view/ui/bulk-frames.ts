@@ -29,8 +29,8 @@
  *   margin, laid on the screen around the point, as `AnchoredOutlineRenderer` draws the frame of a
  *   point (the color given to the alpha)
  *
- * The rows drawn one at a time in the frame (the images, the custom types, the features with
- * companions, the rows of a chunk drawn at once) get no instance here: their frames are drawn from
+ * The rows drawn one at a time in the frame (the images, the custom types, by kind the features
+ * with companions, the rows of a chunk drawn at once) get no instance here: their frames are drawn from
  * their features, as before, so that a frame fades with its point where the terrain fades it. On a
  * frame the analytic drape paints, the frame of a point the terrain hides from the camera fades
  * with it here too: the vertex shader makes the test the points drawn from their rows make

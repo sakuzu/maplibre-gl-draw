@@ -17,7 +17,8 @@ import { gpuOf, lookAt, onTerrain, rowOf, settle } from '../../test-support/turn
 import { createCountedInstance, renderInput } from '../../test-utils.js';
 import type { RowsChunk, RowsRenderer } from '../renderers/rows/rows-renderer.js';
 import type { RetainedChunkJob } from '../retained/chunk-scheduler.js';
-import type { TableDrawRecord, TableLayerRenderer } from './table-retained.js';
+import type { TableDrawRecord } from './table-draw-types.js';
+import type { TableLayerRenderer } from './table-retained.js';
 import { TableRowState } from './table-row-state.js';
 
 type LngLat = [number, number];

@@ -67,6 +67,7 @@ import {
   HANDLE_DRAG_SCENES,
   imageWarmUp,
   KINDS,
+  LEAD_PROPERTY,
   LOCK_SCENES,
   MANY_COUNTS,
   MANY_PARTS,
@@ -126,7 +127,16 @@ async function openPage(map: MapName): Promise<Page> {
   const page = await openMapPage(browser, bundle, setup.camera);
   const warmUp = imageWarmUp(map);
   await page.evaluate(
-    async ({ terrain, globe, exaggeration, customType, warmUpDocument, warmUpAt, frames }) => {
+    async ({
+      terrain,
+      globe,
+      exaggeration,
+      customType,
+      leadProperty,
+      warmUpDocument,
+      warmUpAt,
+      frames,
+    }) => {
       const w = window as unknown as PicturesWindow;
       const { map, draw } = w;
       if (globe) map.setProjection({ type: 'globe' });
@@ -160,6 +170,32 @@ async function openPage(map: MapName): Promise<Page> {
           onRemove() {},
         },
       });
+      // The companions of the features that say where theirs ends
+      draw.extensions.companionProviders.add({
+        name: 'pictures-lead',
+        has: (feature) => feature.getProperty(leadProperty) !== undefined,
+        draw(feature, ctx) {
+          const to = feature.properties[leadProperty] as [number, number];
+          let from: unknown = (feature.geometry as { coordinates: unknown }).coordinates;
+          while (Array.isArray(from) && Array.isArray(from[0])) from = from[0];
+          ctx.line.draw([from as [number, number], to], {
+            width: 8,
+            color: '#e63946',
+            opacity: ctx.opacity,
+            lineStyle: 'solid',
+          });
+          ctx.point.draw(to, {
+            shape: 'square',
+            size: 24,
+            fillColor: '#ffffff',
+            fillOpacity: ctx.opacity,
+            strokeColor: '#e63946',
+            strokeWidth: 3,
+            strokeOpacity: ctx.opacity,
+          });
+        },
+        hitTest: () => null,
+      });
       // The image is decoded asynchronously once; every scene after it finds it decoded
       await draw.document.load(warmUpDocument as never);
       const gl = map.getCanvas().getContext('webgl2') as WebGL2RenderingContext;
@@ -192,6 +228,7 @@ async function openPage(map: MapName): Promise<Page> {
       globe: setup.globe,
       exaggeration: TERRAIN_EXAGGERATION,
       customType: CUSTOM_TYPE,
+      leadProperty: LEAD_PROPERTY,
       warmUpDocument: warmUp.document,
       warmUpAt: warmUp.at,
       frames: SETTLE_FRAMES,

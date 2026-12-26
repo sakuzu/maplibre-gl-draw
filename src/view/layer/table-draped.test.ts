@@ -30,8 +30,8 @@ import { DRAPED_ROWS_PART, type RowsChunk, RowsRenderer } from '../renderers/row
 import { getTerrainDrapeDebug, setTerrainDrapeDebug } from '../terrain/state.js';
 import { BulkFramesRenderer } from '../ui/bulk-frames.js';
 import { DrapePlanner } from './drape-planner.js';
+import type { TableDrawRecord } from './table-draw-types.js';
 import {
-  type TableDrawRecord,
   type TableLayerRenderer,
   TableLayerRenderer as TableLayerRendererClass,
 } from './table-retained.js';

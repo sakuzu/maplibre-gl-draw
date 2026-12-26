@@ -27,6 +27,7 @@ import {
   type RowsStyles,
   rowCreatedZoom,
 } from './table-collect.js';
+import { companionsCutRows } from './table-companions.js';
 import type { LayerCache } from './table-group-cache.js';
 
 /**
@@ -94,13 +95,16 @@ export function ruleKeyWritten(
 
 /**
  * Whether a write of attributes may change what an extension makes of the row: a renderer of its
- * type that may refuse some of its features, a provider of companions
+ * type that may refuse some of its features, a provider of companions (for a drawing cut at the
+ * rows that have them)
  */
-export function extensionReads(cache: Pick<LayerCache, 'deps'>, write: PendingWrite): boolean {
+export function extensionReads(
+  { deps, drawing }: Pick<LayerCache, 'deps' | 'drawing'>,
+  write: PendingWrite,
+): boolean {
   if ((write.what & ~ROW_WRITE_STATE) === 0) return false;
-  const deps = cache.deps;
   if (!deps) return false;
-  if (deps.companions.any()) return true;
+  if (companionsCutRows(drawing) && deps.companions.any()) return true;
   for (const renderer of deps.customRenderers.values()) {
     if ((renderer as Pick<FeatureTypeRenderer, 'appliesTo'>).appliesTo) return true;
   }

@@ -15,8 +15,8 @@ import type { ViewRange } from '../viewport.js';
 import type { TableLayerSurface } from './row-chunk-cuts.js';
 import { newRowSetSide, type RowChunk, type RowSet, type RowsDrawing } from './row-chunks.js';
 import type { RowStyleSlots, RowsStyles } from './table-collect.js';
+import type { TableDrawDeps } from './table-draw-types.js';
 import type { WaitingOf } from './table-motion.js';
-import type { TableDrawDeps } from './table-retained.js';
 
 /** @internal */
 export type TableChunk = RowChunk;

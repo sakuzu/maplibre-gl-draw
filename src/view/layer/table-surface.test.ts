@@ -28,7 +28,8 @@ import { ROWS_KIND, type RowsChunkData, readRowsInstance } from '../renderers/ro
 import { type RowsChunk, RowsRenderer } from '../renderers/rows/rows-renderer.js';
 import { anchorElevationMeters } from '../terrain/anchor.js';
 import { getTerrainDrapeDebug } from '../terrain/state.js';
-import type { TableDrawRecord, TableLayerRenderer } from './table-retained.js';
+import type { TableDrawRecord } from './table-draw-types.js';
+import type { TableLayerRenderer } from './table-retained.js';
 
 type Instance = ReturnType<typeof createCountedInstance>;
 

@@ -9,9 +9,10 @@
  * chunks of a group are cut, built, kept true to the surface and drawn is in `row-chunks.ts`
  * (`RowChunks`), which reads through its host what is of the layers: the rows, their kinds
  * (`table-partition.ts`), their styles, the textures of their states, the motions of their sets,
- * and the drawing of the rows that cannot be in a chunk (images, custom types, features with
- * companions, shapes that are not instanced, and by kind the dashed lines), drawn at once from
- * their features. The chunks in view of a group drawn for the first time are built in the frame,
+ * and the drawing of the rows that cannot be in a chunk (images, custom types,
+ * shapes that are not instanced, and by kind the dashed lines and the features with companions),
+ * drawn at once from their features. The companions of the rows of the chunks are drawn among
+ * them (`table-companions.ts`). The chunks in view of a group drawn for the first time are built in the frame,
  * whatever the budget, and a group keeps the chunks of the frames the analytic drape paints and
  * those of the other frames apart (`RowChunksEnv.wholeFirst`, `bothSides`).
  *
@@ -40,8 +41,6 @@
  * the number of its set. These reads change nothing.
  */
 
-import type { ProjectionData } from 'maplibre-gl';
-import type { FeatureTypeHandler, FrameDrawContext } from '../../extension/index.js';
 import type { BBox } from '../../geometry/types.js';
 import type { PixelRatioInput } from '../../shared/utils/pixel-ratio.js';
 import type {
@@ -60,15 +59,10 @@ import {
   sampleOfDrawnRow,
 } from '../../store/built-in/drawn-rows.js';
 import type { DocumentAccess } from '../../store/document-access.js';
-import type { BoundingBox, Feature, Layer } from '../../store/types.js';
-import {
-  type CompanionDocument,
-  drawFeatureCompanionsInFrame,
-  type FeatureCompanionRegistry,
-} from '../feature-companion.js';
+import type { Feature, Layer } from '../../store/types.js';
+import { type CompanionDocument, drawFeatureCompanionsInFrame } from '../feature-companion.js';
 import type { GpuLedger } from '../gpu-ledger.js';
 import { layerDrawFactors } from '../renderers/draw-factors.js';
-import type { RetainedRendererSet } from '../renderers/retained.js';
 import {
   ROW_STATE_HIDDEN,
   ROW_STATE_HIGHLIGHT_MASK,
@@ -89,7 +83,7 @@ import { getAnchorElevationGeneration } from '../terrain/anchor.js';
 import type { TerrainContext } from '../terrain/context.js';
 import { getTerrainDrapeDebug } from '../terrain/state.js';
 import type { TessellationStep } from '../terrain/tessellation.js';
-import { rowInRanges, type ViewPassFields } from '../viewport.js';
+import { rowInRanges } from '../viewport.js';
 import type { TableLayerSurface } from './row-chunk-cuts.js';
 import { isDraped, RowChunks, type RowsChunkState, type RowsDrawing } from './row-chunks.js';
 import {
@@ -110,6 +104,14 @@ import {
   type RowsSurface,
   resolveRowStyle,
 } from './table-collect.js';
+import { companionsCutRows, TableCompanions } from './table-companions.js';
+import type {
+  TableDrawDeps,
+  TableDrawRecord,
+  TableImmediateTarget,
+  TableLayerFrame,
+  TableWorkStats,
+} from './table-draw-types.js';
 import {
   type DrawnRowGroup,
   type GroupCache,
@@ -150,99 +152,6 @@ const TABLE_BUILD_BUDGET_MS = 12;
 /** The whole world: the range drawn when the view is not known */
 function world(): BBox {
   return [-540, -90, 540, 90];
-}
-
-/**
- * One range of rows drawn, as the record of the draws gives it
- *
- * @internal
- */
-export interface TableDrawRecord {
-  readonly layerId: string;
-  /** The row group (a part of the delta when `delta` is true) */
-  readonly group: RowGroupHandle;
-  /** The place of the group in the order of its layer (-1 for a part of the delta) */
-  readonly groupIndex: number;
-  /** The kind of the chunk (`rows` for a chunk drawn in one draw) */
-  readonly kind: TableRunKind;
-  /** The first row drawn in its group */
-  readonly from: number;
-  /** The end of the rows drawn (exclusive) */
-  readonly to: number;
-  /** Whether the rows are rows of a part of the delta of the layer */
-  readonly delta?: boolean;
-}
-
-/**
- * The work of the drawing, counted for the tests (the work of a frame follows what changed)
- *
- * @internal
- */
-export interface TableWorkStats {
-  /** The rows packed into chunks, or written into them in place */
-  rowsPacked: number;
-  /** The rows the drawing read to write the bytes of their state */
-  stateRowsRead: number;
-  /** The bytes of the state of rows that changed */
-  stateRowsWritten: number;
-  /** The textures of the state written */
-  statesUploaded: number;
-  /** The chunks built (or built again) */
-  chunksBuilt: number;
-  /** The features made from rows (for the rows drawn at once and the chunks drawn by kind) */
-  featuresMade: number;
-  /** The rows written in place since the drawing was made */
-  rowsWrittenInPlace: number;
-}
-
-/**
- * The frame a layer is drawn in
- *
- * @internal
- */
-export interface TableLayerFrame extends ViewPassFields {
-  readonly projectionData: ProjectionData;
-  readonly zoom: number;
-  /** The range to draw, on one copy of the world (everything when undefined) */
-  readonly bounds: BBox | undefined;
-  /**
-   * The ranges of stored longitudes the rows drawn one at a time are compared with: the range of
-   * the copy of the world, or the one or two ranges of the view (every row is drawn when omitted)
-   */
-  readonly ranges?: readonly BoundingBox[];
-}
-
-/**
- * Draw target of the rows drawn at once (the same shape as the batch manager)
- *
- * @internal
- */
-export interface TableImmediateTarget {
-  beginFrame(projectionData: ProjectionData, zoom: number, layer?: Layer): void;
-  processFeature(feature: Feature, isSelected: boolean): boolean;
-  endFrame(): void;
-}
-
-/**
- * What a layer is drawn with
- *
- * @internal
- */
-export interface TableDrawDeps {
-  /** The renderers of the drawing by kind, and the resolution of the styles */
-  readonly renderers: RetainedRendererSet;
-  /** The renderer of the drawing in one draw */
-  readonly rows: RowsRenderer;
-  /** What draws the rows drawn at once */
-  readonly batchManager: TableImmediateTarget;
-  /** The renderers of the custom feature types */
-  readonly customRenderers: Map<string, FeatureTypeHandler['renderer']>;
-  /** The context given to a custom renderer */
-  readonly customRendererContext: FrameDrawContext;
-  /** The providers of companion drawing and companion hits */
-  readonly companions: FeatureCompanionRegistry;
-  /** Re-establishes the blend state of our own drawing after an external renderer */
-  readonly restoreBlendState?: () => void;
 }
 
 /**
@@ -304,6 +213,8 @@ export class TableLayerRenderer {
   private readonly cuts: RowChunks<RowGroup, GroupCache>['cuts']['held'];
   /** What the building asks of the chunks drawn in one draw (the tests slow its builds down) */
   readonly rowsHost: RowChunks<RowGroup, GroupCache>['rowsHost'];
+  /** The drawing of the companions of the rows of the chunks */
+  private readonly companions: TableCompanions;
   private rows: RowsRenderer | null = null;
   private record: TableDrawRecord[] | null = null;
   /** What this client hides and selects, as last read */
@@ -404,6 +315,13 @@ export class TableLayerRenderer {
     this.cuts = this.chunks.cuts.held;
     this.turns = this.chunks.turns;
     this.rowsHost = this.chunks.rowsHost;
+    this.companions = new TableCompanions({
+      reader,
+      chunks: this.chunks,
+      over: (feature) => options.drawn.over(feature),
+      hidden: (groupCache, row) => this.rowHidden(groupCache, row),
+      inView: (groupCache, row) => this.rowInView(groupCache, row),
+    });
     this.detach.push(reader.attachReceiver(this.receiver));
     this.detach.push(reader.onPendingWork(() => options.requestRepaint()));
     this.detach.push(reader.onRowsWritten((layerId, writes) => this.rowsWritten(layerId, writes)));
@@ -433,10 +351,7 @@ export class TableLayerRenderer {
         layerOf: (groupCache) => groupCache.layer.layer ?? undefined,
         featureOf: (groupCache, row, drawn) => this.featureOfRow(groupCache.group, row, drawn),
         hidden: (groupCache, row) => this.rowHidden(groupCache, row),
-        inView: ({ group }, row) => {
-          const ranges = this.frame?.ranges;
-          return !ranges || rowInRanges(motion.drawn, group, row, ranges, this.rowBox);
-        },
+        inView: (groupCache, row) => this.rowInView(groupCache, row),
         textureOf: (groupCache) => {
           const { layerId } = groupCache.layer;
           if (!groupCache.texture) this.state.uploadState(this.options.gl, layerId, groupCache);
@@ -686,8 +601,7 @@ export class TableLayerRenderer {
   // === Invalidation ===
 
   /**
-   * Makes every chunk again (a new pixel ratio, a renderer of a custom type or a provider of
-   * companions came or went): the chunks keep being drawn until the new ones are built
+   * Makes every chunk again (a new pixel ratio, a renderer of a custom type came or went): the chunks keep being drawn until the new ones are built
    */
   reclassify(): void {
     for (const cache of this.layers.values()) {
@@ -870,6 +784,7 @@ export class TableLayerRenderer {
       list.push(insert);
     }
     this.frame = frame;
+    this.companions.begin(deps.companions, this.options.store, this.frameCount);
     try {
       for (let g = 0; g < table.groupCount; g++) {
         const group = table.groupAt(g);
@@ -926,18 +841,22 @@ export class TableLayerRenderer {
     cache.layer = layer;
     cache.deps = deps;
     const resolver = deps.renderers.styles;
-    // What the classification reads: the resolution of the styles, the providers of companions;
-    // a new style rule changes the colors (and the shapes it gives the points)
+    // What the classification reads: the resolution of the styles, the providers of companions
+    // (where the chunks are cut at their rows); a new style rule changes the colors (and the shapes
+    // it gives the points)
+    const companions = companionsCutRows(drawing)
+      ? deps.companions.generation()
+      : cache.companionsGeneration;
     if (
       cache.slots === null ||
       cache.resolver !== resolver ||
       cache.rule !== layer.styleRule ||
-      cache.companionsGeneration !== deps.companions.generation()
+      cache.companionsGeneration !== companions
     ) {
       cache.slots = new RowStyleSlots(resolver, this.packedRows, layer.styleRule, applyRuleColor);
       cache.resolver = resolver;
       cache.rule = layer.styleRule;
-      cache.companionsGeneration = deps.companions.generation();
+      cache.companionsGeneration = companions;
       cache.generation++;
       this.deltaStale.add(layerId);
     }
@@ -1040,6 +959,12 @@ export class TableLayerRenderer {
     return this.options.drawn.over(this.store.getFeature(id));
   }
 
+  /** Whether a row meets the ranges of the frame, where it is drawn */
+  private rowInView({ group }: GroupCache, row: number): boolean {
+    const ranges = this.frame?.ranges;
+    return !ranges || rowInRanges(this.motion.drawn, group, row, ranges, this.rowBox);
+  }
+
   /** Whether a row is hidden: from its byte, or from its copy before its bytes are made */
   private rowHidden(groupCache: GroupCache, row: number): boolean {
     const byte =
@@ -1068,11 +993,11 @@ export class TableLayerRenderer {
       let at = from;
       while (next < inserts.length && inserts[next].at < to) {
         const insert = inserts[next++];
-        this.chunks.drawRange(groupCache, chunk, at, insert.at);
+        this.drawRange(cache, groupCache, chunk, at, insert.at);
         at = insert.at;
         this.drawInsert(cache, insert);
       }
-      this.chunks.drawRange(groupCache, chunk, at, to);
+      this.drawRange(cache, groupCache, chunk, at, to);
     }
     while (next < inserts.length) this.drawInsert(cache, inserts[next++]);
   }
@@ -1112,8 +1037,20 @@ export class TableLayerRenderer {
         this.recordRange(partCache, 'immediate', a, b);
         continue;
       }
-      chunks.drawRange(partCache, chunk, a, b);
+      this.drawRange(cache, partCache, chunk, a, b);
     }
+  }
+
+  /** Draws rows of a chunk, the companions of each right before it */
+  private drawRange(
+    { deps }: LayerCache,
+    groupCache: GroupCache,
+    chunk: TableChunk,
+    from: number,
+    to: number,
+  ): void {
+    const frame = this.frame as TableLayerFrame;
+    this.companions.drawRange(groupCache, chunk, from, to, frame, deps as TableDrawDeps);
   }
 
   /** Draws a row at once from its feature, in the run of rows drawn at once it begins or goes on */
@@ -1323,7 +1260,7 @@ export class TableLayerRenderer {
       drawing !== null &&
       cache.deps !== null &&
       cache.slots !== null &&
-      (drawn || extensionReads(cache, write));
+      (drawn || extensionReads({ deps: cache.deps, drawing }, write));
     const now = classified
       ? this.chunks.kindOf(groupCache, row, drawing, groupCache.surfaceKind)
       : null;
