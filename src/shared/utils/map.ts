@@ -8,7 +8,7 @@
  */
 
 import type { Map as MapLibreMap } from 'maplibre-gl';
-import { DEFAULT_TILE_SIZE } from '../math/index.js';
+import { DEFAULT_TILE_SIZE } from '../math/constants.js';
 
 /**
  * Gets the tile size of the map

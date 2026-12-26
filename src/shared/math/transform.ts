@@ -10,7 +10,18 @@
 import type { Map as MapLibreMap } from 'maplibre-gl';
 
 import type { Coordinate } from '../types/model.js';
-import { pixelsToDegreesLat, pixelsToDegreesLng } from './distance.js';
+import { isGlobeProjection } from '../utils/map.js';
+import { haversineDistanceMeters, pixelsToDegreesLat, pixelsToDegreesLng } from './distance.js';
+
+/**
+ * How far from a coordinate the ground seen at its projection may be before the coordinate counts
+ * as beyond the horizon (meters)
+ *
+ * Over terrain the ground seen there is another one than at the coordinate, a ridge in front of
+ * it at most, so the tolerance is wider than a ridge hides. A coordinate of the far side nearer
+ * than this to what is seen is at the very edge of the globe.
+ */
+const BEYOND_HORIZON_METERS = 200_000;
 
 /**
  * Clamps a latitude into the valid range
@@ -89,6 +100,12 @@ export interface CoordinateTransform {
 
   /** Converts a screen coordinate into a geographic coordinate */
   unproject(point: ScreenPoint): LngLat;
+
+  /**
+   * Whether a coordinate lies on the far side of the globe, where nothing of it is seen although
+   * `project` puts it on the disc (absent: no coordinate does, as on a flat map)
+   */
+  isBeyondHorizon?(lngLat: Coordinate): boolean;
 }
 
 /**
@@ -140,16 +157,24 @@ export function createCoordinateTransform(
   map: MapLibreMap,
   projector: AnchorProjector | null,
 ): CoordinateTransform {
+  const project = (coord: Coordinate): ScreenPoint => {
+    const anchored = projector?.project(coord[0], coord[1]);
+    if (anchored) return anchored;
+    const p = map.project([coord[0], coord[1]]);
+    return { x: p.x, y: p.y };
+  };
+  const unproject = (point: ScreenPoint): LngLat => {
+    const ll = map.unproject([point.x, point.y]);
+    return { lng: ll.lng, lat: ll.lat };
+  };
   return {
-    project: (coord: Coordinate) => {
-      const anchored = projector?.project(coord[0], coord[1]);
-      if (anchored) return anchored;
-      const p = map.project([coord[0], coord[1]]);
-      return { x: p.x, y: p.y };
-    },
-    unproject: (point: { x: number; y: number }) => {
-      const ll = map.unproject([point.x, point.y]);
-      return { lng: ll.lng, lat: ll.lat };
+    project,
+    unproject,
+    isBeyondHorizon: (coord) => {
+      if (!isGlobeProjection(map)) return false;
+      // What is seen where the coordinate is projected is the near side
+      const seen = unproject(project(coord));
+      return haversineDistanceMeters(coord, [seen.lng, seen.lat]) > BEYOND_HORIZON_METERS;
     },
   };
 }

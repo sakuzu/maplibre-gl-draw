@@ -103,6 +103,7 @@ function alignToPointer(
   return {
     project: (lngLat) => transform.project([nearestLongitude(lngLat[0], reference), lngLat[1]]),
     unproject: (point) => transform.unproject(point),
+    isBeyondHorizon: (lngLat) => transform.isBeyondHorizon?.(lngLat) ?? false,
   };
 }
 

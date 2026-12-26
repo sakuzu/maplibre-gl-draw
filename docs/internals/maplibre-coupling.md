@@ -982,11 +982,18 @@ Each item has the same five parts.
   anchor on every vertex, so the far side clips them whole; the combined
   frame of a multiple selection is a box on the map and is clipped like
   any line. Nothing of a frame is made from `map.project` on the CPU.
+  The box a selected point is grabbed by is made from it, so
+  `CoordinateTransform.isBeyondHorizon` (`src/shared/math/transform.ts`)
+  tells a position the near face covers: `map.unproject` gives another
+  place, more than 200 km away, where `map.project` puts it. Such a point
+  has no box.
 - Symptoms when it breaks — the frame of a selected point behind the
-  sphere is drawn on its near face.
+  sphere is drawn on its near face, or a drag of the near face moves it.
 - Check when upgrading — `src/e2e/globe.e2e.test.ts` holds that a point
   behind the sphere and the combined frame of points behind it draw no
   frame, and that a point near the edge gets the frame of its marker.
+  `src/e2e/globe-far-side.e2e.test.ts` holds that a drag and a click on
+  the near face leave such a point alone.
   Compare `globeComputeClippingZ` and `interpolateProjection` with the new
   source.
 - Conditions for removal — none while the engine projects its vertices

@@ -83,6 +83,32 @@ describe('computeFeatureGeoBoundingBox the zero-area path', () => {
   });
 });
 
+describe('a point on the far side of the globe', () => {
+  const farOf100: CoordinateTransform = {
+    ...transform,
+    isBeyondHorizon: (lngLat) => lngLat[0] > 100,
+  };
+  const pointAt = (lng: number, lat: number) =>
+    makeFeature({ type: 'Point', geometry: { type: 'Point', coordinates: [lng, lat] } });
+
+  it('has no box', () => {
+    const box = (lng: number) =>
+      computeFeatureGeoBoundingBox(pointAt(lng, 10), farOf100, DEFAULT_SELECTION_CONFIG);
+    expect(box(170)).toBeNull();
+    expectFiniteBbox(box(90));
+  });
+
+  it('is held by its coordinate in the box of several features', () => {
+    const box = computeCombinedGeoBoundingBox(
+      [pointAt(90, 0), pointAt(170, 10)],
+      farOf100,
+      DEFAULT_SELECTION_CONFIG,
+    );
+    expect(box?.topRight).toEqual([170, 10]);
+    expect(box?.topLeft[0]).toBeLessThan(90);
+  });
+});
+
 describe('computeCombinedGeoBoundingBox', () => {
   it('returns a finite bbox for a multi-selection including a single-point MultiPoint', () => {
     const multiPoint = makeFeature({

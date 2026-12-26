@@ -37,7 +37,8 @@ import {
  * @param transform The coordinate transform
  * @param config The selection UI configuration
  * @returns The bounding box with a margin in geographic coordinates, or null when it
- * cannot be computed
+ * cannot be computed, or when the feature is a point on the far side of the globe (its marker is
+ * not drawn, and has no place on the screen)
  */
 export function computeFeatureGeoBoundingBox(
   feature: Feature,
@@ -53,6 +54,7 @@ export function computeFeatureGeoBoundingBox(
 
   // Zero area (a single-coordinate feature such as Point) is expanded in pixels on screen
   if (hasZeroArea(selectionBbox)) {
+    if (transform.isBeyondHorizon?.(selectionBbox.center)) return null;
     return computeSingleCoordGeoBoundingBox(
       feature,
       selectionBbox.center,
@@ -102,10 +104,15 @@ export function computeCombinedGeoBoundingBox(
 
   for (const feature of features) {
     const bbox = computeFeatureGeoBoundingBox(feature, transform, config, extensions);
-    if (!bbox) continue;
+    // A point on the far side of the globe counts by its coordinate alone: the frame of several
+    // features is a box on the map, and holds that point as well
+    const center = bbox ? null : computeBoundingBox(feature, extensions)?.center;
+    if (!bbox && !center) continue;
 
     // Update the min/max of the 4 corners
-    const corners = [bbox.topLeft, bbox.topRight, bbox.bottomRight, bbox.bottomLeft];
+    const corners = bbox
+      ? [bbox.topLeft, bbox.topRight, bbox.bottomRight, bbox.bottomLeft]
+      : [center as Coordinate];
     for (const corner of corners) {
       minLng = Math.min(minLng, corner[0]);
       maxLng = Math.max(maxLng, corner[0]);
