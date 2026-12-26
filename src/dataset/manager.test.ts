@@ -100,7 +100,7 @@ describe('the draw order of DatasetManager', () => {
     expect(log).toEqual(['f', 's', 't']);
   });
 
-  it('the painting of the drape goes on up to a dataset, a hidden one too', () => {
+  it('the painting of the drape goes on up to a dataset and through it, a hidden one too', () => {
     const manager = createManager();
     manager.add({ id: 'first', rows: [point('f')] });
     manager.add({ id: 'hidden', rows: [point('h')] }).setVisible(false);
@@ -108,7 +108,10 @@ describe('the draw order of DatasetManager', () => {
     const { target, log } = createBatchTarget();
     const pass = datasetPass(target, {
       sections: {
-        of: (id) => ({ start: { index: ['first', 'hidden', 'ordered'].indexOf(id) } }),
+        of: (id) => {
+          const index = 2 * ['first', 'hidden', 'ordered'].indexOf(id);
+          return { start: { index }, inside: [{ index: index + 1, before: 0 }] };
+        },
         paintThrough: ({ index }) => {
           log.push(`drape ${index}`);
         },
@@ -118,7 +121,16 @@ describe('the draw order of DatasetManager', () => {
     manager.draw('belowLayers', pass);
     manager.drawOne('ordered', pass);
     manager.drawOne('first', pass);
-    expect(log).toEqual(['drape 0', 'f', 'drape 1', 'drape 2', 'o']);
+    expect(log).toEqual([
+      'drape 0',
+      'f',
+      'drape 1',
+      'drape 2',
+      'drape 3',
+      'drape 4',
+      'o',
+      'drape 5',
+    ]);
   });
 
   it('the viewport is not looked up when there is no dataset', () => {

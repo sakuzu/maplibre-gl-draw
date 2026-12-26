@@ -24,10 +24,18 @@ export interface DrapeStop {
   readonly index: number;
 }
 
+/** A place inside an entry: something painted that comes after a row the drape does not paint */
+export interface InsideStop extends DrapeStop {
+  /** The row painted next: the ID of its feature (a dataset: the number of the row) */
+  readonly before: string | number;
+}
+
 /** The places the painting stops at for an entry of the stack */
 export interface EntryStops {
   /** The one before the entry */
   readonly start?: DrapeStop;
+  /** Those inside it, in the drawing order */
+  readonly inside: readonly InsideStop[];
 }
 
 /** The painting of the drape among the entries of a slot, on one copy of the world */
@@ -42,6 +50,12 @@ export interface DrapeSections {
 export function paintUpTo(sections: DrapeSections | undefined, entry: string): void {
   const start = sections?.of(entry)?.start;
   if (start) sections?.paintThrough(start);
+}
+
+/** Goes on with the painting through all that is of an entry, once its rows are drawn */
+export function paintThroughEntry(sections: DrapeSections | undefined, entry: string): void {
+  const last = sections?.of(entry)?.inside.at(-1);
+  if (last) sections?.paintThrough(last);
 }
 
 /** How far the drape is painted on a copy of the world in a frame */
@@ -77,11 +91,18 @@ export function drapeSlotOf(
   closes: boolean,
 ): DrapeSlot {
   const ends: DrapeMark[] = [];
-  const stops = new Map<string, EntryStops>();
-  for (const { at, entry } of places) {
+  const stops = new Map<string, { start?: DrapeStop; inside: InsideStop[] }>();
+  for (const { at, entry, cut } of places) {
     if (at <= range.from.at || at >= range.to.at) continue;
     ends.push({ elements: breaks[at].afterElements, at });
-    stops.set(entry, { start: { index: ends.length } });
+    const index = ends.length;
+    let held = stops.get(entry);
+    if (!held) {
+      held = { inside: [] };
+      stops.set(entry, held);
+    }
+    if (cut) held.inside.push({ index, before: cut.row });
+    else held.start = { index };
   }
   ends.push(range.to);
   return { ends, stops, closes };

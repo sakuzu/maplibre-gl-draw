@@ -22,6 +22,7 @@ import {
   type DrapePainter,
   drapeSlotOf,
   newDrapeCursor,
+  paintThroughEntry,
   paintUpTo,
   skipTo,
 } from './drape-sections.js';
@@ -35,14 +36,18 @@ interface Pack {
   readonly end: DrapeMark;
 }
 
-/** Collects entries written as their rows: `a` an area, `p` a point, `i` an image */
-function packOf(stack: Record<string, string>): Pack {
+/**
+ * Collects entries written as their rows: `a` an area, `p` a point, `i` an image
+ *
+ * @param cuts The most places inside an entry
+ */
+function packOf(stack: Record<string, string>, cuts = 0): Pack {
   const breaks = new DrapeBreaks();
   const starts = new Map<string, DrapeMark>();
   let elements = 0;
   for (const [entry, rows] of Object.entries(stack)) {
     starts.set(entry, { elements, at: breaks.list.length });
-    breaks.beginEntry(entry, elements, null, 0);
+    breaks.beginEntry(entry, elements, null, cuts);
     [...rows].forEach((row, i) => {
       if (row === 'p') breaks.drawn();
       else if (row === 'i') breaks.image(`${entry}${i}`, elements);
@@ -53,7 +58,7 @@ function packOf(stack: Record<string, string>): Pack {
   const { list } = breaks;
   return {
     breaks: list,
-    places: placeDrapeCuts(list, () => ({ draws: false, usable: () => false })),
+    places: placeDrapeCuts(list, () => ({ draws: false, usable: () => true })),
     quads: list.flatMap((each, order) =>
       each.kind === 'image'
         ? [{ at: each.afterElements, order, feature: { id: each.featureId } as Feature }]
@@ -105,7 +110,12 @@ function frame(
     sections.paintThrough({ index: 0 });
     for (const entry of entries) {
       paintUpTo(sections, entry);
+      for (const stop of sections.of(entry)?.inside ?? []) {
+        log.push(`${entry} before ${stop.before}`);
+        sections.paintThrough(stop);
+      }
       log.push(entry);
+      paintThroughEntry(sections, entry);
     }
     sections.finish();
   });
@@ -134,6 +144,35 @@ describe('the sections of a slot', () => {
       '3-5!',
       'D',
     ]);
+  });
+
+  it('are painted inside an entry, before the rows they stop at', () => {
+    const pack = packOf({ A: 'apa', B: 'papia' }, 8);
+    expect(frame(pack, [{ entries: ['A', 'B'] }])).toEqual([
+      '0-1',
+      'A before 2',
+      '1-2',
+      'A',
+      'B before 1',
+      '2-3',
+      'B before B3',
+      'B3',
+      '3-4!',
+      'B',
+    ]);
+  });
+
+  it('are painted through an entry whose rows were not drawn', () => {
+    const pack = packOf({ A: 'apa', B: 'p' }, 8);
+    const log: string[] = [];
+    const range = { from: { elements: 0, at: 0 }, to: pack.end };
+    const slot = drapeSlotOf(pack.breaks, pack.places, range, true);
+    const sections = createDrapeSections(slot, [], newDrapeCursor(), recorder(log));
+    sections.paintThrough({ index: 0 });
+    paintThroughEntry(sections, 'B');
+    expect(log).toEqual(['0-1']);
+    paintThroughEntry(sections, 'A');
+    expect(log).toEqual(['0-1', '1-2!']);
   });
 
   it('are one without a point below something painted', () => {

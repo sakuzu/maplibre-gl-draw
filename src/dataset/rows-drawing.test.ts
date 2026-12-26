@@ -245,7 +245,7 @@ function scene({ oneDraw = true, shape = 'circle' as PointShape } = {}) {
     const now = ledger.snapshot();
     return { bytes: now.bytes - before.bytes, objects: now.objects - before.objects };
   };
-  return { add, frame, states, chunks, ones, held, terrain };
+  return { add, frame, drawn, states, chunks, ones, held, terrain };
 }
 
 type AddOptions = { size?: number; id?: string } & Partial<DatasetRowsDrawingHost>;
@@ -277,6 +277,49 @@ describe('the order of the rows', () => {
     const { add, frame } = scene({ oneDraw: false });
     const { drawing } = add([ring(0), point(0), point(1), ring(1), line(0)]);
     expect(frame([drawing])).toEqual(['polygon 1', 'point 2', 'polygon 1', 'line 1']);
+  });
+});
+
+describe('the painting of the drape among the rows', () => {
+  /** What the drape paints before the rows of the data given, recorded with the rows drawn */
+  const stopsAt = (log: string[], ...rows: number[]): Partial<DatasetPass> => ({
+    sections: {
+      of: (id) =>
+        id === 'data' ? { inside: rows.map((before, i) => ({ index: i + 1, before })) } : undefined,
+      paintThrough: ({ index }) => log.push(`drape ${index}`),
+    },
+  });
+
+  it('goes on before the rows it stops at, and is through with them after the last', () => {
+    const { add, frame, drawn } = scene();
+    const inputs = [point(0), ring(0), point(1), ring(1), ring(2)];
+    const { drawing, state } = add(inputs, { size: 3 });
+    state.draped = true;
+    frame([drawing], { surface: DRAPED });
+    const passes = [stopsAt(drawn, 1, 3)];
+    expect(frame([drawing], { surface: DRAPED, passes })).toEqual([
+      'rows 0-1',
+      'drape 1',
+      'rows 1-3',
+      'drape 1',
+      'drape 2',
+    ]);
+  });
+
+  it('is cut again in the next frame when the polygons drawn here go in this one', () => {
+    const requestRepaint = vi.fn();
+    const { add, frame } = scene();
+    const { drawing, state } = add([point(0), ring(0)], { requestRepaint });
+    frame([drawing]);
+    state.draped = true;
+    frame([drawing], { settled: false, surface: DRAPED });
+    requestRepaint.mockClear();
+    frame([drawing], { surface: DRAPED });
+    expect(drawing.drawsOwnFills).toBe(false);
+    expect(requestRepaint).toHaveBeenCalled();
+    requestRepaint.mockClear();
+    frame([drawing], { surface: DRAPED });
+    expect(requestRepaint).not.toHaveBeenCalled();
   });
 });
 

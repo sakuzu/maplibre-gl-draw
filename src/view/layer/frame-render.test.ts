@@ -7,7 +7,7 @@ import type { QuadDrapeFrame } from '../terrain/drape/quad.js';
 import type { TerrainRenderState } from '../terrain/state.js';
 import type { ViewPassFields } from '../viewport.js';
 import { newDrapeCursor } from './drape-sections.js';
-import { type FrameRenderDeps, renderSegment } from './frame-render.js';
+import { drapeRangeOf, type FrameRenderDeps, renderSegment } from './frame-render.js';
 import type { FrameState } from './frame-state.js';
 
 /** The GL state the layer rendering starts in, recorded by the mocked renderLayers */
@@ -184,12 +184,56 @@ describe('the depth state of the layer rendering', () => {
   });
 });
 
+describe('the range of a slot', () => {
+  const mark = (elements: number) => ({ elements, at: elements });
+  /** The ranges of the slots of an order whose segments `|` parts, of a pack of A, B and C */
+  const rangesOf = (order: string): string[] => {
+    const layerOrder = [...order.replaceAll('|', '')];
+    let from = 0;
+    const segments = order.split('|').map((part) => {
+      const segment = { from, to: from + part.length };
+      from = segment.to;
+      return segment;
+    });
+    const f = {
+      segments,
+      layerOrder,
+      drapeEntryStarts: new Map([
+        ['A', mark(1)],
+        ['B', mark(3)],
+        ['C', mark(5)],
+      ]),
+      drapeAboveStoreStart: mark(7),
+      drapeEnd: mark(9),
+    };
+    return segments.map((_, i) => {
+      const { from: start, to: end } = drapeRangeOf(f, i);
+      return `${start.elements}-${end.elements}`;
+    });
+  };
+
+  it('ends where the first entry of the next one starts', () => {
+    expect(rangesOf('A|B|C')).toEqual(['0-3', '3-5', '5-9']);
+    expect(rangesOf('ABC|')).toEqual(['0-7', '7-9']);
+  });
+
+  it('passes over an entry the pack does not have, wherever it is', () => {
+    expect(rangesOf('NA|B|C')).toEqual(['0-3', '3-5', '5-9']);
+    expect(rangesOf('A|NB|C')).toEqual(['0-3', '3-5', '5-9']);
+    expect(rangesOf('A|B|NC')).toEqual(['0-3', '3-5', '5-9']);
+    expect(rangesOf('A|N|C')).toEqual(['0-5', '5-5', '5-9']);
+    expect(rangesOf('ABC|N')).toEqual(['0-7', '7-9']);
+  });
+});
+
 describe('the painting of the drape among the layers', () => {
   /** A frame of a point under two areas, whose painting is cut between them, on some copies */
   function cutFrame(lngShifts: readonly number[] = [0]) {
     const { gl, frame, deps } = setup(true);
     const log: string[] = [];
     const states: GlState[] = [];
+    /** Whether an image that cannot be painted onto the ground is drawn whole */
+    const whole: boolean[] = [];
     const copies = lngShifts.map((lngShift) => ({
       ...frame.baseCopy,
       lngShift,
@@ -227,6 +271,7 @@ describe('the painting of the drape among the layers', () => {
             (wrap) => quadDrapeFrame.drawsTile?.({ wrap } as never) !== false,
           );
           log.push(`${feature.id} ${projection} ${tiles}`);
+          whole.push(quadDrapeFrame.groundOnly !== true);
         },
       },
     });
@@ -246,7 +291,7 @@ describe('the painting of the drape among the layers', () => {
       if (start) pass?.sections?.paintThrough(start);
       log.push('areas');
     };
-    return { deps, frame: drawn, log, states, quadDrapeFrame };
+    return { deps, frame: drawn, log, states, whole, quadDrapeFrame };
   }
 
   it('is given to the layers only in a slot that is cut', () => {
@@ -288,7 +333,7 @@ describe('the painting of the drape among the layers', () => {
   });
 
   it('paints the tiles of each copy of the world with it, on the stored one', () => {
-    const { deps, frame, log, quadDrapeFrame } = cutFrame([0, 360]);
+    const { deps, frame, log, whole, quadDrapeFrame } = cutFrame([0, 360]);
     renderSegment(deps, frame, 0);
     // The tile of neither copy (wrap 2) goes with the first one
     expect(log.slice(log.indexOf('0: 0-1'))).toEqual([
@@ -314,6 +359,11 @@ describe('the painting of the drape among the layers', () => {
       'areas',
       'copy 0',
     ]);
+    // The layers, and with them the sketch and the overlays, are drawn once on each
+    expect(given).toHaveLength(2);
     expect(quadDrapeFrame.drawsTile).toBeUndefined();
+    // An image the ground cannot take is drawn once
+    expect(whole).toEqual([true, false]);
+    expect(quadDrapeFrame.groundOnly).toBeUndefined();
   });
 });

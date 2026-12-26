@@ -41,6 +41,7 @@ import {
   RowSetDrawn,
   type RowsCut,
 } from '../view/layer/row-sets.js';
+import { drawThroughStops, passStops, type RowStop } from '../view/layer/row-stops.js';
 import { AtOnceFeatures } from '../view/layer/table-at-once.js';
 import { RowStyleSlots, RowsStyles } from '../view/layer/table-collect.js';
 import { classifyRow, type TableRunKind } from '../view/layer/table-partition.js';
@@ -315,13 +316,28 @@ export class DatasetRowsDrawing {
     });
     // A run of rows drawn one at a time that threw does not go on in this frame
     this.begun = false;
+    const { drawsOwnFills } = this;
     for (const set of this.sets) chunks.advance(set);
+    // The painting of the drape was cut for what was drawn here before the chunks changed
+    if (this.drawsOwnFills !== drawsOwnFills) this.host.requestRepaint();
     if (this.pictures.on) this.resolvePictures(frame, chunks, factors);
+    const { sections } = pass;
+    const stops = (sections?.of(this.host.datasetId)?.inside ?? []).map(({ index, before }) => ({
+      index,
+      row: Number(before),
+    }));
+    const stop = (at: RowStop): void => sections?.paintThrough(at);
     for (const set of this.sets) {
+      const start = set.group.from;
       for (const chunk of chunks.drawnChunks(set)) {
-        chunks.drawRange(set, chunk, chunk.range.from, chunk.range.to);
+        const { from, to } = chunk.range;
+        const draw = (a: number, b: number): void =>
+          chunks.drawRange(set, chunk, a - start, b - start);
+        drawThroughStops(stops, start + from, start + to, draw, stop);
       }
     }
+    // What is painted after the last row, before the highlight of the selection is drawn
+    passStops(stops, Number.POSITIVE_INFINITY, stop);
     if (chunks.pending) this.host.requestRepaint();
   }
 

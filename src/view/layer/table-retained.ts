@@ -140,6 +140,7 @@ import {
 } from './table-partition.js';
 import { drawsNoRows, TableRowState } from './table-row-state.js';
 import type { TableTurns } from './table-turns.js';
+import { type TableWalkHost, tableStopsOf, walkGroup, walkInsert } from './table-walk.js';
 
 export type { TableLayerSurface } from './row-chunk-cuts.js';
 
@@ -782,22 +783,30 @@ export class TableLayerRenderer {
         inserts.set(insert.group, list);
       }
       list.push(insert);
+      // A part not packed yet is drawn from its features (it is before the next frame)
+      if (!cache.extras.has(insert.rows)) this.pending = true;
     }
+    const { sections } = frame;
+    const stops = tableStopsOf(sections?.of(layerId)?.inside ?? [], this.reader, layerId);
+    const draped = isDraped(drawing);
+    const walk: TableWalkHost = {
+      drawRange: (set, chunk, from, to) => this.drawRange(cache, set, chunk, from, to),
+      drawOnes: (set, from, to) => this.chunks.drawOnes(set, from, to, draped),
+      record: (set, from, to) => this.recordRange(set, 'immediate', from, to),
+      stop: (at) => sections?.paintThrough(at),
+    };
     this.frame = frame;
     this.companions.begin(deps.companions, this.options.store, this.frameCount);
     try {
       for (let g = 0; g < table.groupCount; g++) {
         const group = table.groupAt(g);
         const groupCache = cache.groups.get(group.handle);
-        const list = inserts.get(g) ?? [];
-        if (!groupCache) {
-          for (const insert of list) this.drawInsert(cache, insert);
-          continue;
-        }
         this.groupIndex = g;
-        this.drawGroup(cache, groupCache, list);
+        if (groupCache) this.chunks.advance(groupCache);
+        const chunks = groupCache ? this.chunks.drawnChunks(groupCache) : [];
+        walkGroup(cache, group, groupCache, chunks, inserts.get(g) ?? [], stops, walk);
       }
-      for (const insert of inserts.get(-1) ?? []) this.drawInsert(cache, insert);
+      for (const insert of inserts.get(-1) ?? []) walkInsert(cache, insert, stops, walk);
       this.buildVersions(cache);
     } finally {
       this.frame = null;
@@ -975,34 +984,6 @@ export class TableLayerRenderer {
   }
 
   /**
-   * Draws a group: its chunks in their order, with the rows of the parts of the delta drawn at
-   * their places among its rows
-   */
-  private drawGroup(
-    cache: LayerCache,
-    groupCache: GroupCache,
-    inserts: readonly DeltaInsert[],
-  ): void {
-    this.chunks.advance(groupCache);
-    let next = 0;
-    for (const chunk of this.chunks.drawnChunks(groupCache)) {
-      const { from, to } = chunk.range;
-      while (next < inserts.length && inserts[next].at <= from) {
-        this.drawInsert(cache, inserts[next++]);
-      }
-      let at = from;
-      while (next < inserts.length && inserts[next].at < to) {
-        const insert = inserts[next++];
-        this.drawRange(cache, groupCache, chunk, at, insert.at);
-        at = insert.at;
-        this.drawInsert(cache, insert);
-      }
-      this.drawRange(cache, groupCache, chunk, at, to);
-    }
-    while (next < inserts.length) this.drawInsert(cache, inserts[next++]);
-  }
-
-  /**
    * Lets go of the chunks of the frames the drape paints that are not drawn now: the sides kept
    * apart, and with `all`, those of the layers not drawn in the last frame too. Their groups cut
    * them again when they are drawn
@@ -1015,30 +996,6 @@ export class TableLayerRenderer {
       }
     }
     this.atOnceRevision++;
-  }
-
-  /** Draws rows read outside the row groups at their place */
-  private drawInsert(cache: LayerCache, insert: DeltaInsert): void {
-    const { chunks } = this;
-    const partCache = cache.extras.get(insert.rows);
-    if (!partCache) {
-      // Not packed yet (it is before the next frame): drawn at once
-      this.pending = true;
-      const part = newGroupCache(insert.rows, cache);
-      chunks.drawOnes(part, insert.from, insert.to, isDraped(cache.drawing));
-      return;
-    }
-    for (const chunk of partCache.chunks ?? []) {
-      const a = Math.max(insert.from, chunk.range.from);
-      const b = Math.min(insert.to, chunk.range.to);
-      if (b <= a) continue;
-      if (chunk.type !== 'immediate' && !chunk.batches) {
-        chunks.drawOnes(partCache, a, b, isDraped(cache.drawing));
-        this.recordRange(partCache, 'immediate', a, b);
-        continue;
-      }
-      this.drawRange(cache, partCache, chunk, a, b);
-    }
   }
 
   /** Draws rows of a chunk, the companions of each right before it */

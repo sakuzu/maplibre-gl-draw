@@ -311,7 +311,7 @@ void main() {
     const terrainOn = terrain !== null && isTerrainElevationActive(terrain);
     if (terrain && terrainOn) {
       const frame = getQuadDrapeFrame(terrain);
-      if (frame?.renderer.drawQuad(vertices, texture, opacity, frame)) return;
+      if (frame?.renderer.drawQuad(vertices, texture, opacity, frame) || frame?.groundOnly) return;
     }
 
     const gl = this.gl;

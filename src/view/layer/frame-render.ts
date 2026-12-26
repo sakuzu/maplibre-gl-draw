@@ -4,8 +4,9 @@
 /**
  * The drawing stages of a frame
  *
- * Every slot draws its segment (`renderSegment`: the analytic drape of the segment, then the
- * per-layer rendering once per copy of the world), and the last slot draws the foreground pass
+ * Every slot draws its segment (`renderSegment`: the analytic drape of the segment and the
+ * per-layer rendering once per copy of the world, the drape before the layers or, where it is cut,
+ * in sections among them), and the last slot draws the foreground pass
  * (`renderForeground`: the selection UI, the tentative geometry being drawn and the overlays).
  * The state of the frame is built beforehand by frame-state.ts, and the GL state of the slot is
  * set and restored through gl-state.ts.
@@ -144,9 +145,8 @@ function applyCopy(deps: FrameRenderDeps, copy: CopyPass): void {
  *
  * The positions of the pack being drawn (entryStarts) refer to the stacking order at the moment it
  * was collected. Right after the order changes, the old pack keeps being drawn until the index
- * of the new pack is built, so an entry of the current order may be missing from them. In
- * that case null is returned and the first slot draws every element (for a few frames they all
- * come out below the external layers).
+ * of the new pack is built, so an entry of the current order may be missing from them. It has no
+ * element in the pack, so the boundary is then where the next entry of the pack starts.
  */
 export function drapeRangeOf(
   f: Pick<
@@ -154,16 +154,20 @@ export function drapeRangeOf(
     'segments' | 'layerOrder' | 'drapeEntryStarts' | 'drapeAboveStoreStart' | 'drapeEnd'
   >,
   index: number,
-): { from: DrapeMark; to: DrapeMark } | null {
+): { from: DrapeMark; to: DrapeMark } {
   const segment = f.segments[index];
   const first = index === 0;
   const last = index === f.segments.length - 1;
   const order = f.layerOrder;
-  const startOf = (position: number): DrapeMark | undefined =>
-    position < order.length ? f.drapeEntryStarts.get(order[position]) : f.drapeAboveStoreStart;
+  const startOf = (position: number): DrapeMark => {
+    for (let i = position; i < order.length; i++) {
+      const start = f.drapeEntryStarts.get(order[i]);
+      if (start) return start;
+    }
+    return f.drapeAboveStoreStart;
+  };
   const from = first ? DRAPE_START : startOf(segment.from);
   const to = last ? f.drapeEnd : startOf(segment.to);
-  if (from === undefined || to === undefined) return null;
   return { from, to: to.at < from.at ? from : to };
 }
 
@@ -180,11 +184,6 @@ function drapeSectionsOf(deps: FrameRenderDeps, f: FrameState, index: number): D
     return null;
   }
   const range = drapeRangeOf(f, index);
-  if (range === null) {
-    // A transient state where the positions do not fit the current order. The first slot paints
-    // everything, before the layers
-    return first ? { ends: [f.drapeEnd], stops: new Map(), closes: last } : null;
-  }
   // What the slot before was to paint is painted in this one when the order changed under it, but
   // not when that slot was not drawn
   if (f.lastIndex !== index - 1) {
@@ -227,6 +226,8 @@ function drapePainterOf(
       if (copy !== f.baseCopy) applyCopy(deps, f.baseCopy);
       if (quadDrapeFrame && tilesOf !== null) {
         quadDrapeFrame.drawsTile = ({ wrap = 0 }) => painted(wrap);
+        // An image that cannot be painted onto the ground is drawn whole, once
+        quadDrapeFrame.groundOnly = tilesOf > 0;
       }
       applyDrapeGlState(gl);
     },
@@ -247,7 +248,7 @@ function drapePainterOf(
       }
     },
     image: (feature) => {
-      // Without the drape of the quads an image is no pixels of the ground, and is drawn whole
+      // (without the drape of the quads every image is drawn whole)
       if (tilesOf && !quadDrapeFrame) return;
       // The quad drape draws with normal compositing (not premultiplied), so the blending is
       // restored, and the depth test is left raised for the next section (keepDepthTest is true
@@ -257,7 +258,10 @@ function drapePainterOf(
       resumeDrapeGlState(gl);
     },
     end: () => {
-      if (quadDrapeFrame) quadDrapeFrame.drawsTile = undefined;
+      if (quadDrapeFrame) {
+        quadDrapeFrame.drawsTile = undefined;
+        quadDrapeFrame.groundOnly = undefined;
+      }
       f.restoreBlendState();
       // Back to the depth state of the layer rendering. What the drape could not paint (the
       // geometry being drawn, the features of extensions) is drawn next, by the vertex displacement

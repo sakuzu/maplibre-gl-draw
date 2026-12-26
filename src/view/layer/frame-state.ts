@@ -554,6 +554,7 @@ export function buildFrameState(input: FrameBuildInput): FrameState {
     shaderData,
     mapTerrain,
     getProjectionData: renderOptions.getProjectionData,
+    useRows,
   });
 
   // The copies of the world in view, and what all of them show together

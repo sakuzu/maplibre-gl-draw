@@ -20,7 +20,7 @@ import type { FeatureCompanionRegistry } from '../feature-companion.js';
 import { drawFeatureCompanionsInFrame } from '../feature-companion.js';
 import { layerDrawFactors } from '../renderers/draw-factors.js';
 import type { ViewPassFields } from '../viewport.js';
-import { paintUpTo } from './drape-sections.js';
+import { paintThroughEntry, paintUpTo } from './drape-sections.js';
 import type { Renderers } from './renderers.js';
 import type { TableLayerSurface } from './row-chunk-cuts.js';
 import { customRendererOf } from './table-partition.js';
@@ -58,7 +58,8 @@ const FLAT_SURFACE: TableLayerSurface = Object.freeze({ kind: 'flat', draped: fa
  * The rendering result (including the z-order) is the same either way.
  *
  * On terrain, the analytic drape may be painted in sections (`pass.sections`): it goes on up to an
- * entry before the entry is drawn, so that the points below its polygons are seen behind them.
+ * entry before the entry is drawn, so that the points below its polygons are seen behind them, and
+ * through what is of it once its rows are drawn.
  *
  * An external renderer (a custom feature type or a layer-aware overlay) may rewrite the GL blend
  * state for its own purposes. If it comes back having left it rewritten, everything drawn later
@@ -247,6 +248,8 @@ export function renderLayers(
 
       r.batchManager.endFrame();
     }
+
+    paintThroughEntry(pass?.sections, layerId);
 
     // Tentative rendering
     if (tentative && tentative.layerId === layerId) {

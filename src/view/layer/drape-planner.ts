@@ -531,6 +531,8 @@ export class DrapePlanner {
     shaderData: CustomRenderMethodInput['shaderData'];
     mapTerrain: MapTerrain;
     getProjectionData: CustomRenderMethodInput['getProjectionData'];
+    /** Whether the layers and the datasets are drawn from their rows (else in immediate mode) */
+    useRows: boolean;
   }): DrapeFrameDraws {
     const { store, terrain } = this.deps;
     const { mapTerrain, getProjectionData } = input;
@@ -642,7 +644,7 @@ export class DrapePlanner {
           const at = Math.min(brk.afterElements, elementsTotal);
           pendingQuads.push({ at, order, feature: quadFeature });
         });
-        cuts = this.cutPlaces(breaks);
+        cuts = this.cutPlaces(breaks, input.useRows);
       }
     }
     return { ready, tileDraws, pendingQuads, cuts, fallbackQuads };
@@ -653,15 +655,24 @@ export class DrapePlanner {
    * decided
    *
    * A dataset that draws polygons of its own, or whose contents are not those of the pack, is taken
-   * to have something drawn. The painting is not cut inside an entry yet.
+   * to have something drawn, and is not cut inside: it draws its polygons in their order, or its
+   * rows are others. A place in a layer is used while its row is in the layer.
    */
-  private cutPlaces(breaks: readonly DrapeBreak[]): DrapeCutPlace[] {
+  private cutPlaces(breaks: readonly DrapeBreak[], useRows: boolean): DrapeCutPlace[] {
+    const reader = useRows ? this.deps.drawnRows?.() : null;
+    const inLayer = (layerId: string, id: string): boolean => {
+      const ref = reader?.refOfId(id);
+      return ref !== undefined && reader?.placeOf(ref)?.layerId === layerId;
+    };
     const datasets = new Map(this.deps.datasets?.listInternal().map((each) => [each.id, each]));
     return placeDrapeCuts(breaks, ({ entry, contents }) => {
-      const dataset = contents === null ? undefined : datasets.get(entry);
+      if (contents === null) {
+        return { draws: false, usable: ({ row }) => inLayer(entry, String(row)) };
+      }
+      const dataset = datasets.get(entry);
       const draws =
         dataset !== undefined && (dataset.drawsOwnFills || dataset.contentsGeneration !== contents);
-      return { draws, usable: () => false };
+      return { draws, usable: () => useRows && dataset !== undefined && !draws };
     });
   }
 

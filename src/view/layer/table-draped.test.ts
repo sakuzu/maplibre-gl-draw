@@ -241,6 +241,23 @@ function drapeWhile(off: () => boolean): void {
 }
 
 describe('the rows on a frame the drape paints', () => {
+  it('are drawn in parts where a polygon comes after a point', () => {
+    const instance = instanceOf();
+    const [dot, , area] = shapes(3);
+    instance.draw.features.createMany([dot, area, dot, dot, area, area] as never);
+    settle(instance);
+    expect(drapeUsed(instance)).toBe(true);
+    const parts = () => drawsOf(instance).map(({ from, to }) => `${from}-${to}`);
+    expect(parts()).toEqual(['0-1', '1-4', '4-6']);
+    // Past the most places inside a layer, in one part
+    instance.draw.features.createMany(
+      Array.from({ length: 14 }, (_, i) => (i % 2 ? area : dot)) as never,
+    );
+    settle(instance);
+    const [first] = parts();
+    expect(first).not.toBe('0-1');
+  });
+
   it('draw the points from chunks of their own, the rows the drape paints joined to them', () => {
     const instance = instanceOf();
     instance.draw.features.createMany(shapes(600) as never);
@@ -479,10 +496,12 @@ describe('the rows on a frame the drape paints', () => {
     settle(instance);
     expect(drapeUsed(instance)).toBe(true);
     const draws = drawsOf(instance);
-    // The line joins the run of the points before it; the polygons after a run drawn at once make
+    // The line joins the run of the points before it, whose drawing stops there while the drape
+    // paints the line; the polygons after a run drawn at once make
     // a run of their own, drawn by the drape and not here
     expect(draws.map((draw) => [draw.kind, draw.from, draw.to])).toEqual([
-      ['rows', 0, 2],
+      ['rows', 0, 1],
+      ['rows', 1, 2],
       ['immediate', 2, 3],
       ['rows', 3, 4],
       ['immediate', 4, 5],

@@ -134,7 +134,14 @@ function tile(x: number): RenderableTerrainTile {
 const NONE_HIDDEN = new Set<string>();
 const NONE_FILTERED = new Map();
 
-function createPlanner(options: { timeSlicing?: boolean; list?: DrapePlannerDataset[] } = {}) {
+function createPlanner(
+  options: {
+    timeSlicing?: boolean;
+    list?: DrapePlannerDataset[];
+    /** The layers the features are in */
+    layerOf?: Record<string, string>;
+  } = {},
+) {
   const terrain = new TerrainContext();
   const layer = { id: 'layer-1', opacity: 1 };
   const setDrapedDatasets = vi.fn();
@@ -155,6 +162,14 @@ function createPlanner(options: { timeSlicing?: boolean; list?: DrapePlannerData
     drawn: { over: (feature) => feature },
     terrain,
     datasets: datasets,
+    ...(options.layerOf && {
+      drawnRows: () =>
+        ({
+          refOfId: (id: string) =>
+            id in (options.layerOf ?? {}) ? Number(id.slice(1)) : undefined,
+          placeOf: (ref: number) => ({ layerId: options.layerOf?.[`f${ref}`] }),
+        }) as never,
+    }),
   });
   const frame = (options: { terrain?: boolean; rawZoom?: number } = {}) =>
     planner.planFrame({
@@ -403,11 +418,57 @@ describe('DrapePlanner collection of the datasets', () => {
         shaderData: {} as never,
         mapTerrain: {} as MapTerrain,
         getProjectionData: () => ({}) as never,
+        useRows: true,
       });
       return draws.cuts.map((each) => each.entry);
     };
     expect(cutsWith(dataset(1))).toEqual([]);
     expect(cutsWith({ ...dataset(1), drawsOwnFills: true })).toEqual(['layer-1']);
     expect(cutsWith(dataset(2))).toEqual(['layer-1']);
+  });
+
+  it('cuts the painting inside an entry where its rows are those of the pack', () => {
+    const entry = (id: string, contents: number | null): DrapeBreak => ({
+      kind: 'entry',
+      afterElements: 0,
+      entry: id,
+      paints: true,
+      draws: true,
+      drawsLast: false,
+      contents,
+    });
+    const cut = (id: string, row: string | number): DrapeBreak => ({
+      kind: 'cut',
+      afterElements: 1,
+      entry: id,
+      row,
+    });
+    fake.breaks = [
+      entry('c1', 1),
+      cut('c1', 5),
+      entry('layer-1', null),
+      cut('layer-1', 'f1'),
+      cut('layer-1', 'f2'),
+      cut('layer-1', 'f3'),
+    ];
+    const layerOf = { f1: 'layer-1', f2: 'layer-2' };
+    const rowsWith = (one: DrapePlannerDataset, useRows = true) => {
+      const { planner, frame } = createPlanner({ list: [one], layerOf });
+      frame();
+      const { cuts } = planner.buildDraws({
+        drapeUsable: true,
+        shaderData: {} as never,
+        mapTerrain: {} as MapTerrain,
+        getProjectionData: () => ({}) as never,
+        useRows,
+      });
+      return cuts.map((each) => each.cut?.row ?? each.entry);
+    };
+    // A row in another layer, or gone, cuts nothing
+    expect(rowsWith(dataset(1))).toEqual([5, 'f1']);
+    expect(rowsWith({ ...dataset(1), drawsOwnFills: true })).toEqual(['layer-1', 'f1']);
+    expect(rowsWith(dataset(2))).toEqual(['layer-1', 'f1']);
+    // Drawn from features, the layers and the datasets do not stop among them
+    expect(rowsWith(dataset(1), false)).toEqual(['layer-1']);
   });
 });

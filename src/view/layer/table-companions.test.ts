@@ -488,7 +488,8 @@ describe('the companions of the rows drawn otherwise', () => {
     settle(instance);
     const terrain = instance.engine.customLayer.getTerrainContext();
     expect(getTerrainDrapeDebug(terrain).used).toBe(true);
-    expect(wordsOf(frameOf(instance))).toEqual(['>0', '0-2', '>second', '2-3']);
+    // The points stop where the drape goes on with the area
+    expect(wordsOf(frameOf(instance))).toEqual(['>0', '0-1', '1-2', '>second', '2-3']);
   });
 
   it('are drawn with the points of a chunk that finds no room, from the chunks of the other frames', () => {
@@ -528,10 +529,10 @@ describe('the companions of the rows drawn otherwise', () => {
     const terrain = instance.engine.customLayer.getTerrainContext();
     expect(getTerrainDrapeDebug(terrain).used).toBe(true);
     const ranges = vi.spyOn(RowsRenderer.prototype, 'drawRange');
-    const inOrder = ['0-2', '>2', '2-3', '>3', '3-7'];
+    const inOrder = ['0-2', '>2', '2-3', '>3', '3-6', '6-7'];
     expect(wordsOf(frameOf(instance))).toEqual(inOrder);
     // From the chunk of the other frames
-    expect(ranges.mock.calls.map(([gpu]) => gpu.part)).toEqual(['rows', 'rows', 'rows']);
+    expect(ranges.mock.calls.map(([gpu]) => gpu.part)).toEqual(['rows', 'rows', 'rows', 'rows']);
     room = true;
     settle(instance);
     ranges.mockClear();

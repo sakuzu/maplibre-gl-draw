@@ -170,7 +170,8 @@ function runRenderLayers(
       sections: {
         of: (entry) => {
           const index = paintsUpTo.get(entry);
-          return index === undefined ? undefined : { start: { index } };
+          if (index === undefined) return undefined;
+          return { start: { index }, inside: [{ index: index + 0.5, before: 'row' }] };
         },
         paintThrough: ({ index }) => {
           paintLog.push(`drape ${index}`);
@@ -303,7 +304,7 @@ describe('renderLayers and datasets', () => {
     expect(paintOrder).toEqual(['under-1', 'poly-bottom', 'poly-top', 'over-1']);
   });
 
-  it('the painting of the drape goes on up to an entry right before it is drawn', () => {
+  it('the painting of the drape goes on up to an entry right before it is drawn, and through it after', () => {
     const display = createDisplay();
     for (const [id, order] of [
       ['under', 'belowLayers'],
@@ -330,13 +331,17 @@ describe('renderLayers and datasets', () => {
     expect(paintOrder).toEqual([
       'drape 1',
       'under-1',
+      'drape 1.5',
       'drape 2',
       'poly-1',
       'poly-2',
+      'drape 2.5',
       'drape 3',
       'middle-1',
+      'drape 3.5',
       'drape 5',
       'over-1',
+      'drape 5.5',
     ]);
   });
 

@@ -1655,6 +1655,16 @@
       "path": "src/view/terrain/drape/quad.test.ts",
       "change": "a scene of the tiles an image is pasted on (`drawsTile`) added; the import list grows for it",
       "unit": "the order of the rows on terrain"
+    },
+    {
+      "path": "src/view/layer/table-draped.test.ts",
+      "change": "the draws of a run of points with a line in it are two, since the drape paints the line between them; a scene of a layer whose painting is cut inside added",
+      "unit": "the order of the rows on terrain"
+    },
+    {
+      "path": "src/view/layer/table-companions.test.ts",
+      "change": "the draws of a run of points with an area in it are two, since the drape paints the area between them",
+      "unit": "the order of the rows on terrain"
     }
   ]
 }

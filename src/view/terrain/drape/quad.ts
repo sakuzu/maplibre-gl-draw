@@ -207,6 +207,11 @@ export interface QuadDrapeFrame {
    * where the neighbors of a tile are looked up
    */
   drawsTile?: (tile: RenderableTerrainTile) => boolean;
+  /**
+   * Whether an image that cannot be painted onto the ground is left out now, and not drawn as a
+   * surface of its own (it was, with the first copy of the world)
+   */
+  groundOnly?: boolean;
 }
 
 const VERTEX_SOURCE = (prelude: string, define: string): string => `#version 300 es
