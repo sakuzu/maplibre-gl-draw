@@ -151,7 +151,7 @@ stopped before its first part.
 | `pan` | Pans the map 6 px a frame, 90 frames right and 90 back |
 | `zoom` | Zooms the map 0.02 a frame, 60 frames in and 60 back out |
 | `panWithSketch` | `pan` while a sketch moves the layer 100 m east |
-| `panCompanioned` | `pan` with a companion on 1,000 of the features (`n=30000`) |
+| `panCompanioned` | `pan` with a companion on 1,000 features (`n=30000`) |
 | `panInterleaved` | The same, over polygons, lines and points interleaved |
 | `panTerrain` | The same over the terrain (`terrain=1`), pitched |
 | `panAntimeridian` | `panInterleaved` across the antimeridian, at zoom 14 |
