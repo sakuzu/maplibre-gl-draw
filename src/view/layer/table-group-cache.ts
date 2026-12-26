@@ -13,7 +13,13 @@ import type { RetainedRendererSet } from '../renderers/retained.js';
 import type { RowStateTexture } from '../renderers/row-state.js';
 import type { ViewRange } from '../viewport.js';
 import type { TableLayerSurface } from './row-chunk-cuts.js';
-import { newRowSetSide, type RowChunk, type RowSet, type RowsDrawing } from './row-chunks.js';
+import {
+  newRowSetSide,
+  type RowChunk,
+  type RowSet,
+  RowSetDrawn,
+  type RowsDrawing,
+} from './row-sets.js';
 import type { RowStyleSlots, RowsStyles } from './table-collect.js';
 import type { TableDrawDeps } from './table-draw-types.js';
 import type { WaitingOf } from './table-motion.js';
@@ -110,6 +116,7 @@ export function newGroupCache(
     group,
     layer,
     other: null,
+    drawnIn: new RowSetDrawn(),
     bytes: new Uint16Array(group.data.length),
     stateVersion: -1,
     clientGeneration: -1,

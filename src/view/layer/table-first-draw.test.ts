@@ -107,6 +107,34 @@ function framesOf(instance: Instance, each: (drawn: Set<string>) => void = () =>
 const missing = (ids: readonly string[], drawn: Set<string>): number =>
   ids.reduce((count, id) => count + (drawn.has(id) ? 0 : 1), 0);
 
+/**
+ * Looks at the antimeridian, both copies of the world in view, and creates points around it
+ *
+ * @param side Where they are: on one side of it, or on both
+ */
+function createAcross(instance: Instance, count: number, side: 'west' | 'both' = 'both'): string[] {
+  const view = { west: 179, east: 181 };
+  Object.assign(instance.map.map as object, {
+    getCenter: () => ({ lng: 180, lat: 0 }),
+    getBounds: () => ({
+      getWest: () => view.west,
+      getEast: () => view.east,
+      getSouth: () => -1,
+      getNorth: () => 1,
+      getSouthWest: () => ({ lng: view.west, lat: -1 }),
+      getNorthEast: () => ({ lng: view.east, lat: 1 }),
+    }),
+  });
+  const made = instance.draw.features.createMany(
+    gridPoints(count).map(({ geometry }) => {
+      const [x, y] = geometry.coordinates;
+      const lng = side === 'west' ? 180 - Math.abs(x) : x < 0 ? 180 + x : -180 + x;
+      return { type: 'Point', geometry: { type: 'Point', coordinates: [lng, y] } };
+    }) as never,
+  );
+  return (made ?? []).map(({ id }) => id);
+}
+
 describe('many rows drawn for the first time', () => {
   it('come over the frames from the first row, and the drawing has work until the last', () => {
     const { instance, ids } = readInstance(12_000);
@@ -163,26 +191,7 @@ describe('many rows drawn for the first time', () => {
 
   it('are drawn to the end across the antimeridian, on both copies of the world', () => {
     const instance = instanceOf();
-    const view = { west: 179, east: 181 };
-    Object.assign(instance.map.map as object, {
-      getCenter: () => ({ lng: 180, lat: 0 }),
-      getBounds: () => ({
-        getWest: () => view.west,
-        getEast: () => view.east,
-        getSouth: () => -1,
-        getNorth: () => 1,
-        getSouthWest: () => ({ lng: view.west, lat: -1 }),
-        getNorthEast: () => ({ lng: view.east, lat: 1 }),
-      }),
-    });
-    const made = instance.draw.features.createMany(
-      gridPoints(9_000).map(({ geometry }) => {
-        const [x, y] = geometry.coordinates;
-        const lng = x < 0 ? 180 + x : -180 + x;
-        return { type: 'Point', geometry: { type: 'Point', coordinates: [lng, y] } };
-      }) as never,
-    );
-    const ids = (made ?? []).map(({ id }) => id);
+    const ids = createAcross(instance, 9_000);
     slowClock();
     expect(framesOf(instance)).toBeGreaterThan(1);
     expect(missing(ids, drawnIn(instance))).toBe(0);
@@ -261,7 +270,78 @@ describe('the rows the frame before drew', () => {
   });
 });
 
+describe('rows on one side of the antimeridian, both copies in view', () => {
+  it('are drawn in the frame the terrain comes, and in the frame it goes', () => {
+    const instance = instanceOf();
+    const ids = createAcross(instance, 6_000, 'west');
+    instance.draw.features.create({
+      type: 'LineString',
+      geometry: {
+        type: 'LineString',
+        coordinates: [
+          [179.5, 0],
+          [179.6, 0.1],
+        ],
+      },
+    });
+    framesOf(instance);
+    slowClock();
+    const take = putDemTerrain(instance.map);
+    expect(missing(ids, drawnIn(instance))).toBe(0);
+    framesOf(instance, (drawn) => expect(missing(ids, drawn)).toBe(0));
+    take();
+    framesOf(instance, (drawn) => expect(missing(ids, drawn)).toBe(0));
+  });
+});
+
 describe('a first drawing under way', () => {
+  it('goes on with every row drawn so far when the terrain comes, and when it goes', () => {
+    for (const first of ['flat', 'terrain']) {
+      const { instance, ids } = readInstance(12_000);
+      const corner = [0, 0];
+      instance.draw.features.create({
+        type: 'Polygon',
+        geometry: { type: 'Polygon', coordinates: [[corner, [0.1, 0], [0.1, 0.1], corner]] },
+      } as never);
+      let take = first === 'terrain' ? putDemTerrain(instance.map) : null;
+      slowClock();
+      let drawn = drawnIn(instance);
+      for (let i = 0; i < 50 && drawn.size <= 100; i++) drawn = drawnIn(instance);
+      expect(drawn.size).toBeGreaterThan(100);
+      expect(missing(ids, drawn)).toBeGreaterThan(0);
+      if (take) take();
+      else take = putDemTerrain(instance.map);
+      const before = ids.filter((id) => drawn.has(id));
+      expect(missing(before, drawnIn(instance)), first).toBe(0);
+      framesOf(instance, (now) => expect(missing(before, now)).toBe(0));
+      expect(missing(ids, drawnIn(instance))).toBe(0);
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('draws what the drape painted in the frame the terrain goes, cut for the drape or not', () => {
+    const instance = instanceOf();
+    const [{ id: layerId }] = instance.draw.layers.list();
+    instance.draw.layers.update(layerId, { visible: false });
+    const made = instance.draw.features.createMany(
+      gridPoints(12_000).map(({ geometry }) => {
+        const [x, y] = geometry.coordinates;
+        const to = [x + 1e-3, y + 1e-3];
+        return { type: 'LineString', geometry: { type: 'LineString', coordinates: [[x, y], to] } };
+      }) as never,
+    );
+    const ids = (made ?? []).map(({ id }) => id);
+    framesOf(instance);
+    instance.draw.layers.update(layerId, { visible: true });
+    const take = putDemTerrain(instance.map);
+    slowClock();
+    instance.map.render();
+    const { used } = getTerrainDrapeDebug(instance.engine.customLayer.getTerrainContext());
+    expect(used).toBe(true);
+    take();
+    expect(missing(ids, drawnIn(instance))).toBe(0);
+  });
+
   it('is finished when rows are deleted and moved, and their layer hidden, meanwhile', () => {
     const { instance, ids, layerId } = readInstance(12_000);
     slowClock();

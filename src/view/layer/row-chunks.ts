@@ -72,6 +72,19 @@ import type { TerrainContext } from '../terrain/context.js';
 import type { TessellationStep } from '../terrain/tessellation.js';
 import type { ViewPassFields } from '../viewport.js';
 import { RowChunkCuts, type TableLayerSurface } from './row-chunk-cuts.js';
+import {
+  DRAPED_TYPES,
+  isDraped,
+  type KindChunkState,
+  newRowSetSide,
+  type RowChunk,
+  type RowSet,
+  type RowSetSide,
+  type RowsChunkState,
+  type RowsCut,
+  type RowsDrawing,
+  sideOf,
+} from './row-sets.js';
 import { RowsDraft } from './rows-draft.js';
 import type { RowsToDraw } from './rows-to-draw.js';
 import {
@@ -90,128 +103,6 @@ import type { TableTurnFrame } from './table-view-turns.js';
 
 /** The rows packed between two looks at the clock */
 const SLICE_ROWS = 512;
-
-/**
- * A chunk of rows of every kind drawn in one draw
- *
- * @internal
- */
-export interface RowsChunkState extends RetainedChunkState<RowsChunk> {
-  readonly type: 'rows';
-  readonly range: OrderedChunkRange;
-  /** Whether it is one of the frames the analytic drape paints */
-  readonly draped: boolean;
-  /** Whether the kind of its rows was looked at (a range given is not built before) */
-  readonly seen: boolean;
-  /**
-   * The rows written in place since its build started (null for none): written into the batches
-   * drawn, and again into the batches built before they are swapped in (6.6)
-   */
-  written: Set<number> | null;
-}
-
-/** A chunk of rows of one kind (the drawing by kind) */
-interface KindChunkState extends RetainedChunkState<KindBatch> {
-  readonly type: 'retained';
-  readonly range: OrderedChunkRange;
-}
-
-/** A chunk of rows drawn one at a time */
-interface AtOnceChunk {
-  readonly type: 'immediate';
-  readonly range: OrderedChunkRange;
-}
-
-/** @internal */
-export type RowChunk = RowsChunkState | KindChunkState | AtOnceChunk;
-
-/**
- * The ways the rows are drawn: in one draw, by kind, or draped (on the terrain, in the band of the
- * analytic drape: the polygons, the lines and the images are on the drape, the points drawn in one
- * draw, the other rows at once; `draped-at-once` where the program of the drawing in one draw
- * cannot be made, the points at once too)
- *
- * @internal
- */
-export type RowsDrawing = 'one-draw' | 'by-kind' | 'draped' | 'draped-at-once';
-
-/** Whether a drawing is one of the frames the analytic drape paints */
-export function isDraped(drawing: RowsDrawing | null): boolean {
-  return drawing === 'draped' || drawing === 'draped-at-once';
-}
-
-/** The types of the rows the analytic drape draws, and the pictures it pastes on the ground */
-const DRAPED_TYPES: ReadonlySet<string> = new Set([
-  'Polygon',
-  'MultiPolygon',
-  'LineString',
-  'MultiLineString',
-  'Freehand',
-  'Image',
-]);
-
-/**
- * What the chunks of a set are cut for: its drawing, the kind of its surface, and the generation of
- * the classification of its rows (it advances whenever they are to be cut again)
- *
- * @internal
- */
-export interface RowsCut {
-  readonly drawing: RowsDrawing;
-  readonly surfaceKind: TableLayerSurface['kind'];
-  readonly generation: number;
-}
-
-/**
- * The chunks of a set for the frames the drape paints or for the others, and what they were cut for
- *
- * @internal
- */
-export interface RowSetSide {
-  /** The chunks of the drawing (null until it is used) */
-  chunks: RowChunk[] | null;
-  /** The drawing the chunks are of */
-  drawing: RowsDrawing | null;
-  /** The surface the chunks were cut for */
-  surfaceKind: TableLayerSurface['kind'];
-  /** The generation of the classification the chunks were cut with */
-  generation: number;
-  /** The chunks of the cut before, drawn until the chunks of the new cut are built in view */
-  retiring: RowChunk[] | null;
-  /**
-   * Whether its chunks in view have been built once. With `bothSides`, a side that takes over from
-   * one shown before it has been itself is cut and built in the frame, whatever the budget, so that
-   * the rows the frame before drew are drawn in it too
-   */
-  shown: boolean;
-}
-
-/**
- * The chunks kept for a group of rows: a set draws with the fields of one side, and keeps the other
- * side apart (`other`)
- *
- * @internal
- */
-export interface RowSet<G extends object> extends RowSetSide {
-  readonly group: G;
-  /**
-   * The chunks of the side not drawn now: those of the frames the drape paints while the others
-   * are drawn, or the other way round (null for none)
-   */
-  other: RowSetSide | null;
-}
-
-/** A side of a set before its first cut */
-export function newRowSetSide(): RowSetSide {
-  return {
-    chunks: null,
-    drawing: null,
-    surfaceKind: 'flat',
-    generation: -1,
-    retiring: null,
-    shown: false,
-  };
-}
 
 /**
  * The ranges a group is cut into, decided before its rows are drawn: the range c is the rows from
@@ -349,6 +240,8 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
   /** The drawing the sets are cut for while the other side of one is built (null otherwise) */
   private otherDrawing: RowsDrawing | null = null;
   private left = false;
+  /** The number of the frame */
+  private frame = 0;
   /** What the building asks of the chunks drawn in one draw (the tests slow its builds down) */
   readonly rowsHost: ChunkSchedulerHost<RowsChunkState, RowsChunk>;
   private readonly kindHost: ChunkSchedulerHost<KindChunkState, KindBatch>;
@@ -406,6 +299,7 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
   /** Starts a frame (no work is left yet) */
   beginFrame(): void {
     this.left = false;
+    this.frame++;
   }
 
   /** Starts a pass: what the chunks are advanced and drawn with until the next one */
@@ -429,8 +323,10 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
    * of the new one are built in view
    */
   advance(set: S): void {
-    this.useSide(set, isDraped(this.host.cutOf(set).drawing));
-    const whole = this.takesOver(set, set.other);
+    const draped = isDraped(this.host.cutOf(set).drawing);
+    this.useSide(set, draped);
+    if (draped) set.drawnIn.paints(this.frame);
+    const whole = this.takesOver(set, draped);
     this.cut(set, whole);
     this.advanceBuilds(set, whole);
     const chunks = set.chunks ?? [];
@@ -639,11 +535,29 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
   }
 
   /**
-   * Whether a side of a set takes over from the other: the rows were shown on the other and never on
-   * this one, so they would be gone from the frame until this side is built
+   * Whether the side a set draws takes over from the other: the frame before drew rows of the set
+   * on the other side, and this one was never built, so they would be gone until it is
    */
-  private takesOver(side: RowSetSide, other: RowSetSide | null): boolean {
-    return this.env.bothSides && !side.shown && other?.shown === true;
+  private takesOver(set: S, draped: boolean): boolean {
+    if (!this.env.bothSides || set.shown) return false;
+    return set.drawnIn.onOtherSide(this.frame, draped, () => this.holdsDraped(set));
+  }
+
+  /** Whether the drape paints a row of a set */
+  private holdsDraped({ group }: S): boolean {
+    const { rows } = this.host;
+    const end = rows.lengthOf(group);
+    for (let row = 0; row < end; row++) {
+      if (DRAPED_TYPES.has(rows.typeOf(group, row)) && rows.hasGeometry(group, row)) return true;
+    }
+    return false;
+  }
+
+  /** Records that this frame drew rows of a set, on the side it draws */
+  private drew(set: S): void {
+    if (this.env.bothSides) {
+      set.drawnIn.drew(this.frame, isDraped(this.host.cutOf(set).drawing));
+    }
   }
 
   /** Cuts a set into chunks for its drawing */
@@ -968,8 +882,10 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
     if (chunk.type === 'rows') {
       this.cuts.reportCoarsening(chunk.batches);
       this.turns.drawRows(set, chunk, from, to, pass, texture);
+      this.drew(set);
       return;
     }
+    this.drew(set);
     drawKindBatch(chunk.batches, pass.renderers, pass.zoom, pass.projectionData, pass.factors);
     host.record?.(set, chunk.range.kind, from, to);
   }
@@ -1022,7 +938,9 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
       if (host.hidden(set, row) || !rows.hasGeometry(set.group, row)) continue;
       if (!host.inView(set, row)) continue;
       const feature = host.featureOf(set, row, true);
-      if (feature) host.drawOne(set, row, feature);
+      if (!feature) continue;
+      host.drawOne(set, row, feature);
+      this.drew(set);
     }
     host.endOnes();
   }
@@ -1083,12 +1001,12 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
 
   /**
    * The chunks of the other frames of a set, cut and built for the surface of the frame as the
-   * other frames would cut and build them (within the budget, but whatever it when they take over
-   * from the chunks of these frames): the chunks of the cut before while those of the new cut are not built
+   * other frames would cut and build them (within the budget, but whatever it when the frame before
+   * drew rows of the set): the chunks of the cut before while those of the new cut are not built
    */
   private builtOtherSide(set: S): readonly RowChunk[] {
     set.other ??= newRowSetSide();
-    const whole = this.takesOver(set.other, set);
+    const whole = !set.other.shown && set.drawnIn.before(this.frame);
     return this.onOtherSide(set, () => {
       this.otherDrawing = 'one-draw';
       try {
@@ -1136,11 +1054,6 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
 /** Whether the batches of a chunk were refused for the share of the parts that give way */
 function isRefused(chunk: RowChunk): boolean {
   return chunk.type === 'rows' && chunk.batches !== null && chunk.batches.refused > 0;
-}
-
-/** The fields of the side a set draws, apart from the set */
-function sideOf({ chunks, drawing, surfaceKind, generation, retiring, shown }: RowSetSide) {
-  return { chunks, drawing, surfaceKind, generation, retiring, shown };
 }
 
 /** A chunk for a range of rows (none for a range of a chunk without a box) */

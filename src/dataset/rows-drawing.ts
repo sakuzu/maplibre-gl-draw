@@ -33,14 +33,14 @@ import {
   createFeatureCompanionRegistry,
   type FeatureCompanionRegistry,
 } from '../view/feature-companion.js';
+import { type PreparedRanges, RowChunks } from '../view/layer/row-chunks.js';
 import {
   newRowSetSide,
-  type PreparedRanges,
   type RowChunk,
-  RowChunks,
   type RowSet,
+  RowSetDrawn,
   type RowsCut,
-} from '../view/layer/row-chunks.js';
+} from '../view/layer/row-sets.js';
 import { AtOnceFeatures } from '../view/layer/table-at-once.js';
 import { RowStyleSlots, RowsStyles } from '../view/layer/table-collect.js';
 import { classifyRow, type TableRunKind } from '../view/layer/table-partition.js';
@@ -186,6 +186,7 @@ export class DatasetRowsDrawing {
       ...newRowSetSide(),
       group: segment,
       other: null,
+      drawnIn: new RowSetDrawn(),
       ranges: rangesIn(segment, ranges),
       state: null,
       texture: null,

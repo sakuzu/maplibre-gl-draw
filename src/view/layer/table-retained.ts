@@ -86,7 +86,7 @@ import { getTerrainDrapeDebug } from '../terrain/state.js';
 import type { TessellationStep } from '../terrain/tessellation.js';
 import { rowInRanges } from '../viewport.js';
 import type { TableLayerSurface } from './row-chunk-cuts.js';
-import { isDraped, RowChunks, type RowsChunkState, type RowsDrawing } from './row-chunks.js';
+import { RowChunks } from './row-chunks.js';
 import {
   type ClientState,
   emptyClientState,
@@ -95,6 +95,7 @@ import {
   readClientState,
   type SelectionRead,
 } from './row-highlights.js';
+import { isDraped, type RowsChunkState, type RowsDrawing } from './row-sets.js';
 import { type RowsToDraw, rowsToDrawOf } from './rows-to-draw.js';
 import { AtOnceFeatures } from './table-at-once.js';
 import {
@@ -141,7 +142,6 @@ import { drawsNoRows, TableRowState } from './table-row-state.js';
 import type { TableTurns } from './table-turns.js';
 
 export type { TableLayerSurface } from './row-chunk-cuts.js';
-export type { RowsChunkState } from './row-chunks.js';
 
 /**
  * The time the builds of the chunks may take in one frame (ms)

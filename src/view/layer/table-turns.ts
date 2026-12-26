@@ -19,7 +19,8 @@ import type { RowsChunk, RowsRenderer } from '../renderers/rows/rows-renderer.js
 import type { RowsPass } from '../renderers/rows/rows-turns.js';
 import type { RowsMotion } from '../renderers/rows/rows-uniforms.js';
 import { copyShares } from '../viewport.js';
-import type { RowChunksPass, RowsChunkState } from './row-chunks.js';
+import type { RowChunksPass } from './row-chunks.js';
+import type { RowsChunkState } from './row-sets.js';
 import { RowCoordsDraft } from './rows-draft.js';
 import { collectRow, type RowsPackContext } from './table-collect.js';
 import type { GroupCache } from './table-group-cache.js';

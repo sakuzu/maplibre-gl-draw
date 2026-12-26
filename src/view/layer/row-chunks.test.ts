@@ -19,15 +19,18 @@ import type { DrawnPictures } from '../renderers/rows/rows-pictures.js';
 import { DRAPED_ROWS_PART, type RowsChunk } from '../renderers/rows/rows-renderer.js';
 import { createChunkBuildBudget } from '../retained/chunk-scheduler.js';
 import {
-  newRowSetSide,
   type PreparedRanges,
-  type RowChunk,
   RowChunks,
   type RowChunksEnv,
   type RowChunksPass,
-  type RowSet,
-  type RowsCut,
 } from './row-chunks.js';
+import {
+  newRowSetSide,
+  type RowChunk,
+  type RowSet,
+  RowSetDrawn,
+  type RowsCut,
+} from './row-sets.js';
 import type { RowsToDraw } from './rows-to-draw.js';
 import type { RowsStyles } from './table-collect.js';
 import type { TableRunKind } from './table-partition.js';
@@ -115,9 +118,17 @@ function scene(
   const live = new Set<RowsChunk>();
   const picturesGiven: unknown[] = [];
   const queued = new Set<RowsChunk>();
+  /** Whether the chunks of the frames the drape paints find no room */
+  const refusing = { on: false };
   const renderer = {
     createChunk: (data: RowsChunkData, part = 'rows') => {
-      const gpu = { data, part, uploaded: false, refused: 0, disposed: false };
+      const gpu = {
+        data,
+        part,
+        uploaded: false,
+        refused: refusing.on && part !== 'rows' ? 1 : 0,
+        disposed: false,
+      };
       live.add(gpu as unknown as RowsChunk);
       queued.add(gpu as unknown as RowsChunk);
       return gpu;
@@ -163,6 +174,7 @@ function scene(
     ...newRowSetSide(),
     group: { rows },
     other: null,
+    drawnIn: new RowSetDrawn(),
     ranges,
     cut: { drawing: 'one-draw', surfaceKind: 'flat', generation: 0 },
   };
@@ -224,7 +236,7 @@ function scene(
     }
     return [...drawn];
   };
-  return { chunks, set, frame, looked, live, stats, picturesGiven };
+  return { chunks, set, frame, looked, live, stats, picturesGiven, refusing };
 }
 
 /** The rows of each chunk of a set, and whether they were looked at */
@@ -479,13 +491,79 @@ describe('a set of two sides', () => {
     expect(frame({ ms: 0 })).toEqual(whole);
   });
 
-  it('is built within the budget on a side that takes over from one never shown', () => {
+  it('is built whole on the side that takes over while the other is built: some rows were drawn', () => {
     const { frame, set } = scene(rows, null, { bothSides: true });
+    frame({ ms: 0 });
+    expect(frame({ ms: 0 })).not.toEqual([]);
+    expect(set.shown).toBe(false);
+    set.cut = { drawing: 'draped', surfaceKind: 'terrain', generation: 0 };
+    expect(frame({ ms: 0 })).toEqual(whole);
+  });
+
+  it('is built whole when the drape stops painting rows of it, cut for the drape or not', () => {
+    const area: Row = { ...point(2), type: 'Polygon' };
+    const draped = { drawing: 'draped', surfaceKind: 'terrain', generation: 0 } as const;
+    const flat = { drawing: 'one-draw', surfaceKind: 'flat', generation: 0 } as const;
+    const painted = scene([area, ...rows], null, { bothSides: true });
+    painted.set.cut = draped;
+    painted.frame({ ms: 0 });
+    painted.set.cut = flat;
+    painted.frame({ ms: 0 });
+    expect(painted.set.shown).toBe(true);
+    // The points were not drawn yet, and the drape paints none
+    const pointsOnly = scene([point(1), point(3)], null, { bothSides: true });
+    pointsOnly.set.cut = draped;
+    pointsOnly.frame({ ms: 0 });
+    pointsOnly.set.cut = flat;
+    pointsOnly.frame({ ms: 0 });
+    expect(pointsOnly.set.shown).toBe(false);
+  });
+
+  it('is built whole when the chunks of the frames the drape paints are let go', () => {
+    const { frame, set, chunks } = scene(rows, null, { bothSides: true });
+    set.cut = { drawing: 'draped', surfaceKind: 'terrain', generation: 0 };
+    frame();
+    set.cut = { drawing: 'one-draw', surfaceKind: 'terrain', generation: 0 };
+    chunks.releaseDraped(set, true);
+    expect(frame({ ms: 0 })).toEqual(whole);
+  });
+
+  it('is built whole when it takes the place of rows drawn on the other side', () => {
+    const { frame, set } = scene(rows, null, { bothSides: true });
+    set.drawnIn.tookPlace(0, false);
+    set.cut = { drawing: 'draped', surfaceKind: 'terrain', generation: 0 };
+    expect(frame({ ms: 0 })).toEqual(whole);
+  });
+
+  it('draws a chunk refused from the other side, within the budget unless it was drawn', () => {
+    const draped = { drawing: 'draped', surfaceKind: 'terrain', generation: 0 } as const;
+    const refuse = (live: Set<RowsChunk>) => {
+      for (const gpu of live) if (gpu.part !== 'rows') Object.assign(gpu, { refused: 1 });
+    };
+    const points = [point(1), point(3)];
+    // Refused in the first frame it would be drawn in
+    const first = scene(points, null, { bothSides: true });
+    first.set.cut = draped;
+    first.refusing.on = true;
+    first.frame({ ms: 0 });
+    first.frame({ ms: 0 });
+    expect(first.set.other?.shown ?? false).toBe(false);
+    // Drawn, then refused
+    const later = scene(points, null, { bothSides: true });
+    later.set.cut = draped;
+    expect(later.frame()).toEqual(['rows 0-2']);
+    refuse(later.live);
+    expect(later.frame({ ms: 0 })).toEqual(['rows 0-2']);
+    expect(later.set.other?.shown).toBe(true);
+  });
+
+  it('is built within the budget on a side that takes over from one that drew nothing', () => {
+    const { frame, set } = scene([point(1), point(3)], null, { bothSides: true });
     frame({ ms: 0 });
     expect(set.shown).toBe(false);
     set.cut = { drawing: 'draped', surfaceKind: 'terrain', generation: 0 };
-    expect(frame({ ms: 0 })).not.toEqual(whole);
-    expect(frame()).toEqual(whole);
+    expect(frame({ ms: 0 })).toEqual([]);
+    expect(frame()).toEqual(['rows 0-2']);
   });
 });
 

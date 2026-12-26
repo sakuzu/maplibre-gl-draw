@@ -27,7 +27,8 @@ import { sampleOf } from '../../shared/feature-sample.js';
 import type { DrawnRows, RowGroup } from '../../store/built-in/drawn-rows.js';
 import type { Feature } from '../../store/types.js';
 import type { CompanionDocument, FeatureCompanionRegistry } from '../feature-companion.js';
-import type { RowChunks, RowsDrawing } from './row-chunks.js';
+import type { RowChunks } from './row-chunks.js';
+import type { RowsDrawing } from './row-sets.js';
 import type { TableDrawDeps, TableLayerFrame } from './table-draw-types.js';
 import type { GroupCache, TableChunk } from './table-group-cache.js';
 
