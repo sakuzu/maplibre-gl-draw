@@ -21,6 +21,7 @@ export default defineConfig({
         perf: resolve(root, 'perf.html'),
         bench: resolve(root, 'bench.html'),
         drape: resolve(root, 'drape.html'),
+        order: resolve(root, 'order.html'),
         edit: resolve(root, 'edit.html'),
         dataset: resolve(root, 'dataset.html'),
         firstDraw: resolve(root, 'first-draw.html'),

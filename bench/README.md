@@ -58,6 +58,31 @@ the drape. Compare `style=dashed` with `style=solid` at the same number of
 edges, with a few edges (`edges=100`) as the cost of the frame without
 lines.
 
+## order.html
+
+Points among areas on the terrain, under the camera of `drape.html`. The
+drape paints the areas, and is cut where an area comes after a point, so
+the order of the rows decides in how many sections it is painted. The
+same frame is drawn again and again, and timed from the start of its
+drawing until the GPU has finished it.
+
+| Parameter | Meaning | Default |
+| --- | --- | --- |
+| `cuts` | Places inside each entry where areas come after points: `0` has the areas below the points, `1` the points below the areas, more parts both into as many runs | `1` |
+| `entries` | Number of layers (or datasets) the rows are shared out to | `1` |
+| `as` | `layer` or `dataset` | `layer` |
+| `areas` | Number of areas | `2000` |
+| `points` | Number of points | `10000` |
+| `frames` | Number of frames measured | `30` |
+
+An entry with more than 8 places is not cut inside: its points are drawn
+over its areas (`cuts=9`). For automation, the page exposes
+`window.orderReady`, a Promise that settles once the areas are on the
+drape, and `window.runOrderBench()`, which returns the statistics of the
+frame times, the bytes held on the GPU and the diagnostics of the drape.
+The speed of a GPU changes with its load, so compare two branches in
+turns, several times.
+
 ## dataset.html
 
 Rows drawn as datasets, given as a table, on a map with a background layer
