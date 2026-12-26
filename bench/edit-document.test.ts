@@ -214,7 +214,7 @@ describe('the limit of a scene from the address', () => {
   });
 
   it('gives an error for another value', () => {
-    for (const value of ['0', '-1', '1.5', 'abc']) {
+    for (const value of ['0', '-1', '1.5', 'abc', '3000000000']) {
       expect(sceneLimitFromSearch(`?limit=${value}`)).toHaveProperty('error');
     }
   });

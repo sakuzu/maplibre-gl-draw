@@ -120,12 +120,11 @@ made, the camera over the whole grid), which is not measured. Then it
 makes the edit while every frame is drawn (`triggerRepaint` in every
 animation frame), until the drawing has nothing left to do. A scene stops
 after 20 seconds (or `limit`), preparation included, and nothing runs
-after it: an
-edit written in parts is stopped at its next part (the page makes the
-instance read-only, and writable again after the scene). With `run`, a
-scene stops once it has run that long after its preparation (which still
-has the `limit`): with `run=0`, an edit written in parts writes its
-first part and is stopped at the next.
+after it: an edit written in parts is stopped at its next part (the page
+makes the instance read-only, and writable again after the scene). With
+`run`, a scene stops once it has run that long after its preparation
+(which still has the `limit`): with `run=0`, an edit written in parts is
+stopped before its first part.
 
 | Scene | What it does |
 | --- | --- |

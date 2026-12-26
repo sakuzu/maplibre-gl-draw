@@ -23,8 +23,8 @@ import { createDrawOnEngine } from './create-draw.js';
 import { createEngine, type Engine } from './engine.js';
 import { checkDrawOptions, toEngineOptions } from './options.js';
 
-/** The features of each of the two layers: more than a batch */
-const SIZE = 1_200;
+/** The features of each of the two layers: more than a batch, without the half of those kept made */
+const SIZE = 2_100;
 /** The most rows of a batch */
 const BATCH = 1_024;
 
@@ -207,6 +207,11 @@ for (const withReads of [true, false]) {
           expect(feature?.properties).toEqual({ [`key-${ids[i][0]}`]: i });
         });
       });
+      // More moved than are kept made, so that their new places are read from their rows too
+      const moved = ids.filter((id) => id.startsWith('a'));
+      expect(moved.length).toBeGreaterThan(FEATURES_KEPT);
+      draw.transact(() => draw.features.moveMany(moved, { groupId: 'ga' }));
+      expect(new Set(draw.features.getMany(moved).map((f) => f?.groupId))).toEqual(new Set(['ga']));
     });
   });
 }
@@ -219,6 +224,9 @@ describe('the reads of getMany', () => {
       reads.length = 0;
       expect(resource.getMany(ids)).not.toContain(undefined);
       expect(reads.length).toBeLessThanOrEqual(2 * Math.ceil(SIZE / BATCH));
+      // Each layer took more than one batch, the first of them full
+      expect(reads.filter(({ rows }) => rows === BATCH).length).toBeGreaterThanOrEqual(2);
+      expect(reads.length).toBeGreaterThanOrEqual(4);
       for (const { rows, fields } of reads) {
         expect(rows).toBeLessThanOrEqual(BATCH);
         expect(fields.filter((field) => field.startsWith('properties:'))).toHaveLength(1);

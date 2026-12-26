@@ -19,7 +19,7 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, posix, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -291,9 +291,13 @@ function buildProject(project: string, outDir: string): void {
     );
     // Looked for here: `errorOnExist` of cpSync also refuses a folder that is there on Node 24
     const taken = readdirSync(tmp, { recursive: true, withFileTypes: true })
-      .filter((entry) => !entry.isDirectory())
-      .map((entry) => relative(tmp, join(entry.parentPath, entry.name)))
-      .filter((file) => existsSync(join(outDir, file)));
+      .map((entry) => ({ entry, path: relative(tmp, join(entry.parentPath, entry.name)) }))
+      .filter(({ entry, path }) => {
+        const there = statSync(join(outDir, path), { throwIfNoEntry: false });
+        // A folder of both is no conflict: the files in it are looked at one by one
+        return there !== undefined && !(entry.isDirectory() && there.isDirectory());
+      })
+      .map(({ path }) => path);
     if (taken.length > 0) {
       throw new Error(`the site already has files of the build of ${project}: ${taken.join(', ')}`);
     }

@@ -4,7 +4,7 @@
 /**
  * End-to-end test of the time limit of the editing benchmark (`bench/edit.html`): a scene of a
  * bulk edit stops when its time has run out and gives its result, though the edit writes its
- * parts in later tasks, and the page is writable again after it. The page is given no time to run
+ * parts in later tasks (here it is stopped before the first of them), and the page is writable again after it. The page is given no time to run
  * a scene once it is prepared (`run=0`), so every scene runs out of time whatever the speed of the
  * machine. It is given longer than its own 20 seconds to prepare one (`limit`), as the other
  * browser tests run at the same time
@@ -86,7 +86,7 @@ beforeAll(async () => {
     });
   });
   page = await context.newPage();
-  // No time to run a scene once it is prepared: the edit is stopped at its next part
+  // No time to run a scene once it is prepared: the edit is stopped before its first part
   await page.goto(`${ORIGIN}/edit.html?n=${COUNT}&limit=${SCENE_LIMIT_MS}&run=0`);
   await page.evaluate(() => (window as unknown as BenchWindow).editReady);
 }, browserTimeout(120_000));
