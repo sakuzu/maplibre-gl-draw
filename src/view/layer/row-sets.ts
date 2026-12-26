@@ -10,6 +10,7 @@ import type { BBox } from '../../geometry/types.js';
 import type { RowsChunk } from '../renderers/rows/rows-renderer.js';
 import type { RetainedChunkState } from '../retained/chunk-scheduler.js';
 import type { TableLayerSurface } from './row-chunk-cuts.js';
+import type { RowsToDraw } from './rows-to-draw.js';
 import type { KindBatch } from './table-kinds.js';
 import type { OrderedChunkRange } from './table-partition.js';
 
@@ -51,7 +52,10 @@ export interface RowsChunkState extends RetainedChunkState<RowsChunk> {
    * drawn, and again into the batches built before they are swapped in (6.6)
    */
   written: Set<number> | null;
-  /** The frames that drew it, for a chunk of the frames the drape paints (none until one does) */
+  /**
+   * The frames that drew it, for a chunk of the frames the drape paints (none until one does): those
+   * of its set, for one that takes the place of chunks drawn
+   */
   drawnIn?: DrawnFrames;
 }
 
@@ -167,10 +171,18 @@ export class RowSetDrawn {
     this.painted.mark(frame);
   }
 
-  /** Records that a frame drew the rows of the set in the sets it takes the place of */
-  tookPlace(frame: number, draped: boolean): void {
+  /** Records that a frame drew the rows of the set, and of its chunks, in the sets it replaces */
+  tookPlace(frame: number, draped: boolean, chunks: readonly RowChunk[]): void {
     this.drew(frame, draped);
     if (draped) this.paints(frame);
+    this.inherit(chunks);
+  }
+
+  /** Has chunks that take the place of drawn ones go by the frames that drew the set */
+  inherit(chunks: readonly RowChunk[]): void {
+    for (const chunk of chunks) {
+      if (chunk.type === 'rows' && chunk.draped) chunk.drawnIn = this.draped;
+    }
   }
 
   /**
@@ -231,4 +243,28 @@ export function sideOf({ chunks, drawing, surfaceKind, generation, retiring, sho
  */
 export function centerOf(bounds: BBox): [number, number] {
   return [(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2];
+}
+
+/**
+ * The rows as a chunk of the points of the frames the drape paints is packed from them: the rows
+ * the drape paints have no geometry there (they join the chunk and draw nothing in it)
+ *
+ * @internal
+ */
+export function withoutDrapedRows<G extends object>(rows: RowsToDraw<G>): RowsToDraw<G> {
+  return {
+    hasGeometry: (group, row) =>
+      rows.hasGeometry(group, row) && !DRAPED_TYPES.has(rows.typeOf(group, row)),
+    lengthOf: (group) => rows.lengthOf(group),
+    typeOf: (group, row) => rows.typeOf(group, row),
+    geometryOf: (group, row) => rows.geometryOf(group, row),
+    boxOf: (group, row, out) => rows.boxOf(group, row, out),
+    numberOf: (group, row, key) => rows.numberOf(group, row, key),
+    attributeOf: (group, row, key) => rows.attributeOf(group, row, key),
+    styleNumberOf: (group, row) => rows.styleNumberOf(group, row),
+    styleOf: (number) => rows.styleOf(number),
+    styleEpochOf: (number) => rows.styleEpochOf(number),
+    pictureNumberOf: (group, row) => rows.pictureNumberOf(group, row),
+    featureIdOf: (group, row) => rows.featureIdOf(group, row),
+  };
 }

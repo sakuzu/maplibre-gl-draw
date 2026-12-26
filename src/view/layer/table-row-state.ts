@@ -511,7 +511,8 @@ export class TableRowState {
         cache.groups.set(group.handle, groupCache);
         // What the frame before drew of its rows, it drew from the groups replaced
         const { drawing, drawnFrame } = cache;
-        if (drawnFrame >= 0) groupCache.drawnIn.tookPlace(drawnFrame, isDraped(drawing));
+        const { drawnIn, chunks } = groupCache;
+        if (drawnFrame >= 0) drawnIn.tookPlace(drawnFrame, isDraped(drawing), chunks ?? []);
       } else if (groupCache) this.host.disposeGroup(groupCache);
     });
   }

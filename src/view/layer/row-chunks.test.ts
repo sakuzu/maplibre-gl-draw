@@ -212,14 +212,7 @@ function scene(
     },
     { ledger: new GpuLedger(), stats, ...sides },
   );
-  /** Draws a frame, and gives what it drew */
-  const frame = ({
-    settled = true,
-    ms = Number.POSITIVE_INFINITY,
-    bounds = VIEW,
-  } = {}): string[] => {
-    drawn.length = 0;
-    chunks.beginFrame();
+  const pass = (bounds: BBox, ms: number, settled: boolean): void => {
     chunks.beginPass({
       projectionData: {} as RowChunksPass['projectionData'],
       zoom: 4,
@@ -234,6 +227,17 @@ function scene(
     for (const chunk of chunks.drawnChunks(set)) {
       chunks.drawRange(set, chunk, chunk.range.from, chunk.range.to);
     }
+  };
+  /** Draws a frame, a pass for each copy of the world in view, and gives what it drew */
+  const frame = ({
+    settled = true,
+    ms = Number.POSITIVE_INFINITY,
+    bounds = VIEW,
+    copies = null as readonly BBox[] | null,
+  } = {}): string[] => {
+    drawn.length = 0;
+    chunks.beginFrame();
+    for (const copy of copies ?? [bounds]) pass(copy, ms, settled);
     return [...drawn];
   };
   return { chunks, set, frame, looked, live, stats, picturesGiven, refusing };
@@ -596,9 +600,53 @@ describe('a set of two sides', () => {
     expect(frame({ ms: 0 })).not.toContain('rows 2-3');
   });
 
+  it('draws a chunk of a new cut refused from the other side at once: its rows were drawn', () => {
+    const { frame, set, refusing } = scene([point(1), point(3)], null, { bothSides: true });
+    set.cut = draped;
+    expect(frame()).toEqual(['rows 0-2']);
+    set.cut = { ...draped, generation: 1 };
+    refusing.on = true;
+    for (let i = 0; i < 6; i++) expect(frame({ ms: 0 })).toEqual(['rows 0-2']);
+    expect(set.retiring).toBeNull();
+  });
+
+  it('goes on with the chunks of a whole cut while two newer ones follow each other', () => {
+    const { frame, set } = scene(rows, null, { bothSides: true });
+    frame();
+    for (let generation = 1; generation < 4; generation++) {
+      set.cut = { ...flat, generation };
+      expect(frame({ ms: 0 })).toEqual(whole);
+      expect(frame({ ms: 0 })).toEqual(whole);
+    }
+    expect(frame()).toEqual(whole);
+    expect(set.retiring).toBeNull();
+  });
+
+  it('draws chunks refused after they were drawn from the other side, on both copies', () => {
+    const { frame, set, live } = scene(apart, null, { bothSides: true });
+    const copies = [VIEW, there];
+    set.cut = draped;
+    const all = frame({ copies });
+    expect(all).toEqual(expect.arrayContaining(['rows 0-1', 'rows 2-3', 'rows 4-5']));
+    for (const gpu of live) Object.assign(gpu, { refused: 1 });
+    expect(frame({ ms: 0, copies })).toEqual(all);
+  });
+
+  it('is built whole on the other side for a set built whole, refused before it was drawn', () => {
+    const { frame, set, chunks, refusing } = scene([point(1), point(3)], null, { bothSides: true });
+    set.cut = draped;
+    refusing.on = true;
+    // A first pass gives what the chunks are built with
+    chunks.beginFrame();
+    frame({ bounds: there });
+    chunks.release(set);
+    chunks.buildWhole(set);
+    expect(frame({ ms: 0 })).toEqual(['rows 0-2']);
+  });
+
   it('is built whole when it takes the place of rows drawn on the other side', () => {
     const { frame, set } = scene(rows, null, { bothSides: true });
-    set.drawnIn.tookPlace(0, false);
+    set.drawnIn.tookPlace(0, false, []);
     set.cut = { drawing: 'draped', surfaceKind: 'terrain', generation: 0 };
     expect(frame({ ms: 0 })).toEqual(whole);
   });

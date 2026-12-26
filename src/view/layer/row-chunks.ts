@@ -87,6 +87,7 @@ import {
   type RowsCut,
   type RowsDrawing,
   sideOf,
+  withoutDrapedRows,
 } from './row-sets.js';
 import { RowsDraft } from './rows-draft.js';
 import type { RowsToDraw } from './rows-to-draw.js';
@@ -554,7 +555,10 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
    */
   private drawable(set: S, view: TableTurnFrame): boolean {
     if (!set.chunks || set.drawing !== this.wanted(set).drawing) return false;
-    const chunks = this.drawnChunks(set);
+    return this.drawnInView(set, this.drawnChunks(set), view);
+  }
+
+  private drawnInView(set: S, chunks: readonly RowChunk[], view: TableTurnFrame): boolean {
     return this.eachInView(set, chunks, view, (each) => each.batches !== null && !isRefused(each));
   }
 
@@ -605,6 +609,7 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
     const drawn = set.chunks;
     if (drawn && set.drawing === drawing) {
       this.retire(set);
+      set.drawnIn.inherit(chunks);
     } else if (drawn) {
       // Those of another drawing go now
       for (const chunk of [...drawn, ...(set.retiring ?? [])]) this.invalidateChunk(chunk, false);
@@ -619,9 +624,8 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
 
   /**
    * Makes the chunks of a set give way to those of a new cut: they are drawn until the new ones are
-   * built in view. While those of an older cut are still drawn, a set of one side goes on drawing
-   * these (its newer ones may not be built, and would leave holes); a set of two sides draws the
-   * newer ones, as far as they are built. A set of one side whose chunks in view were never all
+   * built in view. While those of an older cut are still drawn, the set goes on drawing these when
+   * its newer ones would leave holes (a set of one side always does). A set of one side whose chunks in view were never all
    * built has no whole picture to go on with: they go, so that the new ones are drawn as they are
    * built, unless the camera moves (nothing is built until it is still)
    */
@@ -630,7 +634,10 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
       for (const chunk of set.chunks ?? []) this.invalidateChunk(chunk, false);
       return;
     }
-    const keepOlder = set.retiring !== null && !this.env.bothSides;
+    const ready = (chunks: readonly RowChunk[]) => this.drawnInView(set, chunks, this.view);
+    const keepOlder =
+      set.retiring !== null &&
+      (!this.env.bothSides || (ready(set.retiring) && !ready(set.chunks ?? [])));
     for (const chunk of (keepOlder ? set.chunks : set.retiring) ?? []) {
       this.invalidateChunk(chunk, false);
     }
@@ -1121,26 +1128,4 @@ function chunksOfRanges({ offsets, bounds }: PreparedRanges, draped: boolean): R
     chunks.push(...makeChunk(range as OrderedChunkRange, draped, false));
   }
   return chunks;
-}
-
-/**
- * The rows as a chunk of the points of the frames the drape paints is packed from them: the rows
- * the drape paints have no geometry there (they join the chunk and draw nothing in it)
- */
-function withoutDrapedRows<G extends object>(rows: RowsToDraw<G>): RowsToDraw<G> {
-  return {
-    hasGeometry: (group, row) =>
-      rows.hasGeometry(group, row) && !DRAPED_TYPES.has(rows.typeOf(group, row)),
-    lengthOf: (group) => rows.lengthOf(group),
-    typeOf: (group, row) => rows.typeOf(group, row),
-    geometryOf: (group, row) => rows.geometryOf(group, row),
-    boxOf: (group, row, out) => rows.boxOf(group, row, out),
-    numberOf: (group, row, key) => rows.numberOf(group, row, key),
-    attributeOf: (group, row, key) => rows.attributeOf(group, row, key),
-    styleNumberOf: (group, row) => rows.styleNumberOf(group, row),
-    styleOf: (number) => rows.styleOf(number),
-    styleEpochOf: (number) => rows.styleEpochOf(number),
-    pictureNumberOf: (group, row) => rows.pictureNumberOf(group, row),
-    featureIdOf: (group, row) => rows.featureIdOf(group, row),
-  };
 }
