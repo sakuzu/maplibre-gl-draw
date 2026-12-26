@@ -1,11 +1,11 @@
 # Migrating
 
 This guide moves an app and an extension from one major version to the
-next. From 2.x, read [From 2.x to 3.0](#from-2x-to-30). From 1.0, read
-first [the sections on 2.0](#from-10-to-20-what-changed-and-why), and
-then the one on 3.0. The
-[migration table](../../CHANGELOG.md#migration-table) in the change log
-lists every name of 1.0.
+next. From 2.x, read [From 2.x to 3.0](#from-2x-to-30). From 1.0, go
+to 3.0 at once: read
+[the sections on 1.0](#from-10-what-changed-and-why), whose code is that
+of 3.0, and then the one on 3.0 for how loads, deletions and changes
+behave.
 
 ## From 2.x to 3.0
 
@@ -59,6 +59,21 @@ carries `reset: true`:
 See [Saving and loading](save-load.md#while-a-load-writes) for what can
 happen between two parts.
 
+### Saved files
+
+`document.toJSON()` writes the native format `4.0.0`, where 2.x wrote
+`3.0.0`. 3.0 reads the files of 2.x as they are, but 2.x refuses every
+file 3.0 writes. Where several applications, or a server that checks the
+version, read the same files, update all of them before the first save.
+
+### Lists
+
+`features.list`, `groups.list` and `selection.listFeatures` throw a
+`DrawError` with the new code `tooManyItems` when more than 10,000 items
+match. 2.x had no limit. Read more with `features.iterate(filter)` and
+`groups.iterate(filter)`, or ask only for what you need with `count`,
+`features.getBBox` and `features.summarize`.
+
 ### Deletions
 
 These methods return a promise of the counts of the edit (`EditCounts`),
@@ -91,6 +106,12 @@ if (await draw.selection.delete()) save();
 
 `features.delete`, of one feature, still returns `true` or `false`.
 
+`features.deleteMany` is no longer all or none. Locked features stay and
+are counted in `lockedCount`, and the others are deleted; `null` means
+that nothing was. An ID that names nothing is counted in `missingCount`
+instead of throwing a `DrawError`, by `layers.delete` and
+`layers.deleteMany` too. One locked layer still refuses the whole call.
+
 ### Sets of IDs
 
 These values are an `IdSet` instead of an array too, read as the
@@ -103,7 +124,10 @@ These values are an `IdSet` instead of an array too, read as the
 - what `Plugin.interaction.filterSelection` is given and returns: make the
   one it returns with `createIdSet`
 
-`selection.set`, `add` and `remove` take an array or an `IdSet`.
+`selection.set`, `add` and `remove` take an array or an `IdSet`, and so
+do the bulk edits (`features.translate`, `deleteMany` and the others).
+The methods that take an array of IDs (`features.union`, `moveMany`,
+`groups.create`, `hidden.addMany`) do not: pass `ids.toArray()`.
 
 ### Layers and groups in 3.0
 
@@ -114,12 +138,14 @@ does not list everything in it. Ask for what you need:
 | --- | --- |
 | `layer.items.length` | `layers.countItems(id)` |
 | `layer.items` | `layers.listItemIds(id, { start, end })` |
-| `layer.items.indexOf(itemId)` | `features.getPosition(itemId)` |
+| `layer.items.indexOf(featureId)` | `features.getPosition(featureId)` |
+| `layer.items.indexOf(groupId)` | `groups.getPosition(groupId)` |
 | `group.featureIds.length` | `groups.countFeatures(id)` |
 | `group.featureIds` | `groups.listFeatureIds(id, { start, end })` |
 
 `features.getPosition` and `groups.getPosition` give the container of an
-item and its `index` there. A range holds at most 10,000 positions. The
+item and its `index` there, and `null` for an item that is not there. A
+range holds at most 10,000 positions. The
 document that `document.toJSON()` writes still has `items` and
 `featureIds`, in the types `DocumentLayer` and `DocumentGroup`.
 
@@ -139,14 +165,27 @@ the features and not the features:
 | `editing` | the event `editingFeatures.changed` |
 | `mode` | the event `mode.changed` |
 
-Read a feature created or updated with `features.get`. To put back what a
-change did, subscribe with `draw.document.subscribe` and the option
-`previousValues`, and give the `previousValues` of the change to
-`features.restore`. The events `feature.updated` and `feature.deleted`
+Read a feature created or updated with `features.get`. A `DocumentChange`
+can no longer be given to `JSON.stringify` or `postMessage`, where its
+sets come out empty or are refused: read the sets first (see
+[A store of your own](save-load.md#a-store-of-your-own)). To put back
+what a change did, subscribe with `draw.document.subscribe` and the option
+`previousValues`, and call `features.restore([change.previousValues])`,
+with the values of every change of an edit in parts. `previousValues` is
+there only when the change wrote features. The events `feature.updated` and `feature.deleted`
 still carry the feature as it was, one event per feature.
 
 - `feature.updated` has no `intermediate` any more. A drag writes nothing
   until it is let go of; `drag.changed` tells what it shows meanwhile
+- `drag.ended` fires before the drag is written, where 2.x fired it after.
+  Code that reads or saves the result listens to `drag.written`, or to the
+  `document.changed` with the same `operationId`
+- The `kind` of the drag events is `'feature'`, and no longer `'handle'`,
+  for a drag that rotates or resizes the selection
+- Creating, deleting or moving a feature no longer fires `layer.updated`
+  or `group.updated`. Code that counts the items of a layer there listens
+  to `feature.created`, `feature.deleted` and `feature.moved`, or to
+  `document.changed`
 - An item put at another position in its layer or its group fires
   `feature.moved` or `group.moved`, and not `layer.updated` or
   `group.updated`
@@ -163,14 +202,17 @@ The types `Store` and `StoreView` come from the entry
 features as rows of columns, and gives no feature objects.
 
 - To read or write features, use `draw.features`. `getFeature`,
-  `listFeatures`, `createFeature`, `updateFeature` and `deleteFeature` of
-  the Store are gone; its rows are read with `store.tables` and written
+  `listFeatures`, `listFeaturesInOrder`, `createFeature`, `updateFeature`,
+  `deleteFeature`, `reorderInLayer` and `reorderInGroup` of the Store are
+  gone; its rows are read with `store.tables` and written
   with `createRows` and `writeRows`
 - The state of this client is not in the Store any more. Use
   `draw.selection`, `draw.vertexSelection`, `draw.editingFeatures`,
   `draw.hidden`, `getMode` and `isReadOnly`
 - `store.subscribe` delivers a `StoreChange`, with references to rows. For
   a `DocumentChange`, use `draw.document.subscribe`
+- `store.transact` has to be told its `source`, and a group written to the
+  Store has an `orderKey`
 - A Store of your own is made by wrapping the one `createStore()` returns,
   and taking over some of its writes, rather than by writing every method
 
@@ -219,8 +261,22 @@ are ([Heights and measures](../reference/data-format.md#heights-and-measures)).
   give `axes: null` with it
 - `LoadResult` and `ParsedDocument` have `valuesLeftOutCount`, the number of
   features something of their positions was left out of
+- `featureToGeoJSON` and `featuresToGeoJSON` throw `invalidInput` for a
+  feature whose positions have three values or more and that has no `axes`
 - An application that searched the file for heights before a load, to ask
   the user, no longer needs to
+
+### Features without a geometry
+
+2.x left a feature of a GeoJSON file with the geometry `null` out, and
+named it in `skipped`. 3.0 loads it. It keeps its attributes and is not
+drawn.
+
+- `draw.features` gives it with the geometry
+  `{ type: 'Point', coordinates: [] }`, so code that reads
+  `coordinates[0]` of a point has to expect `undefined`
+- In what `toJSON()`, `toGeoJSON()`, `featureToGeoJSON` and
+  `featuresToGeoJSON` give, the type of `geometry` allows `null`
 
 ### Names
 
@@ -232,6 +288,7 @@ camelCase. These names of 2.x are gone, without an alias:
 | --- | --- |
 | the modes `draw_` and a shape | `drawPoint`, `drawLine` and so on |
 | `DrawErrorCode` with a hyphen | `notFound`, `invalidInput` and so on |
+| `GeometryErrorCode` with a hyphen | `invalidInput`, `engineFailure` |
 | `below-store` of `DatasetOrder` | `belowLayers` |
 | `above-store` of `DatasetOrder` | `aboveLayers` |
 | `layer-order` of `DatasetOrder` | `layerOrder` |
@@ -268,6 +325,9 @@ working without a word.
 
 ### Values and definitions
 
+- The package depends on `@sakuzu/kasane`. A page that names its modules
+  in an import map, or a project that lists the packages it allows, adds
+  it
 - The shape `'icon'` of the handles and the markers, and `iconId`, are
   gone. The built-in renderers drew a circle for it: give `'circle'`.
   Either is refused with `invalidInput`
@@ -295,7 +355,12 @@ working without a word.
 - `Store.getMaxNameNumber` and `Store.recordNameNumber` are gone, and
   nothing calls them
 
-## From 1.0 to 2.0: what changed and why
+## From 1.0: what changed and why
+
+These sections move an application or an extension of 1.0 to 3.0. The
+[migration table](../../CHANGELOG.md#migration-table) of 2.0.0 in the
+change log lists every name of 1.0 with its name in 2.0; the few that
+changed again are under [Names](#names).
 
 In 1.0 the instance had 81 methods side by side, named in several
 styles, and each kind of extension was registered its own way. 2.0
@@ -307,7 +372,7 @@ throws a `DrawError`, and a refusal for the state returns `null` or
 back and what the GeoJSON export writes. Every 1.0 name changes and
 none is kept as an alias, so an app is migrated in one step.
 
-## The shape of 2.0
+## The shape of the API
 
 `createDraw(map, options)` returns a `Draw`. Its methods live on
 resources:
@@ -336,8 +401,9 @@ Four rules hold everywhere:
 - `create` and `update` return the resource they wrote. `update(id,
   patch)` changes only the keys given; `properties` and `style` merge
   key by key, and `undefined` removes a key
-- A method on several items (`createMany`, `deleteMany`, `moveMany`)
-  is one transaction: all of them change, or none
+- `createMany`, `updateMany` and `moveMany` are one transaction: all of
+  the items change, or none. `deleteMany` of the features and the other
+  bulk edits are written in parts and return a promise
 - A wrong argument (an unknown ID, an input of the wrong shape) throws
   a `DrawError` with a `code` (`notFound`, `alreadyExists`,
   `invalidInput`, `unsupportedFormat`, `invalidState`). A write
@@ -365,11 +431,11 @@ Update the package, then let the type checker list the calls to
 change:
 
 ```sh
-npm install @sakuzu/maplibre-gl-draw@^2.0.0
+npm install @sakuzu/maplibre-gl-draw@^3.0.0
 ```
 
 A file saved by 1.0 (native format 2.x) loads as it is: it is upgraded
-to the format 3.0.0 on load.
+to the format 4.0.0 on load.
 
 ### Create the instance
 
@@ -383,15 +449,16 @@ const draw = createMapLibreGLDraw(map, { defaultMode: 'select' });
 ```
 
 ```ts
-// 2.0
+// 3.0
 import { createDraw } from '@sakuzu/maplibre-gl-draw';
 
 const draw = createDraw(map, { defaultMode: 'select' });
 ```
 
-The mode names (`select`, `drawPoint`, `drawLine`, `drawPolygon`,
-`drawCircle`, `drawFreehand`, `drawImage`) do not change. `setMode`
-throws a `DrawError` for a mode it does not know.
+The modes that draw are named `drawPoint`, `drawLine`, `drawPolygon`,
+`drawCircle`, `drawFreehand` and `drawImage`, where 1.0 wrote `draw_`
+before the shape; `select` does not change. `setMode` throws a `DrawError`
+for a mode it does not know.
 
 ### Features
 
@@ -414,7 +481,7 @@ if (id) {
 ```
 
 ```ts
-// 2.0
+// 3.0
 const point = draw.features.create({
   type: 'Point',
   geometry: { type: 'Point', coordinates: [139.767, 35.681] },
@@ -442,10 +509,12 @@ const inLayer = draw.features.count({ layerId });
 group and its layer are all visible. `{ visible: true }` reads the
 feature's own flag only.
 
-`deleteAllFeatures()` becomes `deleteMany` with every ID:
+`deleteAllFeatures()` becomes `deleteMany` with every layer:
 
 ```ts
-draw.features.deleteMany(draw.features.list().map((f) => f.id));
+await draw.features.deleteMany({
+  layerIds: draw.layers.list().map((layer) => layer.id),
+});
 ```
 
 An unknown ID throws, where 1.0 threw a plain `Error` or did nothing:
@@ -481,7 +550,7 @@ draw.removeFeatureFromGroup(featureId);
 ```
 
 ```ts
-// 2.0
+// 3.0
 const roads = draw.layers.create({ name: 'Roads' });
 if (roads) {
   draw.layers.setActive(roads.id);
@@ -495,8 +564,8 @@ draw.features.move(featureId, { groupId: null });
 `features.move` and `groups.move` take a `MoveTarget`: `{ layerId,
 index? }` or `{ groupId, index? }`, where `index` 0 is the back and a
 missing `index` is the front. `{ groupId: null }` takes a feature out of
-its group and puts it just in front of the group. `Layer.order` is
-`Layer.items` and is read-only: change it with `move`. A group has the
+its group and puts it just in front of the group. `Layer.order` is gone:
+read it with `layers.listItemIds` and change it with `move`. A group has the
 `layerId` of its layer. `groups.delete` dissolves a group and keeps its
 features, as `ungroupGroup` did. `layers.getActive()` returns the
 `Layer`, not its ID.
@@ -514,15 +583,16 @@ draw.setLocallyHidden(layerId, true);
 ```
 
 ```ts
-// 2.0
+// 3.0
 draw.selection.set('feature', [featureId]);
-const ids = draw.selection.get().ids;
+const ids = draw.selection.get().ids; // an IdSet
 draw.selection.clear();
 draw.hidden.add(layerId);
 ```
 
 `selection.set` takes the type first. `selection.group()` returns the
-new `Group`, and `selection.delete()` deletes what is selected.
+new `Group`, and `selection.delete()` deletes what is selected and
+returns a promise.
 
 ### Load and export
 
@@ -540,7 +610,7 @@ declare const file: File;
 -->
 
 ```ts
-// 2.0
+// 3.0
 const result = await draw.document.load(file); // null when read-only
 const native = JSON.stringify(draw.document.toJSON());
 const geojson = draw.document.toGeoJSON();
@@ -574,7 +644,7 @@ declare function save(): void;
 -->
 
 ```ts
-// 2.0
+// 3.0
 draw.on('feature.created', ({ feature, source }) => {
   console.log(feature.id, source);
 });
@@ -614,7 +684,7 @@ draw.setRenderScale(0.5);
 ```
 
 ```ts
-// 2.0
+// 3.0
 const draw = createDraw(map, {
   snapping: { enabled: true },
   tracing: { enabled: false },
@@ -648,7 +718,7 @@ declare const rows: import('@sakuzu/maplibre-gl-draw').DatasetRow[];
 -->
 
 ```ts
-// 2.0
+// 3.0
 const places = draw.datasets.add({ id: 'places', rows });
 places.on('clicked', ({ row }) => console.log(row.properties));
 ```
@@ -687,7 +757,7 @@ import {
 ```
 
 ```ts
-// 2.0
+// 3.0
 import { area, distance, union } from '@sakuzu/maplibre-gl-draw/geometry';
 
 const meters = distance([139.7, 35.6], [139.8, 35.7]);
@@ -698,7 +768,7 @@ const merged = union(polygons);
 if (merged) console.log(area(merged), 'm²');
 ```
 
-Where 1.0 had a two-argument form and an `All` form, 2.0 has one
+Where 1.0 had a two-argument form and an `All` form, there is now one
 function that takes an array (`union`, `intersection`, `difference`).
 `circle` replaces `generateCirclePolygon`, which is no longer exported
 from the main entry. `EARTH_RADIUS_METERS` is 6371008.8, so lengths
@@ -708,7 +778,7 @@ The operations that change the document are methods of `features`:
 `features.union(ids)`, `features.difference(id, ids)`,
 `features.intersection(ids)`, `features.split(id, lineId)` and
 `features.buffer(ids, { distanceMeters })`. They take the IDs (pass
-`draw.selection.get().ids` for the selection) and return the features
+`draw.selection.get().ids.toArray()` for the selection) and return the features
 they made.
 
 ## Migrating an extension
@@ -735,7 +805,7 @@ draw.addPlugin(plugin);
 ```
 
 ```ts
-// 2.0
+// 3.0
 import type { Plugin } from '@sakuzu/maplibre-gl-draw';
 
 const logger: Plugin = {
@@ -762,7 +832,7 @@ const removeLogger = draw.extensions.plugins.add(logger);
   `finishInteraction`, `cancelInteraction`, `getInteractionContainer`)
   move to `interaction` as `filterSelection`, `onFeatureClick`,
   `onFeatureDoubleClick`, `onDrawCommit`, `isBusy`, `finish`, `cancel`
-  and `container`. The click receivers get the `Feature` and the event
+  and `getContainer`. The click receivers get the `Feature` and the event
 - `Plugin.modes` goes: add modes with `ctx.extensions.modes.add`
 - Plugins talk to each other through `api`, read with
   `draw.extensions.plugins.getApi(name)`. `emit` is gone
@@ -776,14 +846,15 @@ Every kind of extension gets one context. They share
   it; `ctx.draw.features.update` replaces `ctx.updateFeature`, and
   `ctx.draw.transact(fn, { source })` replaces `ctx.batch` and the
   `source` argument of each write
-- `store`, a `StoreView` to read and subscribe to
+- `store`, the `Store` of the instance, to read and subscribe to
 - `on`, `off` and `once`, ended with the extension
-- `terrain`, with `project`, `elevation`, `ghostOpacity` and
-  `generation` (`projectAnchor`, `anchorElevationMeters` and
+- `terrain`, with `project`, `getElevationMeters`, `getOpacity` and
+  `getRevision` (`projectAnchor`, `anchorElevationMeters` and
   `getAnchorElevationGeneration` in 1.0)
 - `names`, whose `next(type)` gives the automatic name
-- `screen`, with `project`, `unproject`, `bounds(feature)`, `zoom` and
-  `pixelRatio` (`bounds` replaces `computeBoundingBox`)
+- `screen`, with `project`, `unproject`, `getBounds(feature)`,
+  `getOutline(feature)`, `zoom` and `pixelRatio` (`getBounds` replaces
+  `computeBoundingBox`)
 - `invalidate({ type, ids })`, which redraws (`invalidateFeatures`)
 - `drawing`, the same object as `draw.drawing`, with `undoVertex()`,
   `redoVertex()` and `isDrawing()` for the vertices of the shape being
@@ -801,7 +872,7 @@ Every kind is added with `draw.extensions.<kind>.add` (or
 `ctx.extensions` in a plugin), which returns the function that removes
 it:
 
-| 1.0 | 2.0 |
+| 1.0 | 3.0 |
 | --- | --- |
 | `registerMode(name, factory)` | `extensions.modes.add(name, factory)` |
 | `registerFeatureHandler` | `extensions.featureTypes.add` |
@@ -842,7 +913,7 @@ draw.registerMode('draw_marker', () => ({
 ```
 
 ```ts
-// 2.0
+// 3.0
 import type { ModeFactory } from '@sakuzu/maplibre-gl-draw';
 
 const drawMarker: ModeFactory = (ctx) => ({
@@ -859,15 +930,15 @@ draw.extensions.modes.add('draw_marker', drawMarker);
 
 A custom feature type is a `FeatureTypeDefinition`: its `type`, the
 `geometry` kind it holds, its `renderer`, and optional `hitTest`,
-`boxSelect`, `bounds`, `outline`, `bbox`, `handles`, `onHandleDrag`
-and `snapCandidates`.
+`boxSelect`, `getBounds`, `getOutline`, `getBBox`, `listHandles`,
+`onHandleDrag` and `listSnapCandidates`.
 Handles and snapping candidates of your own type belong there; a
 `HandleProvider` or a `SnapProvider` is for adding them to a type that
 is not yours. `onHandleDrag` and `HandleProvider.onDrag` return a
 `FeaturePatch`. `candidateReachPx` is `hitPaddingPx`, and
-`resizeStrategy` is gone: write a resize with `handles` and
+`resizeStrategy` is gone: write a resize with `listHandles` and
 `onHandleDrag`. A `HandleProvider` gives handles that belong to no
-feature with `globalHandles` (`getGlobalHandles`), and is told of the
+feature with `listGlobalHandles` (`getGlobalHandles`), and is told of the
 start and the end of a drag with `onDragStart` and `onDragEnd`
 (`onHandleDragStart` and `onHandleDragEnd`); a definition has
 `onHandleDragStart` and `onHandleDragEnd` for the same. A
@@ -920,17 +991,10 @@ colors) is not exported any more: keep your own copy.
 
 ### The Store
 
-A replacement Store is still passed as `options.store`, and implements
-`Store`. Its reads use the words of the instance: `listFeatures`,
-`listFeaturesInOrder`, `listLayers`, `listGroups`, `listFiles`,
-`getVertexSelection`, `isHidden` and `listHidden` in place of
-`getAllFeatures`, `getOrderedFeatures`, `getAllLayers`,
-`getAllGroups`, `getAllFiles`, `getSelectedVertices`,
-`isLocallyHidden` and `getLocallyHidden`. `subscribe` delivers a
-`DocumentChange`, the same type as `document.changed`, and replacing
-the whole document is reported that way too. The state of the input
-(the shape being drawn, the box selection, the drag) is no longer part
-of the contract.
+A replacement Store is still passed as `options.store`, but the contract
+is a new one: the Store holds the features as rows of columns, and
+neither the state of this client nor that of the input is in it. Make one
+from the built-in Store, as in [The Store in 3.0](#the-store-in-30).
 
 ## The full table
 

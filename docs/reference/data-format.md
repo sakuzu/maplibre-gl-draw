@@ -71,13 +71,13 @@ therefore: for each layer in order, for each item of `layer.items`, the
 feature itself or the features of the group.
 
 ```ts
-import type { DrawDocument, Feature } from '@sakuzu/maplibre-gl-draw';
+import type { DocumentFeature, DrawDocument } from '@sakuzu/maplibre-gl-draw';
 
-function orderedFeatures(doc: DrawDocument): Feature[] {
+function orderedFeatures(doc: DrawDocument): DocumentFeature[] {
   const features = new Map(doc.features.map((f) => [f.id, f]));
   const groups = new Map((doc.groups ?? []).map((g) => [g.id, g]));
   const layers = new Map((doc.layers ?? []).map((l) => [l.id, l]));
-  const result: Feature[] = [];
+  const result: DocumentFeature[] = [];
   for (const entry of doc.layerOrder) {
     const layer = layers.get(entry);
     if (!layer) continue; // an entry of the application
@@ -94,9 +94,11 @@ function orderedFeatures(doc: DrawDocument): Feature[] {
 }
 ```
 
-`draw.features.list()` returns the features in the same order.
-`features.move` and `groups.move` change `items` and `featureIds`, which
-are read-only on the objects the instance returns. How grouping and
+`draw.features.list()` and `draw.features.iterate()` give the features in
+the same order (`list` up to 10,000 of them). In an instance `items` and
+`featureIds` are read with `layers.listItemIds` and
+`groups.listFeatureIds`, and changed with `features.move` and
+`groups.move`. How grouping and
 ungrouping move items in the order is described in
 [Layers](../guides/layers.md).
 

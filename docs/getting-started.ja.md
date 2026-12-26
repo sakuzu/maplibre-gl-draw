@@ -171,9 +171,11 @@ draw.on('document.changed', ({ features, source }) => {
 
 API は、次の規則を押さえておくと分かりやすくなります。
 
-- メソッドは同期的です。`draw.setMode(...)` や
+- ほとんどのメソッドは同期的です。`draw.setMode(...)` や
   `draw.features.delete(id)` から戻った時点で、インスタンスを読めば新しい
-  状態が得られます。Promise を返すのは `draw.document.load` だけです
+  状態が得られます。`draw.document.load` と、いくつの地物でも編集する
+  メソッド (`features.deleteMany`、`features.translate`、
+  `layers.delete`、`selection.delete` など) は Promise を返します
 - `create` と `update` は、書いたものを返します。無い ID のような誤った
   引数には `DrawError` を投げます。読み取り専用のために書き込みを拒む
   ときは `null` か `false` を返します

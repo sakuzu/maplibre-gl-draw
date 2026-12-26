@@ -2,10 +2,10 @@
 
 この手引きでは、アプリケーションと拡張を次のメジャー版に移す方法を
 説明します。2.x からは [2.x から 3.0 へ](#2x-から-30-へ) を読んで
-ください。1.0 からは、先に
-[2.0 の節](#10-から-20-へ変わったことと理由) を読み、その後で 3.0 の
-節を読みます。1.0 のすべての名前の対応は、変更履歴の
-[移行の表](../../CHANGELOG.md#migration-table) にあります。
+ください。1.0 からは、3.0 へ直に移します。先に
+[1.0 の節](#10-から変わったことと理由) を読んでください。そこに載せた
+コードは 3.0 の物です。その後で、読み込み、削除、変更の振る舞いを 3.0 の
+節で確かめます。
 
 ## 2.x から 3.0 へ
 
@@ -59,6 +59,22 @@ for (const id of result?.featureIds.iterate() ?? []) console.log(id);
 部分と部分の間に起きうることは
 [保存と読み込み](save-load.ja.md#読み込みが書く間) にあります。
 
+### 保存したファイル
+
+`document.toJSON()` は、独自の形式の `4.0.0` を書き出します。2.x は
+`3.0.0` を書いていました。3.0 は 2.x のファイルをそのまま読めますが、
+2.x は 3.0 が書いたファイルをすべて断ります。同じファイルを複数の
+アプリケーションや、版を確かめるサーバーが読むときは、最初に保存する前に
+全部を更新してください。
+
+### 一覧
+
+`features.list`、`groups.list`、`selection.listFeatures` は、10,000 件を
+超えると、新しいコード `tooManyItems` の `DrawError` を投げます。2.x には
+上限がありませんでした。それより多いときは `features.iterate(filter)` と
+`groups.iterate(filter)` で読むか、`count`、`features.getBBox`、
+`features.summarize` で要る値だけを読んでください。
+
 ### 削除
 
 次のメソッドは、編集の数 (`EditCounts`) の Promise を返すようになりました。
@@ -92,6 +108,13 @@ if (await draw.selection.delete()) save();
 地物を 1 つ削除する `features.delete` は、今までどおり `true` か `false` を
 返します。
 
+`features.deleteMany` は、全部か無しかではなくなりました。ロックされた
+地物は残して `lockedCount` に数え、ほかの地物を削除します。`null` は、
+何も削除しなかったことを示します。無い ID は、`DrawError` を投げずに
+`missingCount` に数えます。これは `layers.delete` と `layers.deleteMany` も
+同じです。ロックされたレイヤーが 1 つでもあると呼び出しの全部を断るのは、
+今までどおりです。
+
 ### ID の集まり
 
 次の値も、配列ではなく `IdSet` になりました。読み方は、上の読み込みの
@@ -104,7 +127,11 @@ if (await draw.selection.delete()) save();
 - `Plugin.interaction.filterSelection` が受け取る値と返す値。返す値は
   `createIdSet` で作ってください
 
-`selection.set`、`add`、`remove` は、配列も `IdSet` も受け取ります。
+`selection.set`、`add`、`remove` と、まとめての編集
+(`features.translate`、`deleteMany` など) は、配列も `IdSet` も受け取り
+ます。ID の配列を受け取るメソッド (`features.union`、`moveMany`、
+`groups.create`、`hidden.addMany`) は `IdSet` を受け取らないので、
+`ids.toArray()` を渡してください。
 
 ### 3.0 のレイヤーとグループ
 
@@ -115,12 +142,13 @@ if (await draw.selection.delete()) save();
 | --- | --- |
 | `layer.items.length` | `layers.countItems(id)` |
 | `layer.items` | `layers.listItemIds(id, { start, end })` |
-| `layer.items.indexOf(itemId)` | `features.getPosition(itemId)` |
+| `layer.items.indexOf(featureId)` | `features.getPosition(featureId)` |
+| `layer.items.indexOf(groupId)` | `groups.getPosition(groupId)` |
 | `group.featureIds.length` | `groups.countFeatures(id)` |
 | `group.featureIds` | `groups.listFeatureIds(id, { start, end })` |
 
 `features.getPosition` と `groups.getPosition` は、項目の入れ物と、その中の
-位置 `index` を返します。1 度に読める範囲は 10,000 件までです。
+位置 `index` を返し、無い項目には `null` を返します。1 度に読める範囲は 10,000 件までです。
 `document.toJSON()` が書き出す文書には、今までどおり `items` と
 `featureIds` があります。型は `DocumentLayer` と `DocumentGroup` です。
 
@@ -140,14 +168,30 @@ ID を持ちます。
 | `editing` | イベント `editingFeatures.changed` |
 | `mode` | イベント `mode.changed` |
 
-作った地物と変えた地物は `features.get` で読みます。変更の前の状態に戻す
-には、`draw.document.subscribe` にオプション `previousValues` を付けて
-購読し、届いた変更の `previousValues` を `features.restore` に渡します。
+作った地物と変えた地物は `features.get` で読みます。`DocumentChange` は、
+`JSON.stringify` や `postMessage` にそのまま渡せなくなりました。`IdSet` の
+中身が失われるか、断られます。先に `IdSet` を読んでください
+([自前のストア](save-load.ja.md#自前のストア) を参照)。
+
+変更の前の状態に戻すには、`draw.document.subscribe` にオプション
+`previousValues` を付けて購読し、
+`features.restore([change.previousValues])` を呼びます。部分に分かれた
+編集では、すべての変更の値を渡してください。`previousValues` は、地物を
+書いた変更にだけあります。
 `feature.updated` と `feature.deleted` は、今までどおり、地物ごとに前の
 地物を届けます。
 
 - `feature.updated` の `intermediate` は無くなりました。ドラッグは、離す
   まで何も書き込みません。途中の形は `drag.changed` で届きます
+- `drag.ended` は、ドラッグの結果を書き込む前に届きます。2.x では書き
+  込んだ後でした。結果を読むコードや保存するコードは、`drag.written` か、
+  同じ `operationId` の `document.changed` を受けてください
+- 選択を回すドラッグと大きさを変えるドラッグでは、ドラッグのイベントの
+  `kind` が、`'handle'` でなく `'feature'` になりました
+- 地物を作る、削除する、移すだけでは、`layer.updated` や `group.updated`
+  は届かなくなりました。そこでレイヤーの項目を数えていたコードは、
+  `feature.created`、`feature.deleted`、`feature.moved` か、
+  `document.changed` を受けてください
 - レイヤーやグループの中で位置だけを変えると、`layer.updated` や
   `group.updated` でなく、`feature.moved` か `group.moved` が届きます
 - イベント `error` は `image.failed` になりました。届く値は同じです
@@ -162,14 +206,17 @@ ID を持ちます。
 オブジェクトは返しません。
 
 - 地物の読み書きには `draw.features` を使ってください。ストアの
-  `getFeature`、`listFeatures`、`createFeature`、`updateFeature`、
-  `deleteFeature` は無くなりました。行は `store.tables` で読み、
+  `getFeature`、`listFeatures`、`listFeaturesInOrder`、`createFeature`、
+  `updateFeature`、`deleteFeature`、`reorderInLayer`、`reorderInGroup` は
+  無くなりました。行は `store.tables` で読み、
   `createRows` と `writeRows` で書きます
 - この端末の状態は、ストアから外れました。`draw.selection`、
   `draw.vertexSelection`、`draw.editingFeatures`、`draw.hidden`、
   `getMode`、`isReadOnly` を使ってください
 - `store.subscribe` は、行の番号を持つ `StoreChange` を届けます。
   `DocumentChange` を受けるには `draw.document.subscribe` を使います
+- `store.transact` には `source` を必ず渡します。ストアに書くグループには
+  `orderKey` が要ります
 - 自前のストアは、全部のメソッドを書くのでなく、`createStore()` が返す
   ストアを包み、一部の書き込みだけを引き受けて作ります
 
@@ -217,8 +264,22 @@ const draw = createDraw(map, { store });
   経度と緯度だけの形状を書くときは、`axes: null` も渡してください
 - `LoadResult` と `ParsedDocument` に、位置の値の一部を落とした地物の数
   `valuesLeftOutCount` が加わりました
+- `featureToGeoJSON` と `featuresToGeoJSON` は、位置の値が 3 つ以上あるのに
+  `axes` の無い地物に `invalidInput` を投げます
 - 読み込む前にファイルの高さを探し、利用者に聞いていたアプリでは、その
   処理は要らなくなりました
+
+### 形状の無い地物
+
+2.x は、GeoJSON のファイルにある `geometry` が `null` の地物を読み込まず、
+`skipped` で知らせていました。3.0 は読み込みます。属性は残り、描きは
+しません。
+
+- `draw.features` は、この地物を `{ type: 'Point', coordinates: [] }` の
+  形状で返します。点の `coordinates[0]` を読むコードでは、`undefined` に
+  なることがあります
+- `toJSON()`、`toGeoJSON()`、`featureToGeoJSON`、`featuresToGeoJSON` が
+  返す値では、`geometry` の型が `null` を含みます
 
 ### 名前
 
@@ -230,6 +291,7 @@ const draw = createDraw(map, { store });
 | --- | --- |
 | `draw_` と形の名前のモード | `drawPoint`、`drawLine` など |
 | `DrawErrorCode` の、ハイフンのある値 | `notFound`、`invalidInput` など |
+| `GeometryErrorCode` の、ハイフンのある値 | `invalidInput`、`engineFailure` |
 | `DatasetOrder` の `below-store` | `belowLayers` |
 | `DatasetOrder` の `above-store` | `aboveLayers` |
 | `DatasetOrder` の `layer-order` | `layerOrder` |
@@ -265,6 +327,9 @@ const draw = createDraw(map, { store });
 
 ### 値と定義
 
+- パッケージは `@sakuzu/kasane` に依存するようになりました。import map で
+  モジュールを指定しているページと、使ってよいパッケージの一覧を持つ
+  プロジェクトでは、これを足してください
 - ハンドルと目印の形の `'icon'` と、`iconId` は無くなりました。組み込みの
   レンダラーは円を描いていたので、`'circle'` を渡してください。どちらを
   渡しても `invalidInput` で断ります
@@ -295,7 +360,12 @@ const draw = createDraw(map, { store });
 - `Store.getMaxNameNumber` と `Store.recordNameNumber` は無くなりました。
   呼ばれることもありません
 
-## 1.0 から 2.0 へ。変わったことと理由
+## 1.0 から。変わったことと理由
+
+ここからの節では、1.0 のアプリケーションと拡張を 3.0 へ移します。変更
+履歴の 2.0.0 にある [移行の表](../../CHANGELOG.md#migration-table) が、
+1.0 のすべての名前を 2.0 の名前に対応させています。その後でもう一度
+変わった少しの名前は、[名前](#名前) にあります。
 
 1.0 のインスタンスには 81 のメソッドが平らに並び、名前の付け方も
 いくつかの流儀が混ざっていて、拡張は種類ごとに違う作法で登録して
@@ -307,7 +377,7 @@ const draw = createDraw(map, { store });
 GeoJSON の書き出しにもそのまま出ます。1.0 の名前はすべて変わり、
 別名は 1 つも残さないので、アプリケーションは一度に移行します。
 
-## 2.0 の形
+## API の形
 
 `createDraw(map, options)` が `Draw` を返します。メソッドは資源の
 下にあります。
@@ -338,8 +408,9 @@ GeoJSON の書き出しにもそのまま出ます。1.0 の名前はすべて�
 - `create` と `update` は、書いた資源を返します。`update(id,
   patch)` は渡した鍵だけを変えます。`properties` と `style` は鍵
   ごとに合わせ、`undefined` を渡した鍵は消えます
-- 複数を扱うメソッド (`createMany`、`deleteMany`、`moveMany`) は
-  1 つの取引です。全部が変わるか、何も変わらないかのどちらかです
+- `createMany`、`updateMany`、`moveMany` は 1 つの取引です。全部が
+  変わるか、何も変わらないかのどちらかです。地物の `deleteMany` と
+  ほかのまとめての編集は、部分に分けて書き、Promise を返します
 - 引数の誤り (無い ID、形の合わない入力) は、`code` (`notFound`、
   `alreadyExists`、`invalidInput`、`unsupportedFormat`、
   `invalidState`) を持つ `DrawError` を投げます。状態のために拒む
@@ -366,11 +437,11 @@ visible, locked }` です。`geometry` は GeoJSON の geometry で、
 パッケージを更新し、直す呼び出しを型検査に挙げさせます。
 
 ```sh
-npm install @sakuzu/maplibre-gl-draw@^2.0.0
+npm install @sakuzu/maplibre-gl-draw@^3.0.0
 ```
 
 1.0 で保存したファイル (独自の形式の 2.x) は、そのまま読み込め
-ます。読み込むときに 3.0.0 の形式に上げます。
+ます。読み込むときに 4.0.0 の形式に上げます。
 
 ### インスタンスを作る
 
@@ -384,14 +455,15 @@ const draw = createMapLibreGLDraw(map, { defaultMode: 'select' });
 ```
 
 ```ts
-// 2.0
+// 3.0
 import { createDraw } from '@sakuzu/maplibre-gl-draw';
 
 const draw = createDraw(map, { defaultMode: 'select' });
 ```
 
-モードの名前 (`select`、`drawPoint`、`drawLine`、`drawPolygon`、
-`drawCircle`、`drawFreehand`、`drawImage`) は変わりません。
+描画モードの名前は `drawPoint`、`drawLine`、`drawPolygon`、
+`drawCircle`、`drawFreehand`、`drawImage` です。1.0 では `draw_` と形の
+名前でした。`select` は変わりません。
 知らないモードを `setMode` に渡すと `DrawError` を投げます。
 
 ### 地物
@@ -415,7 +487,7 @@ if (id) {
 ```
 
 ```ts
-// 2.0
+// 3.0
 const point = draw.features.create({
   type: 'Point',
   geometry: { type: 'Point', coordinates: [139.767, 35.681] },
@@ -444,11 +516,13 @@ const inLayer = draw.features.count({ layerId });
 そのグループ、そのレイヤーがすべて表示のものです。`{ visible: true }` は
 地物自身の印だけを見ます。
 
-`deleteAllFeatures()` は、すべての ID を渡す `deleteMany` になり
+`deleteAllFeatures()` は、すべてのレイヤーを渡す `deleteMany` になり
 ます。
 
 ```ts
-draw.features.deleteMany(draw.features.list().map((f) => f.id));
+await draw.features.deleteMany({
+  layerIds: draw.layers.list().map((layer) => layer.id),
+});
 ```
 
 無い ID は例外を投げます。1.0 では素の `Error` を投げるか、何も
@@ -485,7 +559,7 @@ draw.removeFeatureFromGroup(featureId);
 ```
 
 ```ts
-// 2.0
+// 3.0
 const roads = draw.layers.create({ name: 'Roads' });
 if (roads) {
   draw.layers.setActive(roads.id);
@@ -499,8 +573,8 @@ draw.features.move(featureId, { groupId: null });
 `features.move` と `groups.move` は `MoveTarget` を受け取ります。
 `{ layerId, index? }` か `{ groupId, index? }` で、`index` の 0 が
 最も奥、省くと最も手前です。`{ groupId: null }` は地物をグループ
-から出し、グループのすぐ手前に置きます。`Layer.order` は
-`Layer.items` になり、読み取り専用です。並びは `move` で変えます。
+から出し、グループのすぐ手前に置きます。`Layer.order` は無くなり
+ました。並びは `layers.listItemIds` で読み、`move` で変えます。
 グループは自分のレイヤーの `layerId` を持ちます。`groups.delete`
 は、`ungroupGroup` と同じく、地物を残してグループを解きます。
 `layers.getActive()` は ID でなく `Layer` を返します。
@@ -518,16 +592,16 @@ draw.setLocallyHidden(layerId, true);
 ```
 
 ```ts
-// 2.0
+// 3.0
 draw.selection.set('feature', [featureId]);
-const ids = draw.selection.get().ids;
+const ids = draw.selection.get().ids; // IdSet
 draw.selection.clear();
 draw.hidden.add(layerId);
 ```
 
 `selection.set` は種類を先に受け取ります。`selection.group()` は
-新しい `Group` を返し、`selection.delete()` は選んでいるものを
-消します。
+新しい `Group` を返します。`selection.delete()` は選んでいるものを
+消し、Promise を返します。
 
 ### 読み込みと書き出し
 
@@ -545,7 +619,7 @@ declare const file: File;
 -->
 
 ```ts
-// 2.0
+// 3.0
 const result = await draw.document.load(file); // null when read-only
 const native = JSON.stringify(draw.document.toJSON());
 const geojson = draw.document.toGeoJSON();
@@ -579,7 +653,7 @@ declare function save(): void;
 -->
 
 ```ts
-// 2.0
+// 3.0
 draw.on('feature.created', ({ feature, source }) => {
   console.log(feature.id, source);
 });
@@ -620,7 +694,7 @@ draw.setRenderScale(0.5);
 ```
 
 ```ts
-// 2.0
+// 3.0
 const draw = createDraw(map, {
   snapping: { enabled: true },
   tracing: { enabled: false },
@@ -654,7 +728,7 @@ declare const rows: import('@sakuzu/maplibre-gl-draw').DatasetRow[];
 -->
 
 ```ts
-// 2.0
+// 3.0
 const places = draw.datasets.add({ id: 'places', rows });
 places.on('clicked', ({ row }) => console.log(row.properties));
 ```
@@ -694,7 +768,7 @@ import {
 ```
 
 ```ts
-// 2.0
+// 3.0
 import { area, distance, union } from '@sakuzu/maplibre-gl-draw/geometry';
 
 const meters = distance([139.7, 35.6], [139.8, 35.7]);
@@ -705,7 +779,7 @@ const merged = union(polygons);
 if (merged) console.log(area(merged), 'm²');
 ```
 
-1.0 で 2 引数の形と `All` の形があった関数は、2.0 では配列を受け
+1.0 で 2 引数の形と `All` の形があった関数は、今は配列を受け
 取る 1 つの関数です (`union`、`intersection`、`difference`)。
 `generateCirclePolygon` は `circle` になり、main の入口からは出し
 ません。`EARTH_RADIUS_METERS` は 6371008.8 なので、長さと面積は
@@ -715,7 +789,8 @@ if (merged) console.log(area(merged), 'm²');
 `features.union(ids)`、`features.difference(id, ids)`、
 `features.intersection(ids)`、`features.split(id, lineId)`、
 `features.buffer(ids, { distanceMeters })` です。ID を受け取り
-(選択に対して行うときは `draw.selection.get().ids` を渡します)、
+(選択に対して行うときは `draw.selection.get().ids.toArray()` を
+渡します)、
 できた地物を返します。
 
 ## 拡張の移行
@@ -742,7 +817,7 @@ draw.addPlugin(plugin);
 ```
 
 ```ts
-// 2.0
+// 3.0
 import type { Plugin } from '@sakuzu/maplibre-gl-draw';
 
 const logger: Plugin = {
@@ -770,7 +845,7 @@ const removeLogger = draw.extensions.plugins.add(logger);
   `finishInteraction`、`cancelInteraction`、
   `getInteractionContainer`) は `interaction` に移り、
   `filterSelection`、`onFeatureClick`、`onFeatureDoubleClick`、
-  `onDrawCommit`、`isBusy`、`finish`、`cancel`、`container` になり
+  `onDrawCommit`、`isBusy`、`finish`、`cancel`、`getContainer` になり
   ます。クリックの受け手は `Feature` とイベントを受け取ります
 - `Plugin.modes` は無くなります。モードは
   `ctx.extensions.modes.add` で足します
@@ -787,15 +862,15 @@ const removeLogger = draw.extensions.plugins.add(logger);
   `ctx.updateFeature` は `ctx.draw.features.update` に、
   `ctx.batch` と書き込みごとの `source` の引数は
   `ctx.draw.transact(fn, { source })` になります
-- `store` は、読み取りと購読のための `StoreView` です
+- `store` は、読み取りと購読のための、インスタンスの `Store` です
 - `on`、`off`、`once` の購読は、拡張を外すと解けます
-- `terrain` は `project`、`elevation`、`ghostOpacity`、
-  `generation` を持ちます (1.0 の `projectAnchor`、
+- `terrain` は `project`、`getElevationMeters`、`getOpacity`、
+  `getRevision` を持ちます (1.0 の `projectAnchor`、
   `anchorElevationMeters`、`getAnchorElevationGeneration`)
 - `names` の `next(type)` が自動の名前を返します
-- `screen` は `project`、`unproject`、`bounds(feature)`、`zoom`、
-  `pixelRatio` を持ちます (`bounds` が `computeBoundingBox` の
-  代わりです)
+- `screen` は `project`、`unproject`、`getBounds(feature)`、
+  `getOutline(feature)`、`zoom`、`pixelRatio` を持ちます (`getBounds`
+  が `computeBoundingBox` の代わりです)
 - `invalidate({ type, ids })` で描き直させます
   (`invalidateFeatures` の代わりです)
 - `drawing` は `draw.drawing` と同じもので、描いている途中の形の頂点の
@@ -813,7 +888,7 @@ const removeLogger = draw.extensions.plugins.add(logger);
 どの種類も `draw.extensions.<種類>.add` (プラグインの中では
 `ctx.extensions`) で足し、返る関数で外します。
 
-| 1.0 | 2.0 |
+| 1.0 | 3.0 |
 | --- | --- |
 | `registerMode(name, factory)` | `extensions.modes.add(name, factory)` |
 | `registerFeatureHandler` | `extensions.featureTypes.add` |
@@ -855,7 +930,7 @@ draw.registerMode('draw_marker', () => ({
 ```
 
 ```ts
-// 2.0
+// 3.0
 import type { ModeFactory } from '@sakuzu/maplibre-gl-draw';
 
 const drawMarker: ModeFactory = (ctx) => ({
@@ -872,15 +947,15 @@ draw.extensions.modes.add('draw_marker', drawMarker);
 
 独自の地物の型は `FeatureTypeDefinition` です。`type`、持つ
 geometry の種類 `geometry`、描き方 `renderer` と、任意の
-`hitTest`、`boxSelect`、`bounds`、`outline`、`bbox`、`handles`、
-`onHandleDrag`、`snapCandidates` を持ちます。自分の型のハンドルやスナップの候補は
-ここに書きます。`HandleProvider` や `SnapProvider` は、自分のもので
+`hitTest`、`boxSelect`、`getBounds`、`getOutline`、`getBBox`、
+`listHandles`、`onHandleDrag`、`listSnapCandidates` を持ちます。自分の
+型のハンドルやスナップの候補はここに書きます。`HandleProvider` や `SnapProvider` は、自分のもので
 ない型に足すときに使います。`onHandleDrag` と
 `HandleProvider.onDrag` は `FeaturePatch` を返します。
 `candidateReachPx` は `hitPaddingPx` になり、`resizeStrategy` は
-無くなりました。大きさの変え方は `handles` と `onHandleDrag` で
+無くなりました。大きさの変え方は `listHandles` と `onHandleDrag` で
 書きます。`HandleProvider` は、地物に付かないハンドルを
-`globalHandles` (`getGlobalHandles` の代わり) で出します。ドラッグの
+`listGlobalHandles` (`getGlobalHandles` の代わり) で出します。ドラッグの
 始まりと終わりは `onDragStart` と `onDragEnd` で受けます
 (`onHandleDragStart` と `onHandleDragEnd` の代わり)。定義にも同じ
 ための `onHandleDragStart` と `onHandleDragEnd` があります。
@@ -931,16 +1006,10 @@ options)` で描きます。
 
 ### Store
 
-Store を差し替えるときは、これまでどおり `options.store` に渡し、
-`Store` を実装します。読み取りはインスタンスと同じ語にそろえました。
-`getAllFeatures`、`getOrderedFeatures`、`getAllLayers`、
-`getAllGroups`、`getAllFiles`、`getSelectedVertices`、
-`isLocallyHidden`、`getLocallyHidden` は、`listFeatures`、
-`listFeaturesInOrder`、`listLayers`、`listGroups`、`listFiles`、
-`getVertexSelection`、`isHidden`、`listHidden` になります。
-`subscribe` は `document.changed` と同じ型の `DocumentChange` を
-届け、文書の全部の置き換えも同じ形で知らせます。入力の状態 (描いて
-いる途中の形、範囲選択、ドラッグ) は契約に含めません。
+Store を差し替えるときは、これまでどおり `options.store` に渡しますが、
+約束は新しい物です。Store は地物を列の形の行で持ち、この端末の状態と
+入力の状態は持ちません。[3.0 のストア](#30-のストア) のとおり、組み込みの
+Store を包んで作ってください。
 
 ## すべての対応
 

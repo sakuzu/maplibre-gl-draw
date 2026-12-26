@@ -56,20 +56,24 @@ cases below, at creation or later with `draw.options.update`.
 
 Each write of the document is one change, with its events. To create,
 change or delete many features, use the methods that take several at
-once: `createMany`, `updateMany` and `deleteMany` run in one transaction,
-so the drawing and `document.changed` follow once for all of them.
+once. `createMany` and `updateMany` run in one transaction, so the drawing
+and `document.changed` follow once for all of them. `deleteMany`,
+`updateAll`, `translate` and the other bulk edits take any number of
+features, and write them in parts that keep the map responding.
 
 <!-- docs-check:
 declare const inputs: import('@sakuzu/maplibre-gl-draw').FeatureInput[];
 declare const hiddenIds: string[];
+declare const patches: Parameters<typeof draw.features.updateMany>[0];
 -->
 
 ```ts
-draw.features.createMany(inputs);
+draw.features.updateMany(patches);
+await draw.features.deleteMany(hiddenIds);
 
 // Writes of several kinds become one change with transact
 draw.transact(() => {
-  draw.features.deleteMany(hiddenIds);
+  draw.features.createMany(inputs);
   draw.layers.update(layerId, { opacity: 0.5 });
 });
 ```

@@ -26,10 +26,10 @@ if (notes) {
 
 ## レイヤー
 
-`Layer` は、`name`、`visible`、`locked`、`opacity`、中に持つ
-`items` (地物とグループの ID を奥から並べたもの)、省略できる
+`Layer` は、`name`、`visible`、`locked`、`opacity`、省略できる
 `styleRule` ([スタイル](styles.ja.md))、省略できる独自の `metadata` を
-持ちます。
+持ちます。中にある物は、`layers.countItems` と `layers.listItemIds`
+(地物とグループの ID を奥から並べたもの) で読みます。
 
 | メソッド | すること |
 | --- | --- |
@@ -39,10 +39,14 @@ if (notes) {
 | `layers.get(id)`、`list()`、`count()`、`has(id)` | 読みます |
 
 `create` と `update` は、保存したとおりのレイヤーを返します。読み取り
-専用のあいだは何も変えず、`create` と `update` は `null` を、`delete` は
-`false` を返します ([読み取り専用](read-only.ja.md))。無い ID を渡すと、
-コード `notFound` の `DrawError` を投げます。名前が `Many` で終わる
-メソッドは、同じことを複数のレイヤーについて 1 つの取引で行います。
+専用のあいだは何も変えず、`null` を返します
+([読み取り専用](read-only.ja.md))。無い ID を渡すと、コード `notFound` の
+`DrawError` を投げます。`createMany` と `updateMany` は、同じことを複数の
+レイヤーについて 1 つの取引で行います。
+
+`delete` と `deleteMany` は、まとめての編集です。編集の数の Promise を
+返し、断ったときは `null` で解決します。多くの地物は部分に分けて削除
+します。無い ID は `missingCount` に数えます。
 
 ```ts
 const roads = draw.layers.create({ name: 'Roads', opacity: 0.8, index: 0 });
@@ -59,8 +63,8 @@ const hidden = draw.layers.list({ visible: false });
 使います。
 
 `layers.delete` はレイヤーの中身もすべて削除します。ロックされた
-レイヤーや、ロックされた地物かグループを持つレイヤーには `false` を
-返します。レイヤーを選んでいるときの選択の削除 (`selection.delete()` と
+レイヤーや、ロックされた地物かグループを持つレイヤーでは、`null` で
+解決します。レイヤーを選んでいるときの選択の削除 (`selection.delete()` と
 Delete キー) は、少なくとも 1 つのレイヤーを残します。
 
 変更すると `layer.created`、`layer.updated`、`layer.deleted`、
@@ -89,7 +93,8 @@ Delete キー) は、少なくとも 1 つのレイヤーを残します。
 2. レイヤーの中では、`layers.listItemIds` (地物とグループ)
 3. グループの中では、`groups.listFeatureIds`
 
-`features.list()` は、すべての地物をこの順に奥から返します。
+`features.list()` は、地物をこの順に奥から、10,000 件まで返します。
+`features.iterate()` では、いくつでも順に読めます。
 `layers.reorder` はすべてのレイヤーの ID を奥から並べて受け取り
 (重なりの順のほかの項目も置けます。後で述べます)、
 `features.move` と `groups.move` が地物とグループを置きます。`index` を
@@ -171,10 +176,11 @@ const created = draw.selection.group(); // まとめられないときは null
 - 空になったグループ (最後の地物が出たか削除された) は、合わせて削除
   されます
 - 地物は必ずどこか 1 か所に並んでいます。`groupId` を持つならその
-  グループの `featureIds` に、持たないならレイヤーの `items` にあります
+  グループの中 (`groups.listFeatureIds`) に、持たないならレイヤーの直下
+  (`layers.listItemIds`) にあります
 
-変更すると `group.created`、`group.updated`、`group.deleted` が
-届きます。
+変更すると `group.created`、`group.updated`、`group.moved`、
+`group.deleted` が届きます。
 
 ## ロック
 

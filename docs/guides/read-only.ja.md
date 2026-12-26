@@ -51,8 +51,10 @@ draw.features.create({
 
 - 断った書き込みは例外を投げません。書いたものを返すメソッド
   (`create`、`update`、`union` など) は `null` を、真偽値を返す
-  メソッド (`delete`、`move`、`reorder`) は `false` を返し、
-  `document.load` は `null` で解決します
+  メソッド (`features.delete`、`move`、`reorder`) は `false` を返し
+  ます。Promise を返すメソッド (`document.load`、`deleteMany`、
+  `layers.delete`、`selection.delete` とほかのまとめての編集) は `null`
+  で解決します
 - 引数の誤りは、読み取り専用かどうかにかかわらず `DrawError` を投げます
 - すべての経路に効きます。API、描画モード、キーボード、形状
   演算、読み込み、プラグインです。描画モードには入れますが、描いた
@@ -86,8 +88,8 @@ draw.features.create({
   します
 - 始められない移動や拡縮を、カーソルの形で示すことはあり
   ません
-- Delete キーが何もしないのと同じく、`selection.delete()` と
-  `vertexSelection.delete()` は `false` を返します
+- Delete キーが何もしないのと同じく、`selection.delete()` は `null` で
+  解決し、`vertexSelection.delete()` は `false` を返します
 
 これは、地物のロック ([レイヤーとグループ](layers.ja.md)) と同じ
 「選択はできるが編集はできない」状態を、すべての地物に一度に

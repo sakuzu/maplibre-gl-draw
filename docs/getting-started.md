@@ -173,9 +173,11 @@ The same event covers layers, groups and the title of the document.
 
 A few rules make the API easy to reason about.
 
-- Methods are synchronous. After `draw.setMode(...)` or
+- Most methods are synchronous. After `draw.setMode(...)` or
   `draw.features.delete(id)` returns, reading the instance gives the new
-  state. Only `draw.document.load` returns a Promise
+  state. `draw.document.load` and the methods that edit any number of
+  features (`features.deleteMany`, `features.translate`, `layers.delete`,
+  `selection.delete` and others) return a Promise
 - `create` and `update` return what they wrote. A wrong argument, such as
   an ID that does not exist, throws a `DrawError`; a write refused
   because the drawing is read-only returns `null` or `false`

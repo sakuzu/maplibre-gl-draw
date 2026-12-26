@@ -26,9 +26,10 @@ if (notes) {
 
 ## Layers
 
-A `Layer` has a `name`, `visible`, `locked`, an `opacity`, the `items` it
-holds (the IDs of its features and groups, from the back), an optional
-`styleRule` ([Styles](styles.md)) and optional `metadata` of your own.
+A `Layer` has a `name`, `visible`, `locked`, an `opacity`, an optional
+`styleRule` ([Styles](styles.md)) and optional `metadata` of your own. What
+it holds is read with `layers.countItems` and `layers.listItemIds` (the
+IDs of its features and groups, from the back).
 
 | Method | Does |
 | --- | --- |
@@ -38,10 +39,15 @@ holds (the IDs of its features and groups, from the back), an optional
 | `layers.get(id)`, `list()`, `count()`, `has(id)` | read |
 
 `create` and `update` return the layer as it was stored. While the
-instance is read-only they change nothing and return `null`, and `delete`
-returns `false` ([Read-only](read-only.md)). An ID that does not exist
-throws a `DrawError` with the code `notFound`. The methods whose name ends
-in `Many` do the same for several layers in one transaction.
+instance is read-only they change nothing and return `null`
+([Read-only](read-only.md)). An ID that does not exist throws a
+`DrawError` with the code `notFound`. `createMany` and `updateMany` do the
+same for several layers in one transaction.
+
+`delete` and `deleteMany` are bulk edits: they return a promise of the
+counts of the edit, or of `null` when the deletion is refused, and delete
+many features in parts. An ID that does not exist is counted in
+`missingCount`.
 
 ```ts
 const roads = draw.layers.create({ name: 'Roads', opacity: 0.8, index: 0 });
@@ -57,8 +63,8 @@ With `initDefaultLayer: false` no layer is created, and the application
 creates the layers itself, for example when it restores them from its own
 data.
 
-`layers.delete` deletes whatever the layer holds, and returns `false` for a
-layer that is locked or holds a locked feature or group. Deleting the
+`layers.delete` deletes whatever the layer holds, and resolves to `null`
+for a layer that is locked or holds a locked feature or group. Deleting the
 selection (`selection.delete()` and the Delete key) with layers selected
 keeps at least one layer.
 
@@ -88,7 +94,8 @@ The front is at the end of every list:
 2. inside a layer, `layers.listItemIds` (features and groups)
 3. inside a group, `groups.listFeatureIds`
 
-`features.list()` returns every feature in this order, from the back.
+`features.list()` returns the features in this order, from the back, up to
+10,000 of them; `features.iterate()` goes through any number.
 `layers.reorder` takes the IDs of every layer from the back (and may
 place other entries of the stacking order, below), and
 `features.move` and `groups.move` place features and groups. Without an
@@ -171,10 +178,12 @@ group takes the place of the frontmost of its features in the layer.
   groups, or take the selected features out of their group
 - A group left empty (its last feature moved out or deleted) is deleted
   as well
-- A feature is always listed in exactly one place: in the `featureIds` of
-  its group when it has a `groupId`, otherwise in the `items` of its layer
+- A feature is always in exactly one place: in its group when it has a
+  `groupId` (`groups.listFeatureIds`), otherwise directly in its layer
+  (`layers.listItemIds`)
 
-Changes emit `group.created`, `group.updated` and `group.deleted`.
+Changes emit `group.created`, `group.updated`, `group.moved` and
+`group.deleted`.
 
 ## Locking
 

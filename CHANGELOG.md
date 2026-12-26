@@ -138,8 +138,60 @@ application and an extension of 2.x change.
   give the number of features something of their positions was left out of,
   such as a fifth value.
 
+- The bulk edits `features.translate`, `rotate`, `scale`, `updateAll`,
+  `duplicate` and `restore` edit any number of features (IDs, an `IdSet`,
+  the selection, layers) as one operation, written in parts that keep the
+  map responding. They return a promise of the counts of the edit.
+  `draw.extensions.setTransformProvider` replaces the computation of the
+  moves.
+- `draw.document.subscribe` delivers every `DocumentChange`, with
+  `previousValues` also the values before it, and `operationId` and
+  `hasMoreParts` join the parts of one operation.
+- `document.stringify` writes a large document or its GeoJSON as text
+  without the objects of `toJSON` and `toGeoJSON`.
+- `features.iterate` and `groups.iterate` go through any number of items,
+  `features.getBBox` gives the box of features, layers or groups, and
+  `features.getProperty` reads one property without making the feature.
+- `draw.editingFeatures`, with its event `editingFeatures.changed`, holds
+  the features this client marks as being edited in a field of an
+  extension.
+- The event `drag.changed` tells what a drag shows while it goes on.
+- `draw.waitForWrites()` resolves when the edits started before it are
+  written, and `draw.isTransacting()` tells whether a transaction is open.
+- `DrawOptions.acceptsId` tells which of the IDs given by the caller or
+  by a file can be kept.
+
 ### Changed in 3.0.0
 
+- `document.toJSON()` writes the native format 4.0.0, in which a feature
+  may have the geometry `null`. Files of 2.x (format 3.x) and of 1.0 load
+  as before, but the library 2.x refuses the files written now: update
+  every reader of them before the first save.
+- `features.list`, `groups.list` and `selection.listFeatures` throw a
+  `DrawError` with the new code `tooManyItems` when more than 10,000 items
+  match. They had no limit.
+- `drag.ended` fires before the write of the drag, and not after it.
+  Listen to `drag.written` to read the result.
+- A drag writes nothing until it is let go of. It wrote each step before.
+- `features.deleteMany` deletes the features that are not locked and
+  counts the locked ones, where it refused the whole call. An ID that names
+  nothing is counted instead of throwing, by `layers.delete` and
+  `layers.deleteMany` too.
+- A load writes many features in parts, each a `document.changed` of its
+  own. The first part of a replacement has `reset: true` and tells the
+  layers as deleted and created again, and a document of the library
+  replaces the metadata whole.
+- A GeoJSON feature with the geometry `null` is loaded, as a feature
+  without a geometry, and not left out in `skipped`. The types of what
+  `toJSON`, `toGeoJSON`, `featureToGeoJSON` and `featuresToGeoJSON` give
+  allow it.
+- `featureToGeoJSON` and `featuresToGeoJSON` refuse positions of three
+  values or more without `axes`.
+- The codes of `GeometryErrorCode` are `invalidInput` and `engineFailure`.
+- Creating, deleting or moving a feature does not fire `layer.updated` or
+  `group.updated` any more.
+- The package depends on `@sakuzu/kasane`, which holds the rows of the
+  features.
 - `features.deleteMany`, `layers.delete`, `layers.deleteMany` and
   `selection.delete` return a promise of the counts of the edit, or of
   `null` when it is refused, instead of a boolean. Many features are
@@ -353,12 +405,12 @@ application and an extension of 2.x change.
   `drag.ended`, as the declaration of `drag.changed` says.
 - An embedded image that has to be scaled down and that the browser
   cannot decode rejects a GeoJSON load or a load of a document of the
-  library with a `DrawError` (`invalid-input`) instead of the error of
+  library with a `DrawError` (`invalidInput`) instead of the error of
   the decoding
   ([#33](https://github.com/sakuzu/maplibre-gl-draw/issues/33)).
 - An embedded image that the browser cannot encode in an accepted type
-  rejects a load with `unsupported-format`, as an image file does,
-  instead of `invalid-input`
+  rejects a load with `unsupportedFormat`, as an image file does,
+  instead of `invalidInput`
   ([#35](https://github.com/sakuzu/maplibre-gl-draw/issues/35)).
 - After a group moved, `layers.listItemIds` gave the order before, and
   `groups.getPosition` could give `null`, until the drawing had taken in

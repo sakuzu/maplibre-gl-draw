@@ -660,12 +660,20 @@ of the instance is often enough:
 
 <!-- docs-check:
 declare function sendToServer(change: unknown): void;
+type IdSet = import('@sakuzu/maplibre-gl-draw').IdSet;
 -->
 
 ```ts
-draw.on('document.changed', (change) => {
-  // change.features, change.layers, change.groups, change.source ...
-  sendToServer(change);
+draw.on('document.changed', ({ features, layers, groups }) => {
+  // The features come as sets of IDs, which JSON does not hold: read them
+  const read = (ids: IdSet) => [...ids.iterate()].map((id) => draw.features.get(id));
+  sendToServer({
+    written: [...read(features.created), ...read(features.updated)],
+    moved: read(features.moved),
+    deleted: [...features.deleted.iterate()],
+    layers,
+    groups,
+  });
 });
 ```
 
@@ -723,16 +731,16 @@ document, or to put an earlier state of it back, comes with the
   object, and their deletions the deleted object
 - a subscriber of `draw.document.subscribe` that asks for `previousValues`
   is given what the features were before, the deleted ones included.
-  `features.restore` writes it back
-- one transaction is one change, so a geometry operation, a group or a
-  drag of several features comes as one step. A load and the other bulk
-  edits come in parts that share an `operationId`
+  `features.restore([change.previousValues])` writes it back
+- one transaction is one change, so a geometry operation or a group comes
+  as one step. A load, a drag and the other bulk edits are one operation,
+  which comes in parts for many features; the parts share an `operationId`
 - a change with `reset: true` took out the whole document: what it took
   out comes as deleted, and what was written again in it as created
 - `source` tells where it came from: `'local'` for edits and calls of the
   API, `'load'` for a load of any format, `'remote'` for a store of your
   own, and any value you pass to `transact`
-- a drag comes as one change when it is released, as the operation that
+- a drag is written when it is released, as the operation that
   `drag.started` names; it writes nothing while it goes on
 
 Layers, groups, and the group of a deleted feature come in the same change

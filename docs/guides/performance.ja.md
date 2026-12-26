@@ -59,21 +59,24 @@ const draw = createDraw(map, {
 
 文書への書き込みは 1 回ごとに 1 つの変更になり、イベントも
 届きます。多くの地物を作る、変える、消すときは、まとめて受け取る
-メソッドを使います。`createMany`、`updateMany`、`deleteMany` は
-1 つの取引で行うので、描画と `document.changed` は全体に対して
-1 回で済みます。
+メソッドを使います。`createMany` と `updateMany` は 1 つの取引で
+行うので、描画と `document.changed` は全体に対して 1 回で済みます。
+`deleteMany`、`updateAll`、`translate` などのまとめての編集は、いくつの
+地物でも受け取り、地図が応答を続けられる部分に分けて書きます。
 
 <!-- docs-check:
 declare const inputs: import('@sakuzu/maplibre-gl-draw').FeatureInput[];
 declare const hiddenIds: string[];
+declare const patches: Parameters<typeof draw.features.updateMany>[0];
 -->
 
 ```ts
-draw.features.createMany(inputs);
+draw.features.updateMany(patches);
+await draw.features.deleteMany(hiddenIds);
 
 // 種類の違う書き込みも transact で 1 つの変更にする
 draw.transact(() => {
-  draw.features.deleteMany(hiddenIds);
+  draw.features.createMany(inputs);
   draw.layers.update(layerId, { opacity: 0.5 });
 });
 ```

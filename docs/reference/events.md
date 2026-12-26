@@ -135,7 +135,7 @@ CSS pixels from the top left of the map.
 ## Transactions
 
 Every write belongs to a transaction. A method of the API is one
-transaction, and so is a method such as `createMany`, a drag step and
+transaction, and so are a method such as `createMany` and
 `draw.transact(fn)`. A nested `transact` joins the outermost one.
 
 A bulk edit (`features.translate`, `deleteMany`, `updateAll` and the

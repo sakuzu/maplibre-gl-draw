@@ -49,8 +49,10 @@ draw.features.create({
 
 - A refused write does not throw: the methods that return what they wrote
   (`create`, `update`, `union` and the rest) return `null`, those that
-  return a boolean (`delete`, `move`, `reorder`) return `false`, and
-  `document.load` resolves to `null`
+  return a boolean (`features.delete`, `move`, `reorder`) return `false`,
+  and those that return a promise (`document.load`, `deleteMany`,
+  `layers.delete`, `selection.delete` and the other bulk edits) resolve to
+  `null`
 - A wrong argument still throws a `DrawError`, read-only or not
 - It covers every path: the API, the drawing modes, the keyboard,
   geometry operations, loading and plugins. A drawing mode can still be
@@ -80,8 +82,8 @@ start an edit. Writes from code are not stopped.
 - `setMode` returns `false` for any mode other than `select` while it is on
 - A drag that starts on a feature pans the map instead
 - The cursor does not offer moves or resizes that would not start
-- `selection.delete()` and `vertexSelection.delete()` return `false`, as
-  the Delete key would do nothing
+- `selection.delete()` resolves to `null` and `vertexSelection.delete()`
+  returns `false`, as the Delete key would do nothing
 
 It is the same "select but do not edit" as a lock on a feature
 ([Layers and groups](layers.md)), applied to every feature at once. To

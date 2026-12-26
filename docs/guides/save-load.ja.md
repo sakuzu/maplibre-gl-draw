@@ -647,12 +647,20 @@ true を返します。その中で動けず、終わるのを待ちたい処理
 
 <!-- docs-check:
 declare function sendToServer(change: unknown): void;
+type IdSet = import('@sakuzu/maplibre-gl-draw').IdSet;
 -->
 
 ```ts
-draw.on('document.changed', (change) => {
-  // change.features, change.layers, change.groups, change.source ...
-  sendToServer(change);
+draw.on('document.changed', ({ features, layers, groups }) => {
+  // 地物は ID の集まりで届き、そのままでは JSON にならないので、中身を読む
+  const read = (ids: IdSet) => [...ids.iterate()].map((id) => draw.features.get(id));
+  sendToServer({
+    written: [...read(features.created), ...read(features.updated)],
+    moved: read(features.moved),
+    deleted: [...features.deleted.iterate()],
+    layers,
+    groups,
+  });
 });
 ```
 
@@ -707,18 +715,19 @@ core は変更の履歴を持ちません。リスナーが文書を追いかけ
   レイヤーとグループの更新には変更前の `previous` のオブジェクトが付き、
   削除には削除したオブジェクトが付きます
 - `draw.document.subscribe` で `previousValues` を頼むと、削除した物も
-  含めて、地物の変更前の値が届きます。`features.restore` に渡すと
-  元に戻ります
-- 1 つのトランザクションが 1 つの変更になるので、幾何演算、グループ化、
-  複数の地物のドラッグは 1 つの手順として届きます。読み込みとほかの
-  まとめての編集は、同じ `operationId` を持つ部分に分かれて届きます
+  含めて、地物の変更前の値が届きます。
+  `features.restore([change.previousValues])` で元に戻ります
+- 1 つのトランザクションが 1 つの変更になるので、幾何演算とグループ化は
+  1 つの手順として届きます。読み込み、ドラッグ、ほかのまとめての編集は
+  1 つの操作で、地物が多いと部分に分かれて届きます。部分は同じ
+  `operationId` を持ちます
 - `reset: true` の変更は、文書の全部を取り去った変更です。取り去った
   ものは削除として、その中で書き直したものは作成として届きます
 - `source` は変更の出どころを示します。編集と API の呼び出しなら
   `'local'`、どの形式の読み込みでも `'load'`、自前のストアなら
   `'remote'` で、`transact` に渡した任意の値も入ります
-- ドラッグは、離したときに、`drag.started` が示す操作の 1 つの変更として
-  届きます。ドラッグの途中は何も書き込みません
+- ドラッグは、離したときに、`drag.started` が示す操作として書き込みます。
+  ドラッグの途中は何も書き込みません
 
 レイヤー、グループ、削除した地物のグループも、地物と同じ変更で
 届きます。リスナーが自分で適用する変更には、自分の出どころを付け
