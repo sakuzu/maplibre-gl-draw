@@ -156,8 +156,10 @@ export function renderSelectionUI(
       moving?.whole ?? null,
     );
     // The handles of the extensions, shown as the other handles are (hidden while another
-    // operation runs)
-    if (operation === null || operation === 'auxiliary') {
+    // operation runs), but for a point on the far side of a globe, of which nothing is drawn
+    const isBeyond =
+      hasZeroArea(bbox) && coordinateTransform.isBeyondHorizon?.(bbox.center) === true;
+    if (!isBeyond && (operation === null || operation === 'auxiliary')) {
       const context = auxiliaryHandleContext(map, zoom);
       const positions = scope.auxiliaryHandles
         .list()

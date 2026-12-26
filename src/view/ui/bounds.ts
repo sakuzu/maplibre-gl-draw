@@ -2,15 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * Computing the selection bounding box
+ * The inside of the frames of the selection, for hit testing
  *
- * Computes the bounding box in geographic coordinates uniformly for every feature type.
- * Used by hit testing.
- *
- * The basic policy (see docs/internals/architecture.md):
- * - Data and computation are in geographic coordinates
- * - Hit testing unprojects the click position and decides in geographic coordinates
- * - Only rendering converts into screen coordinates
+ * Each frame is tested where it is drawn: the box of what has an extent on the map plane, with the
+ * place under the pointer in geographic coordinates, and the frame of a point on the screen, around
+ * the point projected.
  */
 
 import type { SelectionUIConfig } from '../../shared/config/selection.js';
@@ -108,8 +104,8 @@ export function isInsideFrames(
  *
  * The frame is drawn on the screen around the point projected (the outline or the extent of its
  * marker, and the margin), so it is tested there. A point on the far side of the globe is
- * projected on the near side and not drawn, which is asked last: it costs a way back from the
- * screen.
+ * projected on the near side and not drawn, which is asked of the points hit alone: it costs a way
+ * back from the screen.
  */
 function isInsidePointFrame(
   { screenPoint, lngLat, transform }: FramePress,
@@ -146,7 +142,10 @@ export function isPointInGeoBoundingBox(lngLat: Coordinate, bbox: BoundingBoxCoo
   return isInsideQuad(lngLat, [bbox.topLeft, bbox.topRight, bbox.bottomRight, bbox.bottomLeft]);
 }
 
-/** Whether a point is inside a convex quadrilateral, the corners in order (the cross product) */
+/**
+ * Whether a point is inside a convex quadrilateral, the corners in order (the cross product). No
+ * point is inside one whose corners are not finite (the poles have no place on a flat map).
+ */
 function isInsideQuad(point: Coordinate, corners: readonly Coordinate[]): boolean {
   // For each edge, decide which side the point is on
   // If it is on the same side for every edge, it is inside
@@ -166,6 +165,7 @@ function isInsideQuad(point: Coordinate, corners: readonly Coordinate[]): boolea
 
     // The cross product (2D)
     const cross = edgeX * toPointY - edgeY * toPointX;
+    if (!Number.isFinite(cross)) return false;
 
     if (sign === null) {
       sign = cross >= 0 ? 1 : -1;

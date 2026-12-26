@@ -40,8 +40,7 @@
  * depth test so they do not need it, and adding it would make them disagree with
  * `map.project`.
  *
- * `map.project` itself is used for hit testing only while the map is drawn as a globe, whose
- * projection is not copied here. On a flat map it is not, although with the same elevation it lands
+ * `map.project` itself is not used for hit testing, although with the same elevation it lands
  * within hundredths of a pixel of this projection. Hit testing must follow what the shader
  * draws, and `map.project` is fast only where a drawn tile covers the point: measured on
  * maplibre 6.11.1 with 10 000 points it takes 2.6 ms (pitch 0) to 4.2 ms (pitch 60) inside
@@ -49,14 +48,15 @@
  * call. Hit testing and bounding boxes project vertices outside the view, so that would stall.
  */
 
-import type { Map as MapLibreMap } from 'maplibre-gl';
+import type { Map as MapLibreMap, ProjectionData } from 'maplibre-gl';
 
 import type { AnchorProjector, ScreenPoint } from '../../shared/math/index.js';
 import { nearestLongitude } from '../../shared/math/longitude.js';
-import type { OffsetUniforms } from '../shaders/helpers.js';
-import { INACTIVE_ANCHOR_FRAME, type TerrainContext } from './context.js';
+import { lngLatToMercator, type OffsetUniforms } from '../shaders/helpers.js';
+import { type AnchorGlobe, INACTIVE_ANCHOR_FRAME, type TerrainContext } from './context.js';
 import { getRenderableTerrainTiles, type TerrainLike } from './detect.js';
 import { groundElevationMeters, type TerrainElevationQuery } from './ground.js';
+import { UPSTREAM_EARTH_RADIUS_METERS } from './upstream-terrain.js';
 
 /**
  * The zoom at which offset mode is switched on
@@ -65,6 +65,9 @@ import { groundElevationMeters, type TerrainElevationQuery } from './ground.js';
  * u_use_offset_mode at `zoom >= 12`).
  */
 const OFFSET_MODE_MIN_ZOOM = 12;
+
+/** The transition above which MapLibre's shader draws the globe alone */
+const ONLY_GLOBE_TRANSITION = 0.999;
 
 /**
  * Returns a number that changes whenever the elevations {@link anchorElevationMeters} returns
@@ -108,11 +111,9 @@ export function setAnchorFrame(
     elevationQuery?: TerrainElevationQuery | null;
     zoom: number;
     elevationScale: number;
-    /**
-     * The matrix that takes Mercator coordinates to the clip space. null while the map is drawn as
-     * a globe: the elevations are given, and `projectAnchor` returns null
-     */
-    mainMatrix: number[] | null;
+    mainMatrix: number[];
+    /** What a globe is projected with besides (null or left out: the map is flat) */
+    globe?: AnchorGlobe | null;
     offsetUniforms: OffsetUniforms;
     width: number;
     height: number;
@@ -128,6 +129,7 @@ export function setAnchorFrame(
     tileZoom: Math.floor(zoom),
     elevationScale,
     mainMatrix,
+    globe: options.globe ?? null,
     offsetUniforms,
     useOffsetMode: zoom >= OFFSET_MODE_MIN_ZOOM,
     width,
@@ -138,6 +140,16 @@ export function setAnchorFrame(
   context.elevationCache.clear();
   context.occlusionCache.clear();
   syncCoverage(context, terrain);
+}
+
+/** What the frame of a globe is projected with besides its matrix, or null of a flat map */
+export function anchorGlobeOf(
+  projectionData: Pick<ProjectionData, 'projectionTransition' | 'fallbackMatrix'>,
+): AnchorGlobe | null {
+  const transition = projectionData.projectionTransition ?? 0;
+  if (transition <= 0) return null;
+  const fallbackMatrix = Array.from(projectionData.fallbackMatrix as Iterable<number>);
+  return { transition, fallbackMatrix };
 }
 
 /**
@@ -155,8 +167,8 @@ export function clearAnchorFrame(context: TerrainContext): void {
 }
 
 /**
- * Whether the anchor projection is active (the terrain is enabled, the frame state is
- * established and the map is not drawn as a globe)
+ * Whether the anchor projection is active (the terrain is enabled and the frame state is
+ * established)
  *
  * @internal
  */
@@ -220,8 +232,8 @@ export function drawnLongitude(context: TerrainContext, lng: number): number {
  * Maps an anchor (longitude/latitude + ground elevation) to screen coordinates
  *
  * It goes through the same branch, the same matrix and the same elevation as the vertex
- * shader. It returns null when the terrain is disabled, the frame state has not been
- * established or the map is drawn as a globe (the caller then falls back to MapLibre's project).
+ * shader. It returns null when the terrain is disabled or the frame state has not been
+ * established (the caller then falls back to MapLibre's project).
  *
  * The context is that of the draw instance whose map the point is projected onto, so several
  * rendering instances on a page (the screen + a thumbnail + a preview + printing) are
@@ -248,8 +260,8 @@ export function projectAnchor(
  *
  * @param elevationMeters The elevation in meters (the exaggeration included, as
  *   {@link anchorElevationMeters} gives it)
- * @returns null when the terrain is disabled, the frame state has not been established, the map
- *   is drawn as a globe or the position is behind the camera
+ * @returns null when the terrain is disabled, the frame state has not been established or the
+ *   position is behind the camera
  * @internal
  */
 export function projectAnchorAt(
@@ -270,7 +282,27 @@ export function projectAnchorAt(
   let clipY: number;
   let clipW: number;
 
-  if (frame.useOffsetMode && offsetUniforms) {
+  if (frame.globe) {
+    // A globe: the place on the unit sphere, raised, mixed with the flat map during the transition
+    // (the formula of interpolateProjection of MapLibre)
+    const { transition, fallbackMatrix: f } = frame.globe;
+    const lngRad = (drawnLng * Math.PI) / 180;
+    const latRad = (lat * Math.PI) / 180;
+    const radius = 1 + elevationMeters / UPSTREAM_EARTH_RADIUS_METERS;
+    const sx = Math.sin(lngRad) * Math.cos(latRad) * radius;
+    const sy = Math.sin(latRad) * radius;
+    const sz = Math.cos(lngRad) * Math.cos(latRad) * radius;
+    clipX = m[0] * sx + m[4] * sy + m[8] * sz + m[12];
+    clipY = m[1] * sx + m[5] * sy + m[9] * sz + m[13];
+    clipW = m[3] * sx + m[7] * sy + m[11] * sz + m[15];
+    if (transition <= ONLY_GLOBE_TRANSITION) {
+      const [x, y] = lngLatToMercator(drawnLng, lat);
+      const mix = (flat: number, globe: number) => flat + (globe - flat) * transition;
+      clipX = mix(f[0] * x + f[4] * y + f[8] * elevationMercator + f[12], clipX);
+      clipY = mix(f[1] * x + f[5] * y + f[9] * elevationMercator + f[13], clipY);
+      clipW = mix(f[3] * x + f[7] * y + f[11] * elevationMercator + f[15], clipW);
+    }
+  } else if (frame.useOffsetMode && offsetUniforms) {
     // Offset mode: linearize relative to the center
     // (the same formula as project_offset_to_clipspace in the shader)
     const { centerLngLat, projectionCenter, unitsPerDegree, unitsPerDegree2 } = offsetUniforms;
@@ -287,9 +319,7 @@ export function projectAnchorAt(
   } else {
     // Low zoom: put the absolute Mercator coordinates through the matrix as they are
     // (the same formula as projectTileWithElevation in the shader)
-    const mercX = (drawnLng + 180) / 360;
-    const latRad = (lat * Math.PI) / 180;
-    const mercY = (1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2;
+    const [mercX, mercY] = lngLatToMercator(drawnLng, lat);
 
     clipX = m[0] * mercX + m[4] * mercY + m[8] * elevationMercator + m[12];
     clipY = m[1] * mercX + m[5] * mercY + m[9] * elevationMercator + m[13];

@@ -27,7 +27,6 @@ const transform: CoordinateTransform = {
   },
   unproject: ({ x, y }) => ({ lng: x / SCALE, lat: -y / SCALE }),
   isBeyondHorizon: ([lng]) => Math.abs(lng) > 90,
-  isGlobe: () => true,
 };
 
 function featureOf(type: Feature['type'], geometry: Feature['geometry']): Feature {
@@ -71,10 +70,11 @@ describe('hitTestHandles on a globe', () => {
     expect(hit(points, -100, 0)).toBeNull();
   });
 
-  it('takes nothing beside the globe, where the map gives the nearest place of its edge', () => {
+  it('takes beside the globe the frames of points alone, not the nearest place of its edge', () => {
     const edged: CoordinateTransform = {
       ...transform,
       unproject: ({ x, y }) => ({ lng: Math.min(x / SCALE, 90), lat: -y / SCALE }),
+      isBesideGlobe: ({ x }) => x > 90 * SCALE,
     };
     const atEdge = [point([89.98, 0])];
     expect(hit(atEdge, 8_999, 0, edged)).toBe('move');
@@ -90,6 +90,7 @@ describe('hitTestHandles on a globe', () => {
     });
     expect(hit([line], 8_990, 0, edged)).toBe('move');
     expect(hit([line], 9_005, 0, edged)).toBeNull();
+    expect(hit([line, point([80, 0])], 9_005, 0, edged)).toBeNull();
   });
 
   it('takes no auxiliary handle of a point of the far side', () => {

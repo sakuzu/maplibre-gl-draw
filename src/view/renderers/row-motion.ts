@@ -413,7 +413,7 @@ vec4 rowMotionProject(vec2 offset, mat4 viewProjectionMatrix) {
     if (u_projection_transition > 0.0) {
         vec2 lngLat = shifted + u_center_lnglat;
         vec2 mercator = lngLatToMercator(lngLat);
-        return projectTileWithElevation(mercator, terrain_elevation_at(mercator));
+        return project_on_globe(mercator);
     }
     if (u_use_offset_mode > 0.5) {
         return project_offset_to_clipspace(shifted, viewProjectionMatrix);

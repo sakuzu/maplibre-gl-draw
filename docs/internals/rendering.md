@@ -2319,10 +2319,9 @@ outside them, where nothing is drawn and the public method is slow
 formula, so hit testing follows what is drawn; it lands within a hundredth
 of a pixel of `map.project`, which is not used because it is slow for
 points outside the drawn tiles ([maplibre coupling](./maplibre-coupling.md),
-items 8 and 9). While the map is drawn as a globe `projectAnchor` returns
-null, and the hit testing uses `map.project`. The shader lifts nothing to
-the ground there, so over high ground what is drawn and what is hit are
-apart: 14 pixels at 1,000 m, zoom 10 and a pitch of 60. The whole selection
+items 8 and 9). On a globe the shader takes the elevation
+in meters (`project_on_globe`) and the mirror follows it, the mix with the
+flat map between the two included. The whole selection
 UI follows the same reference: outlines take the drape path of the feature,
 handles use the ground anchor without depth test.
 

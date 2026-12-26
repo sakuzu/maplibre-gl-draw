@@ -107,20 +107,33 @@ describe('anchor position computation', () => {
     expect(anchorElevationMeters(context, 1, 1)).toBe(0);
   });
 
-  it('projects nothing while the map is drawn as a globe, and still gives the elevation', () => {
-    setAnchorFrame(context, {
-      terrain: createTerrain(500),
-      zoom: 5,
-      elevationScale: 1e-3,
-      mainMatrix: null,
-      offsetUniforms: OFFSET,
-      width: 800,
-      height: 600,
-    });
+  it('raises an anchor from the sphere of a globe, mixed with the flat map in the transition', () => {
+    // Seen from above [0, 0]: x to the east, y to the north, and the depth in w
+    const globeMatrix = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -0.2, 0, 0, 0, 1];
+    const flatMatrix = [2, 0, 0, 0, 0, -2, 0, 0, 0, 100, 1, 0, -1, 1, 0, 1];
+    const project = (transition: number, meters: number, lng: number, lat: number) => {
+      setAnchorFrame(context, {
+        terrain: createTerrain(meters),
+        zoom: 5,
+        elevationScale: 1e-6,
+        mainMatrix: globeMatrix,
+        globe: { transition, fallbackMatrix: flatMatrix },
+        offsetUniforms: OFFSET,
+        width: 800,
+        height: 600,
+      });
+      return projectAnchor(context, lng, lat);
+    };
+    const [sin, cos] = [Math.sin(Math.PI / 6), Math.cos(Math.PI / 6)];
+    const radius = 1 + 5000 / 6371008.8;
+    const x = (sin * radius) / (1 - 0.2 * cos * radius);
+    expect(project(1, 5000, 30, 0)?.x).toBeCloseTo((x * 0.5 + 0.5) * 800, 6);
+    expect(project(1, 5000, 0, 0)?.y).toBeCloseTo(300, 6);
 
-    expect(isAnchorActive(context)).toBe(false);
-    expect(projectAnchor(context, 0, 0)).toBeNull();
-    expect(anchorElevationMeters(context, 0, 0)).toBeCloseTo(500, 6);
+    // Half of each, before the division by w
+    const w = (1 - 0.2 * radius + 1) / 2;
+    const y = (100 * 5000 * 1e-6) / 2 / w;
+    expect(project(0.5, 5000, 0, 0)?.y).toBeCloseTo((1 - (y * 0.5 + 0.5)) * 600, 6);
   });
 
   it('lets the elevation affect the projection (height changes the screen position)', () => {

@@ -103,28 +103,8 @@ function alignToPointer(
     project: (lngLat) => transform.project([nearestLongitude(lngLat[0], reference), lngLat[1]]),
     unproject: (point) => transform.unproject(point),
     isBeyondHorizon: (lngLat) => transform.isBeyondHorizon?.(lngLat) ?? false,
-    isGlobe: () => transform.isGlobe?.() ?? false,
+    isBesideGlobe: (point, lngLat) => transform.isBesideGlobe?.(point, lngLat) ?? false,
   };
-}
-
-/**
- * How far (CSS pixels) from a point of the screen its coordinate is projected at most, where the
- * point is on the globe
- */
-const OFF_GLOBE_PIXELS = 2;
-
-/**
- * Whether a point of the screen is on the map: beside the globe there is none of it, and
- * `unproject` gives the nearest place of its edge
- */
-function isOnMap(
-  screenPoint: { x: number; y: number },
-  transform: CoordinateTransform,
-  { lng, lat }: { lng: number; lat: number },
-): boolean {
-  if (!transform.isGlobe?.()) return true;
-  const { x, y } = transform.project([lng, lat]);
-  return Math.hypot(x - screenPoint.x, y - screenPoint.y) <= OFF_GLOBE_PIXELS;
 }
 
 /**
@@ -623,7 +603,7 @@ export function hitTestHandles(
     {
       screenPoint,
       lngLat: [lng, lat],
-      isOnMap: isOnMap(screenPoint, transform, { lng, lat }),
+      isOnMap: !transform.isBesideGlobe?.(screenPoint, { lng, lat }),
       zoom,
       transform: map,
     },
@@ -671,7 +651,7 @@ export function hitTestManyHandles(
     if (hit) return hit;
   }
   const isInside =
-    isOnMap(screenPoint, params.transform, { lng, lat }) &&
+    !params.transform.isBesideGlobe?.(screenPoint, { lng, lat }) &&
     isPointInGeoBoundingBox([lng, lat], marginedBbox);
   return isInside ? { type: 'move' } : null;
 }

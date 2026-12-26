@@ -279,10 +279,13 @@ Each item has the same five parts.
   Mercator factor (`circumferenceAtLatitude` in
   `src/view/terrain/metrics.ts`) uses maplibre's sphere
   (`UPSTREAM_EARTH_CIRCUMFERENCE_METERS` in `upstream-terrain.ts`), not
-  the WGS84 equator of the geometry functions. While the map is drawn as
-  a globe (`projectionTransition` above 0) the main matrix takes places of
-  the unit sphere, so `projectAnchor` returns null and the hit testing
-  uses `map.project`.
+  the WGS84 equator of the geometry functions. On a globe
+  `projectTileWithElevation` takes meters and raises the place on the unit
+  sphere by them (`GLOBE_RADIUS`), and mixes it with the flat map of
+  `u_projection_fallback_matrix`, whose matrix for a custom layer takes
+  Mercator units: `projection.ts` scales that matrix to meters, and
+  `projectAnchorAt` copies `interpolateProjection`. During the mix
+  `map.project` is not what is drawn.
 - Symptoms when it breaks — a symbol floats above or sinks into the slope
   it stands on, and is drawn and hit away from where `map.project` puts the
   ground. Before this item, symbols took `getElevationForLngLatZoom` at
@@ -994,8 +997,8 @@ Each item has the same five parts.
   on the map plane (`isInsideFrames` and `widenBox` in
   `src/view/ui/bounds.ts`). Beside the disc `map.unproject` gives the
   nearest place of its edge, and on it `map.project` gives the same point
-  back: a press more than 2 px from there is in no such box (`isOnMap` in
-  `src/view/ui/handle-test.ts`). A position nearer than that beyond the edge
+  back: a press more than 2 px from there is in no such box (`isBesideGlobe`
+  of `CoordinateTransform`). A position nearer than that beyond the edge
   still is, and so is one behind the camera at a pitch near 85, which
   `map.unproject` gives back as it is.
 - Symptoms when it breaks — the frame of a selected point behind the

@@ -87,6 +87,16 @@ describe('the frame of a feature without an area', () => {
 });
 
 describe('isInsideFrames', () => {
+  it('takes nowhere a point without a place on the screen (the pole of a flat map)', () => {
+    const pole = makeFeature({ type: 'Point', geometry: { type: 'Point', coordinates: [0, -90] } });
+    const flat: CoordinateTransform = {
+      ...transform,
+      project: ([lng, lat]) =>
+        lat === -90 ? { x: Number.NaN, y: Number.NaN } : transform.project([lng, lat]),
+    };
+    expect(takesAt([10, 10], [pole], flat, 7)).toBe(false);
+  });
+
   it('takes a selection of several with a single-point MultiPoint', () => {
     const multiPoint = makeFeature({
       type: 'MultiPoint',
@@ -121,7 +131,6 @@ describe('on a globe', () => {
     },
     unproject: ({ x, y }) => ({ lng: wrapLongitude(x / 100), lat: -y / 100 }),
     isBeyondHorizon: ([lng]) => Math.abs(wrapLongitude(lng)) > 90,
-    isGlobe: () => true,
   };
   const pointAt = (lng: number, lat: number) =>
     makeFeature({ type: 'Point', geometry: { type: 'Point', coordinates: [lng, lat] } });

@@ -44,11 +44,14 @@
  * when they part.
  */
 
+/** The radius of the sphere of maplibre (meters): `earthRadius`, `GLOBE_RADIUS` of its shaders */
+export const UPSTREAM_EARTH_RADIUS_METERS = 6371008.8;
+
 /**
  * The circumference of the sphere maplibre turns elevations into Mercator units on (meters),
  * `2 * PI * earthRadius`
  */
-export const UPSTREAM_EARTH_CIRCUMFERENCE_METERS = 2 * Math.PI * 6371008.8;
+export const UPSTREAM_EARTH_CIRCUMFERENCE_METERS = 2 * Math.PI * UPSTREAM_EARTH_RADIUS_METERS;
 
 /** The border around the pixels of a DEM tile, in texels on each side */
 export const DEM_BORDER_TEXELS = 2;

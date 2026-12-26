@@ -815,9 +815,9 @@ gets a 12 px square.
 
 The size is consumed in three places, all through the same resolution
 function, so they cannot disagree: drawing the selection box
-(`src/view/ui/selection-ui/renderer.ts`), the move test and the combined
-bounding box (`src/view/ui/bounds.ts`), and drawing the combined bounding
-box of a multiple selection.
+(`src/view/ui/selection-ui/renderer.ts`), the move test
+(`src/view/ui/bounds.ts`), and drawing the combined bounding box of a
+multiple selection.
 
 ### The whole pointer resolution of the select mode
 
@@ -954,8 +954,8 @@ screen position of the click. No geographic search is involved.
 - The reach in pixels is the click tolerance plus the registered candidate
   reach of the type. Occluded points are candidates too, since they are
   visible
-- While the projector returns null (terrain disabled, no frame yet, or the
-  map drawn as a globe), the whole path falls back to the geographic one.
+- While the projector returns null (terrain disabled, or no frame yet), the
+  whole path falls back to the geographic one.
   The position of the click is projected first: when it gives null, no point
   is read at all, so hit testing without terrain reads no point
 - Vertex handles already share the anchor of the selection UI drawing, so

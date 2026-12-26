@@ -291,9 +291,9 @@ uniform vec2 u_origin_shift;
 // bilinear interpolation is done by hand (because encoded values cannot be interpolated
 // linearly; the same treatment as MapLibre's terrain prelude).
 //
-// The unit of the amount added to the vertex is always Mercator
-// (the same value as MercatorCoordinate.fromLngLat(lngLat, meters).z).
-// Adding meters directly is wrong.
+// The unit of the amount added to the vertex of a flat map is Mercator
+// (the same value as MercatorCoordinate.fromLngLat(lngLat, meters).z), and meters on a globe
+// (project_on_globe).
 ` +
   DEM_SAMPLE_GLSL +
   `
@@ -315,19 +315,31 @@ uniform vec2 u_origin_shift;
 float g_anchor_elevation_m = 0.0;
 float g_anchor_elevation_on = 0.0;
 
-// The elevation at Mercator coordinates relative to the center (in Mercator units, lift
-// included)
-float terrain_elevation_from_offset(vec2 mercatorOffset) {
+// The elevation at Mercator coordinates relative to the center (in meters, lift included)
+float terrain_elevation_meters(vec2 mercatorOffset) {
     if (u_terrain_on < 0.5) return 0.0;
-    if (g_anchor_elevation_on > 0.5) return g_anchor_elevation_m * u_elevation_params.x;
-    return (dem_elevation_meters(mercatorOffset) + u_elevation_params.y) * u_elevation_params.x;
+    if (g_anchor_elevation_on > 0.5) return g_anchor_elevation_m;
+    return dem_elevation_meters(mercatorOffset) + u_elevation_params.y;
+}
+
+// The same in Mercator units
+float terrain_elevation_from_offset(vec2 mercatorOffset) {
+    return terrain_elevation_meters(mercatorOffset) * u_elevation_params.x;
 }
 
 // The elevation at absolute Mercator coordinates (in Mercator units, lift included)
 float terrain_elevation_at(vec2 mercator) {
-    if (u_terrain_on < 0.5) return 0.0;
-    if (g_anchor_elevation_on > 0.5) return g_anchor_elevation_m * u_elevation_params.x;
     return terrain_elevation_from_offset(mercator - u_center_mercator);
+}
+
+// Projects Mercator coordinates and the ground there while the map is a globe
+//
+// MapLibre's globe takes the elevation in meters: it raises the position from the sphere. The
+// flat map it is mixed with during the transition takes Mercator units from its matrix, so the
+// matrix is given scaled to meters (projection.ts)
+vec4 project_on_globe(vec2 mercator) {
+    return projectTileWithElevation(
+        mercator, terrain_elevation_meters(mercator - u_center_mercator));
 }
 
 // Converts WGS84 coordinates to Mercator coordinates (the 0-1 range)
@@ -401,7 +413,7 @@ vec4 project_position_to_clipspace(vec2 lngLat, mat4 viewProjectionMatrix) {
     if (u_projection_transition > 0.0) {
         // Convert WGS84 -> Mercator and hand it to projectTile()
         vec2 mercator = lngLatToMercator(lngLat);
-        return projectTileWithElevation(mercator, terrain_elevation_at(mercator));
+        return project_on_globe(mercator);
     }
     // Used only when offset mode is enabled
     // It solves the precision problem at high zoom levels, but with data covering a wide
@@ -437,7 +449,7 @@ vec4 project_position_to_clipspace_from_offset(vec2 lngLatOffset, mat4 viewProje
         // acceptable in globe mode)
         vec2 lngLat = shifted + u_center_lnglat;
         vec2 mercator = lngLatToMercator(lngLat);
-        return projectTileWithElevation(mercator, terrain_elevation_at(mercator));
+        return project_on_globe(mercator);
     }
     // Used only when offset mode is enabled
     if (u_use_offset_mode > 0.5) {

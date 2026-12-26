@@ -24,6 +24,12 @@ import { haversineDistanceMeters, pixelsToDegreesLat, pixelsToDegreesLng } from 
 const BEYOND_HORIZON_METERS = 200_000;
 
 /**
+ * How far (CSS pixels) from a point on the globe its coordinate is projected at most; farther, the
+ * point is beside the globe
+ */
+const BESIDE_GLOBE_PIXELS = 2;
+
+/**
  * Clamps a latitude into the valid range
  *
  * MapLibre's project() throws an error when the latitude is outside the range -90 to 90, and
@@ -108,10 +114,12 @@ export interface CoordinateTransform {
   isBeyondHorizon?(lngLat: Coordinate): boolean;
 
   /**
-   * Whether the map is a globe: `unproject` then gives longitudes in [-180, 180] and no place of
-   * the far side, so that `project` and `unproject` are not the inverse of each other (absent: no)
+   * Whether a point of the screen is beside the globe, where `unproject` gives the nearest place of
+   * its edge (absent: no point is, as on a flat map)
+   *
+   * @param lngLat What `unproject` gives for the point
    */
-  isGlobe?(): boolean;
+  isBesideGlobe?(point: ScreenPoint, lngLat: LngLat): boolean;
 }
 
 /**
@@ -126,8 +134,7 @@ export interface CoordinateTransform {
  * instance holds the projector of its own terrain state and passes it to
  * `createCoordinateTransform`.
  *
- * When project returns null (terrain is disabled, the frame state is not yet established, or the
- * map is drawn as a globe),
+ * When project returns null (terrain is disabled, or the frame state is not yet established),
  * it falls back to MapLibre's project. The path taken when there is no terrain is exactly the
  * same as before the injection existed (which guarantees zero regression).
  */
@@ -177,7 +184,13 @@ export function createCoordinateTransform(
   return {
     project,
     unproject,
-    isGlobe: () => isGlobeProjection(map),
+    isBesideGlobe: (point, { lng, lat }) => {
+      if (!isGlobeProjection(map)) return false;
+      // The way back of `map.unproject`: the anchors are projected as they are drawn, which is
+      // somewhere else while a globe with terrain turns into a flat map
+      const { x, y } = map.project([lng, lat]);
+      return Math.hypot(x - point.x, y - point.y) > BESIDE_GLOBE_PIXELS;
+    },
     isBeyondHorizon: (coord) => {
       if (!isGlobeProjection(map)) return false;
       // What is seen where the coordinate is projected is the near side

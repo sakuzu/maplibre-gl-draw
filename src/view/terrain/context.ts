@@ -177,6 +177,14 @@ export const INITIAL_DRAPE_DEBUG: TerrainDrapeDebug = deepFreeze({
   immediate: 0,
 });
 
+/** How MapLibre's vertex shader mixes a globe with the flat map, for the anchor projection */
+export interface AnchorGlobe {
+  /** `u_projection_transition`: above 0, and 1 when nothing of the flat map is mixed in */
+  transition: number;
+  /** The matrix that takes Mercator coordinates to the clip space of the flat map */
+  fallbackMatrix: number[];
+}
+
 /**
  * The values needed for this frame's anchor projection
  */
@@ -192,8 +200,10 @@ export interface AnchorFrame {
   /** The factor from meters to Mercator z (represented by the latitude of the screen
    * center) */
   elevationScale: number;
-  /** The projection matrix being handed to the vertex shader, null while the map is a globe */
+  /** The projection matrix being handed to the vertex shader */
   mainMatrix: number[] | null;
+  /** What a globe is projected with besides, null while the map is flat */
+  globe: AnchorGlobe | null;
   /** The uniforms of offset mode (the center of the linearization) */
   offsetUniforms: OffsetUniforms | null;
   /** Whether offset mode is used (the same as the shader's u_use_offset_mode) */
@@ -218,6 +228,7 @@ export const INACTIVE_ANCHOR_FRAME: AnchorFrame = deepFreeze({
   tileZoom: 0,
   elevationScale: 0,
   mainMatrix: null,
+  globe: null,
   offsetUniforms: null,
   useOffsetMode: false,
   width: 0,

@@ -23,6 +23,13 @@ import {
 import { getRenderFrame } from './frame.js';
 import type { OffsetUniforms } from './helpers.js';
 
+/** A matrix that takes the elevation in units of `scale` (column-major 4x4) */
+function scaleElevation(matrix: ProjectionData['fallbackMatrix'], scale: number): Float32Array {
+  const scaled = new Float32Array(matrix as ArrayLike<number>);
+  for (let i = 8; i < 12; i++) scaled[i] *= scale;
+  return scaled;
+}
+
 /**
  * The locations of the projection and terrain uniforms of one program, as
  * {@link ProjectionUniformManager} looks them up. A location is null when the program does
@@ -88,6 +95,8 @@ interface ProjectionUniformMemo {
   mainMatrix: unknown;
   /** The source of the globe-related uniforms (by reference) */
   globeSource: ProjectionData | null;
+  /** The scale of the elevation in the matrix written to u_projection_fallback_matrix */
+  fallbackScale: number;
   /** The value written to u_use_offset_mode */
   useOffsetMode: number;
   /** The value written to u_origin_shift */
@@ -123,6 +132,7 @@ function createMemo(): ProjectionUniformMemo {
     frame: -1,
     mainMatrix: null,
     globeSource: null,
+    fallbackScale: Number.NaN,
     useOffsetMode: Number.NaN,
     originShiftX: Number.NaN,
     originShiftY: Number.NaN,
@@ -354,10 +364,8 @@ export class ProjectionUniformManager {
       if (locs.transition) {
         gl.uniform1f(locs.transition, projectionData.projectionTransition ?? 0);
       }
-      if (locs.fallbackMatrix && projectionData.fallbackMatrix) {
-        gl.uniformMatrix4fv(locs.fallbackMatrix, false, projectionData.fallbackMatrix);
-      }
       memo.globeSource = projectionData;
+      memo.fallbackScale = Number.NaN;
     }
 
     // The uniforms for terrain (taken from the frame state; when terrain is disabled,
@@ -372,6 +380,19 @@ export class ProjectionUniformManager {
     const suppressed = context?.elevationSuppressed === true;
     const flattened = this.surface && context?.surfacesFlattened === true;
     const terrainOn = terrain.active && !suppressed && !flattened ? 1 : 0;
+
+    // The flat map a globe is mixed with, whose elevation is given in meters (project_on_globe)
+    const fallbackScale = terrain.active ? terrain.elevationScale : 1;
+    if (memo.fallbackScale !== fallbackScale) {
+      if (locs.fallbackMatrix && projectionData.fallbackMatrix) {
+        gl.uniformMatrix4fv(
+          locs.fallbackMatrix,
+          false,
+          scaleElevation(projectionData.fallbackMatrix, fallbackScale),
+        );
+      }
+      memo.fallbackScale = fallbackScale;
+    }
     if (
       staleFrame ||
       memo.terrainSource !== terrain ||
