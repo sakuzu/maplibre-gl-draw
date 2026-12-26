@@ -669,39 +669,37 @@ draw.on('document.changed', (change) => {
 });
 ```
 
-`draw.getStore().subscribe(listener)` delivers the same `DocumentChange`,
-and reads the document without going through the collections.
+`draw.document.subscribe(listener)` delivers the same `DocumentChange`,
+and with the option `previousValues` also what the features were before.
 
 When the document itself has to live elsewhere, give the instance a store
 with the option `store`, at creation:
 
-<!-- docs-check:
-declare function createServerStore(): Store;
--->
-
 ```ts
 import { createDraw } from '@sakuzu/maplibre-gl-draw';
-import type { Store } from '@sakuzu/maplibre-gl-draw/store';
+import { createStore, type Store } from '@sakuzu/maplibre-gl-draw/store';
 
-// Your implementation of the Store contract
-const store: Store = createServerStore();
+// The built-in store, with one of its writes taken over
+const base = createStore();
+const store: Store = {
+  ...base,
+  setMetadata: (metadata) =>
+    metadata.title === '' ? false : base.setMetadata(metadata),
+};
 const draw = createDraw(map, { store });
 ```
 
-The store holds the document (the features, the layers and their
-stacking order, the groups, the files and the metadata) and the state of
-this client (the selection, the features being edited, the selected
-vertices, the mode, read-only, the interaction lock and the hidden items).
-The instance reads and writes both only through the methods of `Store`,
-subscribes to it and groups writes with its `transact`. It does not call
-the writes of the document while `isReadOnly()` is true. The shape being
-drawn, the box selection and the drag stay in the instance.
+The store holds the document: the features, as rows of columns, the
+layers and their stacking order, the groups, the files and the metadata.
+The instance writes the document only through the methods of `Store`,
+subscribes to it and groups writes with its `transact`. The state of this
+client (the selection, the mode, read-only, the hidden items), the shape
+being drawn and the drag stay in the instance.
 
-A store of your own keeps a few rules: unique IDs, the `items` of the
-layers and the `layerId` of the groups kept in step, one notification
-per outermost transaction, a document taken from elsewhere delivered as
-one `DocumentChange` with `reset: true`, and writes that return whether
-they were applied. They are written in full on
+Wrap the store `createStore()` returns, as above, rather than writing
+every method: it keeps the rules of the contract, such as unique IDs, one
+notification per outermost transaction and writes that return whether they
+were applied. They are written in full on
 [`Store`](../api/maplibre-gl-draw/store/interfaces/Store.md) and
 [`StoreView`](../api/maplibre-gl-draw/store/interfaces/StoreView.md).
 
@@ -717,11 +715,15 @@ in [the data format reference](../reference/data-format.md).
 ## What a change carries
 
 Core keeps no history of changes. What a listener needs to follow the
-document, or to put an earlier state of it back, is in every
+document, or to put an earlier state of it back, comes with the
 `DocumentChange`:
 
-- every update carries the `previous` object, and deletions carry the
-  deleted object
+- `features` names the features created, updated, deleted and moved by
+  their IDs. The updates of layers and groups carry the `previous`
+  object, and their deletions the deleted object
+- a subscriber of `draw.document.subscribe` that asks for `previousValues`
+  is given what the features were before, the deleted ones included.
+  `features.restore` writes it back
 - one transaction is one change, so a geometry operation, a group or a
   drag of several features comes as one step. A load and the other bulk
   edits come in parts that share an `operationId`

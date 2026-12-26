@@ -86,8 +86,8 @@ Delete キー) は、少なくとも 1 つのレイヤーを残します。
 どの段階でも、並びの末尾が手前です。
 
 1. レイヤーのあいだでは、`layers.list()` の順
-2. レイヤーの中では、`layer.items` (地物とグループ)
-3. グループの中では、`group.featureIds`
+2. レイヤーの中では、`layers.listItemIds` (地物とグループ)
+3. グループの中では、`groups.listFeatureIds`
 
 `features.list()` は、すべての地物をこの順に奥から返します。
 `layers.reorder` はすべてのレイヤーの ID を奥から並べて受け取り

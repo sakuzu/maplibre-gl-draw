@@ -1,10 +1,301 @@
-# Migrating to 2.0
+# Migrating
 
-This guide moves an app and an extension written for 1.0 to 2.0. The
+This guide moves an app and an extension from one major version to the
+next. From 2.x, read [From 2.x to 3.0](#from-2x-to-30). From 1.0, read
+first [the sections on 2.0](#from-10-to-20-what-changed-and-why), and
+then the one on 3.0. The
 [migration table](../../CHANGELOG.md#migration-table) in the change log
-lists every name; this page shows the patterns behind them.
+lists every name of 1.0.
 
-## What changed and why
+## From 2.x to 3.0
+
+### Loads
+
+`LoadResult.featureIds` is an `IdSet` instead of an array, as the IDs of
+a `DocumentChange` are. Read it with `count()`, `has()`, `iterate()` or
+`toArray()`; `toArray()` throws `tooManyItems` above 10,000 IDs, so read
+the IDs of a large load with `iterate()`.
+
+<!-- docs-check: skip -->
+
+```ts
+// 2.x
+console.log(result.featureIds.length);
+```
+
+<!-- docs-check:
+declare const file: File;
+-->
+
+```ts
+// 3.0
+const result = await draw.document.load(file);
+console.log(result?.featureIds.count());
+for (const id of result?.featureIds.iterate() ?? []) console.log(id);
+```
+
+A load is now a bulk edit, as `features.translate` is. It is written in
+parts that share one `operationId`, with a pause between two parts, so a
+large load is several `document.changed`, and `LoadResult` carries the
+counts of the edit (`operationId`, `changedCount`, `stopped` and the
+others). Code that took the one `document.changed` of a load as all of
+it waits for the change without `hasMoreParts`, or listens to
+`document.loaded`. The promise resolves only after the parts, which are
+written in later tasks: a test that uses fake timers runs them while it
+waits for a load. A load called inside `draw.transact` is not part of
+that transaction.
+
+A replacement now clears the whole document in its first part, which
+carries `reset: true`:
+
+- with GeoJSON and an image, the layers, their order, the metadata and
+  the files are kept as before, but a listener receives them deleted and
+  created again with the same IDs, where 2.x sent only the deletion of
+  the features and the groups
+- with a document of the library, the metadata becomes that of the file:
+  a key the file does not have is gone, where 2.x kept the keys of the
+  document it replaced
+
+See [Saving and loading](save-load.md#while-a-load-writes) for what can
+happen between two parts.
+
+### Deletions
+
+These methods return a promise of the counts of the edit (`EditCounts`),
+or of `null` when the deletion is refused, where 2.x returned `true` or
+`false` at once:
+
+- `features.deleteMany`
+- `layers.delete` and `layers.deleteMany`
+- `selection.delete`
+
+A promise is always truthy, so a test of the result written for 2.x no
+longer sees a refusal. Await it. What is deleted is gone for certain once
+the promise resolves, because many features are deleted in parts.
+
+<!-- docs-check: skip -->
+
+```ts
+// 2.x
+if (draw.selection.delete()) save();
+```
+
+<!-- docs-check:
+declare function save(): void;
+-->
+
+```ts
+// 3.0
+if (await draw.selection.delete()) save();
+```
+
+`features.delete`, of one feature, still returns `true` or `false`.
+
+### Sets of IDs
+
+These values are an `IdSet` instead of an array too, read as the
+`featureIds` of a load above:
+
+- `Selection.ids`, so `draw.selection.get().ids`, and the `selection` and
+  `previous` of `selection.changed`
+- `draw.hidden.list()`, and the `ids` of `hidden.changed`
+- the `featureIds` of `drag.started` and `drag.ended`
+- what `Plugin.interaction.filterSelection` is given and returns: make the
+  one it returns with `createIdSet`
+
+`selection.set`, `add` and `remove` take an array or an `IdSet`.
+
+### Layers and groups in 3.0
+
+`Layer.items` and `Group.featureIds` are gone, so that reading a layer
+does not list everything in it. Ask for what you need:
+
+| 2.x | 3.0 |
+| --- | --- |
+| `layer.items.length` | `layers.countItems(id)` |
+| `layer.items` | `layers.listItemIds(id, { start, end })` |
+| `layer.items.indexOf(itemId)` | `features.getPosition(itemId)` |
+| `group.featureIds.length` | `groups.countFeatures(id)` |
+| `group.featureIds` | `groups.listFeatureIds(id, { start, end })` |
+
+`features.getPosition` and `groups.getPosition` give the container of an
+item and its `index` there. A range holds at most 10,000 positions. The
+document that `document.toJSON()` writes still has `items` and
+`featureIds`, in the types `DocumentLayer` and `DocumentGroup`.
+
+### Changes and events
+
+`DocumentChange`, the payload of `document.changed`, carries the IDs of
+the features and not the features:
+
+| 2.x | 3.0 |
+| --- | --- |
+| `features.created`, an array of features | an `IdSet` |
+| `features.updated`, with `previous` | an `IdSet` |
+| `features.deleted`, an array of features | an `IdSet` |
+| `features`, absent without changes | always there, its sets empty |
+| `layerReorder`, `groupReorder` | `features.moved` and `groups.moved` |
+| `selection` | the event `selection.changed` |
+| `editing` | the event `editingFeatures.changed` |
+| `mode` | the event `mode.changed` |
+
+Read a feature created or updated with `features.get`. To put back what a
+change did, subscribe with `draw.document.subscribe` and the option
+`previousValues`, and give the `previousValues` of the change to
+`features.restore`. The events `feature.updated` and `feature.deleted`
+still carry the feature as it was, one event per feature.
+
+- `feature.updated` has no `intermediate` any more. A drag writes nothing
+  until it is let go of; `drag.changed` tells what it shows meanwhile
+- An item put at another position in its layer or its group fires
+  `feature.moved` or `group.moved`, and not `layer.updated` or
+  `group.updated`
+- The event `error` is `image.failed`, with the same payload
+
+### The Store in 3.0
+
+An application that passes no `store` to `createDraw`, and does not call
+`getStore()`, has nothing to change here. An extension reaches the same
+Store as `ctx.store`.
+
+The types `Store` and `StoreView` come from the entry
+`@sakuzu/maplibre-gl-draw/store`, and are made anew. The Store holds the
+features as rows of columns, and gives no feature objects.
+
+- To read or write features, use `draw.features`. `getFeature`,
+  `listFeatures`, `createFeature`, `updateFeature` and `deleteFeature` of
+  the Store are gone; its rows are read with `store.tables` and written
+  with `createRows` and `writeRows`
+- The state of this client is not in the Store any more. Use
+  `draw.selection`, `draw.vertexSelection`, `draw.editingFeatures`,
+  `draw.hidden`, `getMode` and `isReadOnly`
+- `store.subscribe` delivers a `StoreChange`, with references to rows. For
+  a `DocumentChange`, use `draw.document.subscribe`
+- A Store of your own is made by wrapping the one `createStore()` returns,
+  and taking over some of its writes, rather than by writing every method
+
+<!-- docs-check: skip -->
+
+```ts
+// 2.x
+import type { Store } from '@sakuzu/maplibre-gl-draw';
+```
+
+```ts
+// 3.0
+import { createDraw } from '@sakuzu/maplibre-gl-draw';
+import { createStore, type Store } from '@sakuzu/maplibre-gl-draw/store';
+
+const base = createStore();
+const store: Store = {
+  ...base,
+  // Refuses an empty title
+  setMetadata: (metadata) =>
+    metadata.title === '' ? false : base.setMetadata(metadata),
+};
+const draw = createDraw(map, { store });
+```
+
+### Points drawn outside a dataset
+
+`DatasetOptions.externalPointRender` and `Dataset.setExternalPointRender`
+are gone. Give the pictures of the points with `pointPictures` and
+`setPointPictures`, which draw them in the order of the rows (see
+[Drawing points with pictures](large-data.md#drawing-points-with-pictures)).
+
+### Heights and measures
+
+2.x dropped the third value of a GeoJSON position. 3.0 keeps it, as a
+height, and the fourth, as a measure, and `Feature.axes` names what they
+are ([Heights and measures](../reference/data-format.md#heights-and-measures)).
+
+- A position of `Feature.geometry` may have three or four values, and one
+  that a position does not have is `NaN`. Code that hands a geometry to
+  another library, or that takes a position for a pair, reads the first two
+  values
+- `features.update` with a `geometry` alone keeps the axes, and refuses
+  positions with another number of values than they take. To write a
+  geometry of longitudes and latitudes alone to a feature with heights,
+  give `axes: null` with it
+- `LoadResult` and `ParsedDocument` have `valuesLeftOutCount`, the number of
+  features something of their positions was left out of
+- An application that searched the file for heights before a load, to ask
+  the user, no longer needs to
+
+### Names
+
+Methods that read a value, and the functions an extension gives, begin
+with a verb, one thing has one name, and the values that are words are in
+camelCase. These names of 2.x are gone, without an alias:
+
+| 2.x | 3.0 |
+| --- | --- |
+| the modes `draw_` and a shape | `drawPoint`, `drawLine` and so on |
+| `DrawErrorCode` with a hyphen | `notFound`, `invalidInput` and so on |
+| `below-store` of `DatasetOrder` | `belowLayers` |
+| `above-store` of `DatasetOrder` | `aboveLayers` |
+| `layer-order` of `DatasetOrder` | `layerOrder` |
+| `clickTolerance` of `RuntimeOptions` | `clickTolerancePx` |
+| `dragThreshold` of `RuntimeOptions` | `dragThresholdPx` |
+| `draw.selection.features()` | `listFeatures()` |
+| `draw.hidden.get(id)` | `has(id)` |
+| the event `error` | `image.failed` |
+| `Dataset.getRowBounds(index)` | `getRowBBox(index)` |
+| `PreparedTable.bounds` | `bbox` |
+| `TableGeometry.coords` | `coordinates` |
+| `ModeContext.writableLayer()` | `getWritableLayer()` |
+| `ScreenContext.bounds(feature)` | `getBounds(feature)` |
+| `ScreenContext.outline(feature)` | `getOutline(feature)` |
+| `SnapContext.excludeIds` | `exceptIds` |
+| `TerrainAnchors.elevation(lngLat)` | `getElevationMeters(lngLat)` |
+| `TerrainAnchors.ghostOpacity(lngLat)` | `getOpacity(lngLat)` |
+| `TerrainAnchors.generation()` | `getRevision()` |
+| `FeatureTypeDefinition.bbox` | `getBBox` |
+| `FeatureTypeDefinition.bounds` | `getBounds` |
+| `FeatureTypeDefinition.outline` | `getOutline` |
+| `FeatureTypeDefinition.handles` | `listHandles` |
+| `FeatureTypeDefinition.snapCandidates` | `listSnapCandidates` |
+| `SnapProvider.candidates` | `listCandidates` |
+| `HandleProvider.handles` | `listHandles` |
+| `HandleProvider.globalHandles` | `listGlobalHandles` |
+| `Plugin.interaction.container` | `getContainer` |
+
+An extension that still gives a function by its name of 2.x
+(`FeatureTypeDefinition`, `SnapProvider`, `HandleProvider` and
+`Plugin.interaction`) is refused with a `DrawError` (`invalidInput`)
+that tells the new name. Left as it was, it would only have stopped
+working without a word.
+
+### Values and definitions
+
+- The shape `'icon'` of the handles and the markers, and `iconId`, are
+  gone. The built-in renderers drew a circle for it: give `'circle'`.
+  Either is refused with `invalidInput`
+- `TableGeometry.dimensions` is `'xy'` or `'xyz'` instead of `2` or `3`,
+  which are refused. Without it the coordinates are still read as `'xy'`
+- `appliesTo` of a built-in type overridden is not given the feature, but
+  a `FeatureCandidate`: its `type`, its `style` and `getProperty(key)`.
+  Read `feature.getProperty('icon')` instead of `feature.properties.icon`.
+  There is no `id` and no `geometry`
+- `CompanionProvider.has` is given the same `FeatureCandidate`. Read
+  `feature.getProperty('highlight')` instead of
+  `feature.properties.highlight`. A provider that answered from a list of
+  IDs or from the geometry writes an attribute that tells the feature has
+  a companion, and reads it. `draw`, `hitTest` and `onClick` are given the
+  feature as before
+- Many features drawn for the first time come over several frames, from
+  the bottom of the stack, and not all in one. `draw.hasPendingWork()` is
+  true meanwhile. To take a picture of the map, wait as in
+  [Complete frames for a picture](./performance.md#complete-frames-for-a-picture).
+  With `rendering: { timeSlicing: false }` the rows the Store has read are
+  all drawn in the frame, as before
+- The automatic names (`LineString 14`) start again from the largest
+  number of the document when a load replaces it, where 2.x went on from
+  the document before. Deleting a feature still does not free its number
+- `Store.getMaxNameNumber` and `Store.recordNameNumber` are gone, and
+  nothing calls them
+
+## From 1.0 to 2.0: what changed and why
 
 In 1.0 the instance had 81 methods side by side, named in several
 styles, and each kind of extension was registered its own way. 2.0
@@ -657,149 +948,6 @@ diffed `map.setStyle` (the drawing stays on top of the new style, as the
 documentation always said). An app that called `setStyle` with
 `{ diff: false }` to work around that can keep doing so or drop it.
 
-## From 2.x to 3.0
-
-### Loads
-
-`LoadResult.featureIds` is an `IdSet` instead of an array, as the IDs of
-a `DocumentChange` are. Read it with `count()`, `has()`, `iterate()` or
-`toArray()`; `toArray()` throws `tooManyItems` above 10,000 IDs, so read
-the IDs of a large load with `iterate()`.
-
-<!-- docs-check: skip -->
-
-```ts
-// 2.x
-console.log(result.featureIds.length);
-```
-
-<!-- docs-check:
-declare const file: File;
--->
-
-```ts
-// 3.0
-const result = await draw.document.load(file);
-console.log(result?.featureIds.count());
-for (const id of result?.featureIds.iterate() ?? []) console.log(id);
-```
-
-A load is now a bulk edit, as `features.translate` is. It is written in
-parts that share one `operationId`, with a pause between two parts, so a
-large load is several `document.changed`, and `LoadResult` carries the
-counts of the edit (`operationId`, `changedCount`, `stopped` and the
-others). Code that took the one `document.changed` of a load as all of
-it waits for the change without `hasMoreParts`, or listens to
-`document.loaded`. The promise resolves only after the parts, which are
-written in later tasks: a test that uses fake timers runs them while it
-waits for a load. A load called inside `draw.transact` is not part of
-that transaction.
-
-A replacement now clears the whole document in its first part, which
-carries `reset: true`:
-
-- with GeoJSON and an image, the layers, their order, the metadata and
-  the files are kept as before, but a listener receives them deleted and
-  created again with the same IDs, where 2.x sent only the deletion of
-  the features and the groups
-- with a document of the library, the metadata becomes that of the file:
-  a key the file does not have is gone, where 2.x kept the keys of the
-  document it replaced
-
-See [Saving and loading](save-load.md#while-a-load-writes) for what can
-happen between two parts.
-
-### Heights and measures
-
-2.x dropped the third value of a GeoJSON position. 3.0 keeps it, as a
-height, and the fourth, as a measure, and `Feature.axes` names what they
-are ([Heights and measures](../reference/data-format.md#heights-and-measures)).
-
-- A position of `Feature.geometry` may have three or four values, and one
-  that a position does not have is `NaN`. Code that hands a geometry to
-  another library, or that takes a position for a pair, reads the first two
-  values
-- `features.update` with a `geometry` alone keeps the axes, and refuses
-  positions with another number of values than they take. To write a
-  geometry of longitudes and latitudes alone to a feature with heights,
-  give `axes: null` with it
-- `LoadResult` and `ParsedDocument` have `valuesLeftOutCount`, the number of
-  features something of their positions was left out of
-- An application that searched the file for heights before a load, to ask
-  the user, no longer needs to
-
-### Names
-
-Methods that read a value, and the functions an extension gives, begin
-with a verb, one thing has one name, and the values that are words are in
-camelCase. These names of 2.x are gone, without an alias:
-
-| 2.x | 3.0 |
-| --- | --- |
-| the modes `draw_` and a shape | `drawPoint`, `drawLine` and so on |
-| `DrawErrorCode` with a hyphen | `notFound`, `invalidInput` and so on |
-| `below-store` of `DatasetOrder` | `belowLayers` |
-| `above-store` of `DatasetOrder` | `aboveLayers` |
-| `layer-order` of `DatasetOrder` | `layerOrder` |
-| `clickTolerance` of `RuntimeOptions` | `clickTolerancePx` |
-| `dragThreshold` of `RuntimeOptions` | `dragThresholdPx` |
-| `draw.selection.features()` | `listFeatures()` |
-| `draw.hidden.get(id)` | `has(id)` |
-| `Dataset.getRowBounds(index)` | `getRowBBox(index)` |
-| `PreparedTable.bounds` | `bbox` |
-| `TableGeometry.coords` | `coordinates` |
-| `ModeContext.writableLayer()` | `getWritableLayer()` |
-| `ScreenContext.bounds(feature)` | `getBounds(feature)` |
-| `ScreenContext.outline(feature)` | `getOutline(feature)` |
-| `SnapContext.excludeIds` | `exceptIds` |
-| `TerrainAnchors.elevation(lngLat)` | `getElevationMeters(lngLat)` |
-| `TerrainAnchors.ghostOpacity(lngLat)` | `getOpacity(lngLat)` |
-| `TerrainAnchors.generation()` | `getRevision()` |
-| `FeatureTypeDefinition.bbox` | `getBBox` |
-| `FeatureTypeDefinition.bounds` | `getBounds` |
-| `FeatureTypeDefinition.outline` | `getOutline` |
-| `FeatureTypeDefinition.handles` | `listHandles` |
-| `FeatureTypeDefinition.snapCandidates` | `listSnapCandidates` |
-| `SnapProvider.candidates` | `listCandidates` |
-| `HandleProvider.handles` | `listHandles` |
-| `HandleProvider.globalHandles` | `listGlobalHandles` |
-| `Plugin.interaction.container` | `getContainer` |
-
-An extension that still gives a function by its name of 2.x
-(`FeatureTypeDefinition`, `SnapProvider`, `HandleProvider` and
-`Plugin.interaction`) is refused with a `DrawError` (`invalidInput`)
-that tells the new name. Left as it was, it would only have stopped
-working without a word.
-
-### Values and definitions
-
-- The shape `'icon'` of the handles and the markers, and `iconId`, are
-  gone. The built-in renderers drew a circle for it: give `'circle'`.
-  Either is refused with `invalidInput`
-- `TableGeometry.dimensions` is `'xy'` or `'xyz'` instead of `2` or `3`,
-  which are refused. Without it the coordinates are still read as `'xy'`
-- `appliesTo` of a built-in type overridden is not given the feature, but
-  a `FeatureCandidate`: its `type`, its `style` and `getProperty(key)`.
-  Read `feature.getProperty('icon')` instead of `feature.properties.icon`.
-  There is no `id` and no `geometry`
-- `CompanionProvider.has` is given the same `FeatureCandidate`. Read
-  `feature.getProperty('highlight')` instead of
-  `feature.properties.highlight`. A provider that answered from a list of
-  IDs or from the geometry writes an attribute that tells the feature has
-  a companion, and reads it. `draw`, `hitTest` and `onClick` are given the
-  feature as before
-- Many features drawn for the first time come over several frames, from
-  the bottom of the stack, and not all in one. `draw.hasPendingWork()` is
-  true meanwhile. To take a picture of the map, wait as in
-  [Complete frames for a picture](./performance.md#complete-frames-for-a-picture).
-  With `rendering: { timeSlicing: false }` the rows the Store has read are
-  all drawn in the frame, as before
-- The automatic names (`LineString 14`) start again from the largest
-  number of the document when a load replaces it, where 2.x went on from
-  the document before. Deleting a feature still does not free its number
-- `Store.getMaxNameNumber` and `Store.recordNameNumber` are gone, and
-  nothing calls them
-
 ## From mapbox-gl-draw or terra-draw
 
 The concepts carry over: modes, a store of features, events and custom
@@ -816,7 +964,7 @@ through the API as well.
 | `add(featureCollection)` | `document.load(featureCollection)` |
 | `get(id)` | `features.get(id)` |
 | `getAll()` | `document.toGeoJSON()` |
-| `getSelectedIds()` | `selection.get().ids` |
+| `getSelectedIds()` | `selection.get().ids.toArray()` |
 | `delete(ids)` | `features.deleteMany(ids)` |
 | `trash()` | `selection.delete()` |
 | `setFeatureProperty(id, key, value)` | `features.update(id, patch)` |

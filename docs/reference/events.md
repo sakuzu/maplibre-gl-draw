@@ -60,10 +60,10 @@ change is made.
 
 | Event | Payload |
 | --- | --- |
-| `feature.created` | `{ feature; source }` |
+| `feature.created` | `{ feature; source; hasMoreParts }` |
 | `feature.updated` | `{ feature; previous; source; hasMoreParts }` |
-| `feature.deleted` | `{ feature; source }` |
-| `feature.moved` | `{ feature; from: MoveTarget; to: MoveTarget; source }` |
+| `feature.deleted` | `{ feature; source; hasMoreParts }` |
+| `feature.moved` | `{ feature; from; to; source; hasMoreParts }` |
 
 ### Layers and groups
 
@@ -75,6 +75,7 @@ change is made.
 | `layer.reordered` | `{ order; previous; source }` |
 | `group.created` | `{ group; source }` |
 | `group.updated` | `{ group; previous; source }` |
+| `group.moved` | `{ group; from: MoveTarget; to: MoveTarget; source }` |
 | `group.deleted` | `{ group; source }` |
 
 ### The document
@@ -89,7 +90,8 @@ change is made.
 
 | Event | Payload |
 | --- | --- |
-| `selection.changed` | `{ selection: Selection; previous: Selection }` |
+| `selection.changed` | `{ selection; previous; operationId }` |
+| `editingFeatures.changed` | `{ ids }` |
 | `vertexSelection.changed` | `{ selection; previous }` |
 | `mode.changed` | `{ mode; previous }` |
 | `hidden.changed` | `{ ids }` |
@@ -157,19 +159,19 @@ Within one transaction, several updates of the same layer or group arrive
 as one `layer.updated` or `group.updated`: its `previous` is the state
 before the transaction and its `layer` or `group` the state after it.
 
-Creating a feature also changes the `items` of its layer (or the
-`featureIds` of its group), so it comes with an update of that layer or
-group. A change of the order inside a layer arrives as `layer.updated` with
-the new `items`, and inside a group as `group.updated` with the new
-`featureIds`.
+`layer.updated` and `group.updated` tell of the values of the layer or the
+group itself. Creating or deleting a feature in it does not fire them, and
+neither does a change of the order inside it, which arrives as
+`feature.moved` and `group.moved`.
 
 ### One event per transaction
 
 `document.changed` fires once per transaction that changed the document
 (features, layers, groups, metadata or files), after every other event of
 it, with a [`DocumentChange`](../api/maplibre-gl-draw/interfaces/DocumentChange.md)
-that holds every change of the transaction by category. A category is
-present only when the transaction changed it.
+that holds every change of the transaction by category. `features` is
+always there; another category is present only when the transaction changed
+it.
 
 | Field | What it holds |
 | --- | --- |
@@ -177,16 +179,11 @@ present only when the transaction changed it.
 | `operationId` | The operation, the same for every part of a bulk edit |
 | `hasMoreParts` | `true` when more changes of the same operation follow |
 | `stopped` | `true` on the last part of a bulk edit that stopped early |
-| `features` | The features created, updated and deleted |
+| `features` | The IDs (`IdSet`) created, updated, deleted and moved |
 | `layers` | The layers created, updated and deleted, and the stacking order |
-| `groups` | `created`, `updated` and `deleted` |
-| `layerReorder` | The new order of the items of a layer |
-| `groupReorder` | The new order of the features of a group |
-| `metadata` | The new title and description, and the ones before |
+| `groups` | `created`, `updated`, `deleted` and `moved` |
+| `metadata` | The new metadata, the one before and the keys written |
 | `files` | The embedded files created and deleted |
-| `selection` | The new selection and the one before |
-| `editing` | The IDs of the features whose editing started and ended |
-| `mode` | The new mode and the one before |
 | `reset` | `true` when the whole document was cleared (see below) |
 
 A listener that rebuilds a view on any change (a feature list, a legend)
@@ -202,10 +199,9 @@ IDs, as created: a feature, layer or group kept by a replacement arrives
 deleted and created, never updated.
 
 A change of the selection, of the editing or of the mode alone does not
-fire `document.changed`: it has its own event. When the same transaction
-also changed the document, `document.changed` carries them along in
-`selection`, `editing` and `mode`. A listener that saves the document can
-therefore save on every `document.changed`.
+fire `document.changed`: it has its own event (`selection.changed`,
+`editingFeatures.changed`, `mode.changed`). A listener that saves the
+document can therefore save on every `document.changed`.
 
 Neither the shape being drawn nor the state of a drag fires
 `document.changed`. Hiding an item on this client (`draw.hidden`),
@@ -220,13 +216,14 @@ The events of one transaction are emitted in this order.
 
 1. `feature.created` for each created feature
 2. `feature.updated` for each updated feature, each followed by
-   `feature.moved` when the update moved it to another layer or group
+   `feature.moved` when the update moved it to another layer or group, then
+   `feature.moved` for each feature moved within its layer or group
 3. `feature.deleted` for each deleted feature
 4. `layer.created`, `layer.updated`, `layer.deleted`, then
    `layer.reordered`
-5. `group.created`, `group.updated`, `group.deleted`
+5. `group.created`, `group.updated`, `group.moved`, `group.deleted`
 6. `metadata.updated`
-7. `selection.changed`
+7. `selection.changed`, then `editingFeatures.changed`
 8. `mode.changed`
 9. `vertexSelection.changed`
 10. `hidden.changed`, `rowFilter.changed`, `readOnly.changed`, then
@@ -306,14 +303,21 @@ of these.
 
 ### feature.moved
 
-Fires after the `feature.updated` of a feature that changed its layer or
-its group: `features.move`, `groups.create`, `selection.group` and the
-rest. `from` and `to` are `MoveTarget`s, with the position in the new
-place as `index`. `{ groupId: null }` in `to` means the feature left its
-group and stayed in its layer.
+Fires for a feature that changed its layer or its group, after its
+`feature.updated`, and for one put at another position in the same layer or
+group: `features.move`, `groups.create`, `selection.group` and the rest.
+`from` and `to` are `MoveTarget`s, with the position in each place as
+`index`. `{ groupId: null }` in `to` means the feature left its group and
+stayed in its layer.
 
 A move to another position in the same layer or group changes no field of
-the feature, so it fires only `layer.updated` or `group.updated`.
+the feature, so it fires no `feature.updated`.
+
+### group.moved
+
+Fires when a group moved to another layer, or to another position in its
+layer. `from` and `to` are `MoveTarget`s with the `layerId` and the
+`index`.
 
 ### layer.reordered
 
@@ -335,8 +339,10 @@ in the same `document.changed` as the features, with `layer.created` and
 ### selection.changed
 
 `selection` and `previous` are `{ type, ids }`, where `type` is `feature`,
-`group`, `layer` or `null` when nothing is selected. The selection holds
-only what can be seen, so hiding or deleting a selected item fires it too.
+`group`, `layer` or `null` when nothing is selected, and `ids` an `IdSet`.
+`operationId` is the operation of the change of the document it came with,
+or `null` when the selection changed alone. The selection holds only what
+can be seen, so hiding or deleting a selected item fires it too.
 
 ### vertexSelection.changed
 

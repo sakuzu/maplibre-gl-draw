@@ -85,8 +85,8 @@ layer.
 The front is at the end of every list:
 
 1. between layers, the order of `layers.list()`
-2. inside a layer, `layer.items` (features and groups)
-3. inside a group, `group.featureIds`
+2. inside a layer, `layers.listItemIds` (features and groups)
+3. inside a group, `groups.listFeatureIds`
 
 `features.list()` returns every feature in this order, from the back.
 `layers.reorder` takes the IDs of every layer from the back (and may

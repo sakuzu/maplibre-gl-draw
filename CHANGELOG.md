@@ -6,10 +6,11 @@ the project follows semantic versioning.
 
 ## [Unreleased]
 
-An application can make the IDs itself, and can read a source into new
-features, groups, files and layers without writing it.
+These changes will be released as 3.0.0. The
+[migration guide](docs/guides/migrating.md#from-2x-to-30) tells what an
+application and an extension of 2.x change.
 
-### Added in 2.3.0
+### Added in 3.0.0
 
 - The event `drag.written` tells that the write of a drag of the select
   mode let go of is over: once for each drag `drag.ended` told not
@@ -137,8 +138,27 @@ features, groups, files and layers without writing it.
   give the number of features something of their positions was left out of,
   such as a fifth value.
 
-### Changed in 2.3.0
+### Changed in 3.0.0
 
+- `features.deleteMany`, `layers.delete`, `layers.deleteMany` and
+  `selection.delete` return a promise of the counts of the edit, or of
+  `null` when it is refused, instead of a boolean. Many features are
+  deleted in parts.
+- The IDs of a selection, of `hidden.list()`, `hidden.changed`,
+  `drag.started`, `drag.ended` and `LoadResult.featureIds`, and those
+  `Plugin.interaction.filterSelection` takes and returns, are an `IdSet`
+  instead of an array.
+- `DocumentChange` carries the IDs of the features created, updated,
+  deleted and moved instead of the features. The values before a change
+  come to a subscriber of `draw.document.subscribe` that asks for them,
+  and `features.restore` writes them back.
+- `Store` and `StoreView` are exported by the entry
+  `@sakuzu/maplibre-gl-draw/store`, which also makes the built-in Store
+  (`createStore`). The contract is a new one: the Store holds the features
+  as rows of columns, and the state of the client is not in it.
+- The event `error` is named `image.failed`.
+- A change of the order inside a layer or a group fires `feature.moved` or
+  `group.moved` instead of `layer.updated` or `group.updated`.
 - A load of GeoJSON keeps the third and the fourth value of a position, as
   a height and a measure named `unknown`. They were dropped before.
 - The drags of the select mode that rotate or resize the selection are
@@ -170,9 +190,6 @@ features, groups, files and layers without writing it.
   `draw.highlights` after a feature is deleted is several times faster.
   maplibre-gl v6 already ships ES2022 (static blocks in its classes), so
   the browsers it supports with WebGL2 are the same.
-
-### Changed in 3.0.0
-
 - Members of the public API have new names, without an alias: methods
   that read a value, and the functions an extension gives, begin with a
   verb, and one thing has one name. The
@@ -200,6 +217,29 @@ features, groups, files and layers without writing it.
 - `draw.features.getMany` and `draw.rendered.getMany` read the features
   many at a time, and are several times faster for thousands of IDs.
 
+### Removed in 3.0.0
+
+- `Layer.items` and `Group.featureIds`. Read them with
+  `layers.countItems`, `layers.listItemIds`, `groups.countFeatures` and
+  `groups.listFeatureIds`. The saved document keeps both.
+- `layerReorder`, `groupReorder`, `selection`, `editing` and `mode` of
+  `DocumentChange`, and `intermediate` of `feature.updated`.
+- `DatasetOptions.externalPointRender` and
+  `Dataset.setExternalPointRender`. What an extension drew for them lay
+  above every row. Give the pictures with `pointPictures` instead: they are
+  drawn in the order of the rows. Where the predicate returned true,
+  `getPicture` returns the name of the picture, and null where it returned
+  false; `source.resolve` gives the texture that holds the pictures (see
+  "Drawing points with pictures" in the
+  [large data guide](docs/guides/large-data.md#drawing-points-with-pictures)).
+  Nothing replaces them for drawing what is not a picture, such as a 3D
+  model: `pointPictures` draws only rectangles of one 2D texture.
+- The shape `'icon'` and `iconId` of the handles and the markers. The
+  built-in renderers drew a circle for them.
+- `draw.hidden.get`. `draw.hidden.has` gives the same.
+- `Store.getMaxNameNumber` and `Store.recordNameNumber`, which nothing
+  calls any more.
+
 ### Fixed in 3.0.0
 
 - The rotate handle of the selection stands off the frame by
@@ -219,27 +259,6 @@ features, groups, files and layers without writing it.
 - Over terrain, polygons and lines hidden with `draw.hidden` no longer
   stay painted on the ground, and polygons, lines and images shown again no
   longer stay missing, until the document changes or the map is zoomed.
-
-### Removed in 3.0.0
-
-- `DatasetOptions.externalPointRender` and
-  `Dataset.setExternalPointRender`. What an extension drew for them lay
-  above every row. Give the pictures with `pointPictures` instead: they are
-  drawn in the order of the rows. Where the predicate returned true,
-  `getPicture` returns the name of the picture, and null where it returned
-  false; `source.resolve` gives the texture that holds the pictures (see
-  "Drawing points with pictures" in the
-  [large data guide](docs/guides/large-data.md#drawing-points-with-pictures)).
-  Nothing replaces them for drawing what is not a picture, such as a 3D
-  model: `pointPictures` draws only rectangles of one 2D texture.
-- The shape `'icon'` and `iconId` of the handles and the markers. The
-  built-in renderers drew a circle for them.
-- `draw.hidden.get`. `draw.hidden.has` gives the same.
-- `Store.getMaxNameNumber` and `Store.recordNameNumber`, which nothing
-  calls any more.
-
-### Fixed in 2.3.0
-
 - Several large images on the screen are all drawn. An image took the GPU
   memory of its whole size, so the second photo of 4,096 pixels was drawn
   very coarse, or not at all. Now an image takes the memory of the size it

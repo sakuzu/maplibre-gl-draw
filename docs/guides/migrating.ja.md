@@ -1,11 +1,301 @@
-# 2.0 への移行
+# 移行
 
-この手引きでは、1.0 向けに書いたアプリケーションと拡張を 2.0 に
-移す方法を説明します。すべての名前の対応は、変更履歴の
-[移行の表](../../CHANGELOG.md#migration-table) にあります。この
-ページでは、その背後にある型を示します。
+この手引きでは、アプリケーションと拡張を次のメジャー版に移す方法を
+説明します。2.x からは [2.x から 3.0 へ](#2x-から-30-へ) を読んで
+ください。1.0 からは、先に
+[2.0 の節](#10-から-20-へ変わったことと理由) を読み、その後で 3.0 の
+節を読みます。1.0 のすべての名前の対応は、変更履歴の
+[移行の表](../../CHANGELOG.md#migration-table) にあります。
 
-## 何が変わったのか、なぜか
+## 2.x から 3.0 へ
+
+### 読み込み
+
+`LoadResult.featureIds` は、`DocumentChange` の ID と同じく、配列では
+なく `IdSet` になりました。`count()`、`has()`、`iterate()`、`toArray()`
+で読みます。`toArray()` は 10,000 を超える ID で `tooManyItems` を
+投げるので、大きな読み込みの ID は `iterate()` で読んでください。
+
+<!-- docs-check: skip -->
+
+```ts
+// 2.x
+console.log(result.featureIds.length);
+```
+
+<!-- docs-check:
+declare const file: File;
+-->
+
+```ts
+// 3.0
+const result = await draw.document.load(file);
+console.log(result?.featureIds.count());
+for (const id of result?.featureIds.iterate() ?? []) console.log(id);
+```
+
+読み込みは、`features.translate` と同じく、まとめての編集になり
+ました。同じ `operationId` を持つ部分に分け、部分と部分の間を空けて
+書くので、大きな読み込みは何回かの `document.changed` になります。
+`LoadResult` は編集の数 (`operationId`、`changedCount`、`stopped`
+など) も持ちます。読み込みの 1 回の `document.changed` をその全部と
+みなしていたコードは、`hasMoreParts` の無い変更を待つか、
+`document.loaded` を受けてください。Promise は、後の task で書く部分を
+書き終えてから決まります。フェイクタイマーを使う試験は、読み込みを待つ間に
+時計を進めてください。`draw.transact` の中で呼んだ読み込みは、その
+トランザクションには入りません。
+
+置き換えは、最初の部分で文書の全部を空にするようになり、その部分は
+`reset: true` を持ちます。
+
+- GeoJSON と画像では、レイヤー、その重ね順、メタデータ、ファイルは
+  今までどおり残りますが、リスナーには、同じ ID で削除されてから
+  作られたものとして届きます。2.x は地物とグループの削除だけを送って
+  いました
+- ライブラリーの文書では、メタデータはファイルのとおりになります。
+  ファイルに無い key は消えます。2.x は置き換える前の文書の key を
+  残していました
+
+部分と部分の間に起きうることは
+[保存と読み込み](save-load.ja.md#読み込みが書く間) にあります。
+
+### 削除
+
+次のメソッドは、編集の数 (`EditCounts`) の Promise を返すようになりました。
+断られたときは `null` の Promise です。2.x は、`true` か `false` をその場で
+返していました。
+
+- `features.deleteMany`
+- `layers.delete` と `layers.deleteMany`
+- `selection.delete`
+
+Promise はいつも真とみなされるので、2.x のときに書いた結果の判定では、
+断られたことに気付けません。`await` してください。多くの地物は部分に
+分けて削除するので、全部が消えたと言えるのは Promise が決まった後です。
+
+<!-- docs-check: skip -->
+
+```ts
+// 2.x
+if (draw.selection.delete()) save();
+```
+
+<!-- docs-check:
+declare function save(): void;
+-->
+
+```ts
+// 3.0
+if (await draw.selection.delete()) save();
+```
+
+地物を 1 つ削除する `features.delete` は、今までどおり `true` か `false` を
+返します。
+
+### ID の集まり
+
+次の値も、配列ではなく `IdSet` になりました。読み方は、上の読み込みの
+`featureIds` と同じです。
+
+- `Selection.ids`。`draw.selection.get().ids` と、`selection.changed` の
+  `selection` と `previous` です
+- `draw.hidden.list()` と、`hidden.changed` の `ids`
+- `drag.started` と `drag.ended` の `featureIds`
+- `Plugin.interaction.filterSelection` が受け取る値と返す値。返す値は
+  `createIdSet` で作ってください
+
+`selection.set`、`add`、`remove` は、配列も `IdSet` も受け取ります。
+
+### 3.0 のレイヤーとグループ
+
+`Layer.items` と `Group.featureIds` は無くなりました。レイヤーを読むだけで
+中身の全部を並べずに済むようにするためです。要る物だけを読んでください。
+
+| 2.x | 3.0 |
+| --- | --- |
+| `layer.items.length` | `layers.countItems(id)` |
+| `layer.items` | `layers.listItemIds(id, { start, end })` |
+| `layer.items.indexOf(itemId)` | `features.getPosition(itemId)` |
+| `group.featureIds.length` | `groups.countFeatures(id)` |
+| `group.featureIds` | `groups.listFeatureIds(id, { start, end })` |
+
+`features.getPosition` と `groups.getPosition` は、項目の入れ物と、その中の
+位置 `index` を返します。1 度に読める範囲は 10,000 件までです。
+`document.toJSON()` が書き出す文書には、今までどおり `items` と
+`featureIds` があります。型は `DocumentLayer` と `DocumentGroup` です。
+
+### 変更とイベント
+
+`document.changed` で届く `DocumentChange` は、地物そのものでなく、地物の
+ID を持ちます。
+
+| 2.x | 3.0 |
+| --- | --- |
+| 地物の配列の `features.created` | `IdSet` |
+| `previous` の付いた `features.updated` | `IdSet` |
+| 地物の配列の `features.deleted` | `IdSet` |
+| 変更が無いと省かれた `features` | いつもあり、中が空になる |
+| `layerReorder` と `groupReorder` | `features.moved` と `groups.moved` |
+| `selection` | イベント `selection.changed` |
+| `editing` | イベント `editingFeatures.changed` |
+| `mode` | イベント `mode.changed` |
+
+作った地物と変えた地物は `features.get` で読みます。変更の前の状態に戻す
+には、`draw.document.subscribe` にオプション `previousValues` を付けて
+購読し、届いた変更の `previousValues` を `features.restore` に渡します。
+`feature.updated` と `feature.deleted` は、今までどおり、地物ごとに前の
+地物を届けます。
+
+- `feature.updated` の `intermediate` は無くなりました。ドラッグは、離す
+  まで何も書き込みません。途中の形は `drag.changed` で届きます
+- レイヤーやグループの中で位置だけを変えると、`layer.updated` や
+  `group.updated` でなく、`feature.moved` か `group.moved` が届きます
+- イベント `error` は `image.failed` になりました。届く値は同じです
+
+### 3.0 のストア
+
+`createDraw` に `store` を渡さず、`getStore()` も呼ばないアプリでは、
+変えるところはありません。拡張は、同じストアを `ctx.store` で使います。
+
+型 `Store` と `StoreView` は、入口 `@sakuzu/maplibre-gl-draw/store` に
+移り、作り直しました。ストアは地物を列の形の行で持ち、地物の
+オブジェクトは返しません。
+
+- 地物の読み書きには `draw.features` を使ってください。ストアの
+  `getFeature`、`listFeatures`、`createFeature`、`updateFeature`、
+  `deleteFeature` は無くなりました。行は `store.tables` で読み、
+  `createRows` と `writeRows` で書きます
+- この端末の状態は、ストアから外れました。`draw.selection`、
+  `draw.vertexSelection`、`draw.editingFeatures`、`draw.hidden`、
+  `getMode`、`isReadOnly` を使ってください
+- `store.subscribe` は、行の番号を持つ `StoreChange` を届けます。
+  `DocumentChange` を受けるには `draw.document.subscribe` を使います
+- 自前のストアは、全部のメソッドを書くのでなく、`createStore()` が返す
+  ストアを包み、一部の書き込みだけを引き受けて作ります
+
+<!-- docs-check: skip -->
+
+```ts
+// 2.x
+import type { Store } from '@sakuzu/maplibre-gl-draw';
+```
+
+```ts
+// 3.0
+import { createDraw } from '@sakuzu/maplibre-gl-draw';
+import { createStore, type Store } from '@sakuzu/maplibre-gl-draw/store';
+
+const base = createStore();
+const store: Store = {
+  ...base,
+  // 空の題名を断る
+  setMetadata: (metadata) =>
+    metadata.title === '' ? false : base.setMetadata(metadata),
+};
+const draw = createDraw(map, { store });
+```
+
+### データセットの外で描く点
+
+`DatasetOptions.externalPointRender` と `Dataset.setExternalPointRender`
+は無くなりました。点の絵は `pointPictures` と `setPointPictures` で渡して
+ください。行の順に描きます
+([大きなデータ](large-data.ja.md#点を絵で描く) を参照)。
+
+### 高さと m の値
+
+2.x は、GeoJSON の位置の 3 つ目の値を落としていました。3.0 は、3 つ目を
+高さ、4 つ目を m の値として残し、何の値かの名前を `Feature.axes` に
+持ちます
+([Heights and measures](../reference/data-format.md#heights-and-measures))。
+
+- `Feature.geometry` の位置は、値を 3 つか 4 つ持つことがあります。その
+  位置が持たない値は `NaN` です。形状をほかのライブラリーに渡すコードと、
+  位置を 2 つの値の組とみなすコードは、初めの 2 つの値を読んでください
+- `features.update` に `geometry` だけを渡すと、`axes` はそのまま残り
+  ます。値の数が `axes` と合わない位置は受け付けません。高さを持つ地物に、
+  経度と緯度だけの形状を書くときは、`axes: null` も渡してください
+- `LoadResult` と `ParsedDocument` に、位置の値の一部を落とした地物の数
+  `valuesLeftOutCount` が加わりました
+- 読み込む前にファイルの高さを探し、利用者に聞いていたアプリでは、その
+  処理は要らなくなりました
+
+### 名前
+
+値を読むメソッドと、拡張が渡す関数は、動詞で始まる名前になりました。同じ物の
+名前は 1 つにそろえ、決まった文字列の値は camelCase にしました。次の 2.x の
+名前は、別名も残していません。
+
+| 2.x | 3.0 |
+| --- | --- |
+| `draw_` と形の名前のモード | `drawPoint`、`drawLine` など |
+| `DrawErrorCode` の、ハイフンのある値 | `notFound`、`invalidInput` など |
+| `DatasetOrder` の `below-store` | `belowLayers` |
+| `DatasetOrder` の `above-store` | `aboveLayers` |
+| `DatasetOrder` の `layer-order` | `layerOrder` |
+| `RuntimeOptions` の `clickTolerance` | `clickTolerancePx` |
+| `RuntimeOptions` の `dragThreshold` | `dragThresholdPx` |
+| `draw.selection.features()` | `listFeatures()` |
+| `draw.hidden.get(id)` | `has(id)` |
+| イベント `error` | `image.failed` |
+| `Dataset.getRowBounds(index)` | `getRowBBox(index)` |
+| `PreparedTable.bounds` | `bbox` |
+| `TableGeometry.coords` | `coordinates` |
+| `ModeContext.writableLayer()` | `getWritableLayer()` |
+| `ScreenContext.bounds(feature)` | `getBounds(feature)` |
+| `ScreenContext.outline(feature)` | `getOutline(feature)` |
+| `SnapContext.excludeIds` | `exceptIds` |
+| `TerrainAnchors.elevation(lngLat)` | `getElevationMeters(lngLat)` |
+| `TerrainAnchors.ghostOpacity(lngLat)` | `getOpacity(lngLat)` |
+| `TerrainAnchors.generation()` | `getRevision()` |
+| `FeatureTypeDefinition.bbox` | `getBBox` |
+| `FeatureTypeDefinition.bounds` | `getBounds` |
+| `FeatureTypeDefinition.outline` | `getOutline` |
+| `FeatureTypeDefinition.handles` | `listHandles` |
+| `FeatureTypeDefinition.snapCandidates` | `listSnapCandidates` |
+| `SnapProvider.candidates` | `listCandidates` |
+| `HandleProvider.handles` | `listHandles` |
+| `HandleProvider.globalHandles` | `listGlobalHandles` |
+| `Plugin.interaction.container` | `getContainer` |
+
+`FeatureTypeDefinition`、`SnapProvider`、`HandleProvider`、
+`Plugin.interaction` に 2.x の名前の関数を渡すと、新しい名前を知らせる
+`DrawError` (`invalidInput`) で断ります。黙って無視すると、拡張が誤りも
+出さずに働かなくなるためです。
+
+### 値と定義
+
+- ハンドルと目印の形の `'icon'` と、`iconId` は無くなりました。組み込みの
+  レンダラーは円を描いていたので、`'circle'` を渡してください。どちらを
+  渡しても `invalidInput` で断ります
+- `TableGeometry.dimensions` は、`2` と `3` でなく `'xy'` と `'xyz'` に
+  なりました。数は受け付けません。省いたときは、今までどおり `'xy'` と
+  して読みます
+- 組み込みの型を差し替える定義の `appliesTo` には、地物でなく
+  `FeatureCandidate` を渡します。持つのは `type`、`style`、
+  `getProperty(key)` だけです。`feature.properties.icon` は
+  `feature.getProperty('icon')` と書いてください。`id` と `geometry` は
+  ありません
+- `CompanionProvider.has` にも、同じ `FeatureCandidate` を渡します。
+  `feature.properties.highlight` は `feature.getProperty('highlight')`
+  と書いてください。`id` の一覧や形状から答えていた提供者は、付き物が
+  ある事を示す属性を地物に書いて、それを読んでください。`draw`、
+  `hitTest`、`onClick` には、今までどおり地物を渡します
+- 大量の地物を初めて描くときは、1 コマで全部を描かずに、重なりの順の
+  下から、何コマかに分けて描きます。その間は `draw.hasPendingWork()` が
+  true です。画面を画像にするときの待ち方は、
+  [絵を取り出すための完全なフレーム](./performance.ja.md#絵を取り出すための完全なフレーム)
+  にあります。
+  `rendering: { timeSlicing: false }` では、今までどおり、Store が
+  読み終えた行をそのコマで全部描きます
+- 自動の名前 (`LineString 14`) の番号は、読み込みが文書を置き換えると、
+  その文書の中の最大の番号の次から始まります。2.x は、前の文書の番号から
+  続けていました。地物を削除しても、その番号を使い回さないのは今までと
+  同じです
+- `Store.getMaxNameNumber` と `Store.recordNameNumber` は無くなりました。
+  呼ばれることもありません
+
+## 1.0 から 2.0 へ。変わったことと理由
 
 1.0 のインスタンスには 81 のメソッドが平らに並び、名前の付け方も
 いくつかの流儀が混ざっていて、拡張は種類ごとに違う作法で登録して
@@ -668,150 +958,6 @@ Store を差し替えるときは、これまでどおり `options.store` に渡
 書いてあったとおりの振る舞いです)。回避のために `{ diff: false }` で
 `setStyle` を呼んでいたアプリは、そのままでも外しても構いません。
 
-## 2.x から 3.0 へ
-
-### 読み込み
-
-`LoadResult.featureIds` は、`DocumentChange` の ID と同じく、配列では
-なく `IdSet` になりました。`count()`、`has()`、`iterate()`、`toArray()`
-で読みます。`toArray()` は 10,000 を超える ID で `tooManyItems` を
-投げるので、大きな読み込みの ID は `iterate()` で読んでください。
-
-<!-- docs-check: skip -->
-
-```ts
-// 2.x
-console.log(result.featureIds.length);
-```
-
-<!-- docs-check:
-declare const file: File;
--->
-
-```ts
-// 3.0
-const result = await draw.document.load(file);
-console.log(result?.featureIds.count());
-for (const id of result?.featureIds.iterate() ?? []) console.log(id);
-```
-
-読み込みは、`features.translate` と同じく、まとめての編集になり
-ました。同じ `operationId` を持つ部分に分け、部分と部分の間を空けて
-書くので、大きな読み込みは何回かの `document.changed` になります。
-`LoadResult` は編集の数 (`operationId`、`changedCount`、`stopped`
-など) も持ちます。読み込みの 1 回の `document.changed` をその全部と
-みなしていたコードは、`hasMoreParts` の無い変更を待つか、
-`document.loaded` を受けてください。Promise は、後の task で書く部分を
-書き終えてから決まります。フェイクタイマーを使う試験は、読み込みを待つ間に
-時計を進めてください。`draw.transact` の中で呼んだ読み込みは、その
-トランザクションには入りません。
-
-置き換えは、最初の部分で文書の全部を空にするようになり、その部分は
-`reset: true` を持ちます。
-
-- GeoJSON と画像では、レイヤー、その重ね順、メタデータ、ファイルは
-  今までどおり残りますが、リスナーには、同じ ID で削除されてから
-  作られたものとして届きます。2.x は地物とグループの削除だけを送って
-  いました
-- ライブラリーの文書では、メタデータはファイルのとおりになります。
-  ファイルに無い key は消えます。2.x は置き換える前の文書の key を
-  残していました
-
-部分と部分の間に起きうることは
-[保存と読み込み](save-load.ja.md#読み込みが書く間) にあります。
-
-### 高さと m の値
-
-2.x は、GeoJSON の位置の 3 つ目の値を落としていました。3.0 は、3 つ目を
-高さ、4 つ目を m の値として残し、何の値かの名前を `Feature.axes` に
-持ちます
-([Heights and measures](../reference/data-format.md#heights-and-measures))。
-
-- `Feature.geometry` の位置は、値を 3 つか 4 つ持つことがあります。その
-  位置が持たない値は `NaN` です。形状をほかのライブラリーに渡すコードと、
-  位置を 2 つの値の組とみなすコードは、初めの 2 つの値を読んでください
-- `features.update` に `geometry` だけを渡すと、`axes` はそのまま残り
-  ます。値の数が `axes` と合わない位置は受け付けません。高さを持つ地物に、
-  経度と緯度だけの形状を書くときは、`axes: null` も渡してください
-- `LoadResult` と `ParsedDocument` に、位置の値の一部を落とした地物の数
-  `valuesLeftOutCount` が加わりました
-- 読み込む前にファイルの高さを探し、利用者に聞いていたアプリでは、その
-  処理は要らなくなりました
-
-### 名前
-
-値を読むメソッドと、拡張が渡す関数は、動詞で始まる名前になりました。同じ物の
-名前は 1 つにそろえ、決まった文字列の値は camelCase にしました。次の 2.x の
-名前は、別名も残していません。
-
-| 2.x | 3.0 |
-| --- | --- |
-| `draw_` と形の名前のモード | `drawPoint`、`drawLine` など |
-| `DrawErrorCode` の、ハイフンのある値 | `notFound`、`invalidInput` など |
-| `DatasetOrder` の `below-store` | `belowLayers` |
-| `DatasetOrder` の `above-store` | `aboveLayers` |
-| `DatasetOrder` の `layer-order` | `layerOrder` |
-| `RuntimeOptions` の `clickTolerance` | `clickTolerancePx` |
-| `RuntimeOptions` の `dragThreshold` | `dragThresholdPx` |
-| `draw.selection.features()` | `listFeatures()` |
-| `draw.hidden.get(id)` | `has(id)` |
-| `Dataset.getRowBounds(index)` | `getRowBBox(index)` |
-| `PreparedTable.bounds` | `bbox` |
-| `TableGeometry.coords` | `coordinates` |
-| `ModeContext.writableLayer()` | `getWritableLayer()` |
-| `ScreenContext.bounds(feature)` | `getBounds(feature)` |
-| `ScreenContext.outline(feature)` | `getOutline(feature)` |
-| `SnapContext.excludeIds` | `exceptIds` |
-| `TerrainAnchors.elevation(lngLat)` | `getElevationMeters(lngLat)` |
-| `TerrainAnchors.ghostOpacity(lngLat)` | `getOpacity(lngLat)` |
-| `TerrainAnchors.generation()` | `getRevision()` |
-| `FeatureTypeDefinition.bbox` | `getBBox` |
-| `FeatureTypeDefinition.bounds` | `getBounds` |
-| `FeatureTypeDefinition.outline` | `getOutline` |
-| `FeatureTypeDefinition.handles` | `listHandles` |
-| `FeatureTypeDefinition.snapCandidates` | `listSnapCandidates` |
-| `SnapProvider.candidates` | `listCandidates` |
-| `HandleProvider.handles` | `listHandles` |
-| `HandleProvider.globalHandles` | `listGlobalHandles` |
-| `Plugin.interaction.container` | `getContainer` |
-
-`FeatureTypeDefinition`、`SnapProvider`、`HandleProvider`、
-`Plugin.interaction` に 2.x の名前の関数を渡すと、新しい名前を知らせる
-`DrawError` (`invalidInput`) で断ります。黙って無視すると、拡張が誤りも
-出さずに働かなくなるためです。
-
-### 値と定義
-
-- ハンドルと目印の形の `'icon'` と、`iconId` は無くなりました。組み込みの
-  レンダラーは円を描いていたので、`'circle'` を渡してください。どちらを
-  渡しても `invalidInput` で断ります
-- `TableGeometry.dimensions` は、`2` と `3` でなく `'xy'` と `'xyz'` に
-  なりました。数は受け付けません。省いたときは、今までどおり `'xy'` と
-  して読みます
-- 組み込みの型を差し替える定義の `appliesTo` には、地物でなく
-  `FeatureCandidate` を渡します。持つのは `type`、`style`、
-  `getProperty(key)` だけです。`feature.properties.icon` は
-  `feature.getProperty('icon')` と書いてください。`id` と `geometry` は
-  ありません
-- `CompanionProvider.has` にも、同じ `FeatureCandidate` を渡します。
-  `feature.properties.highlight` は `feature.getProperty('highlight')`
-  と書いてください。`id` の一覧や形状から答えていた提供者は、付き物が
-  ある事を示す属性を地物に書いて、それを読んでください。`draw`、
-  `hitTest`、`onClick` には、今までどおり地物を渡します
-- 大量の地物を初めて描くときは、1 コマで全部を描かずに、重なりの順の
-  下から、何コマかに分けて描きます。その間は `draw.hasPendingWork()` が
-  true です。画面を画像にするときの待ち方は、
-  [絵を取り出すための完全なフレーム](./performance.ja.md#絵を取り出すための完全なフレーム)
-  にあります。
-  `rendering: { timeSlicing: false }` では、今までどおり、Store が
-  読み終えた行をそのコマで全部描きます
-- 自動の名前 (`LineString 14`) の番号は、読み込みが文書を置き換えると、
-  その文書の中の最大の番号の次から始まります。2.x は、前の文書の番号から
-  続けていました。地物を削除しても、その番号を使い回さないのは今までと
-  同じです
-- `Store.getMaxNameNumber` と `Store.recordNameNumber` は無くなりました。
-  呼ばれることもありません
-
 ## mapbox-gl-draw や terra-draw から
 
 モード、地物の store、イベント、独自のモードといった考え方は、
@@ -828,7 +974,7 @@ API で行った書き込みでも発火します。
 | `add(featureCollection)` | `document.load(featureCollection)` |
 | `get(id)` | `features.get(id)` |
 | `getAll()` | `document.toGeoJSON()` |
-| `getSelectedIds()` | `selection.get().ids` |
+| `getSelectedIds()` | `selection.get().ids.toArray()` |
 | `delete(ids)` | `features.deleteMany(ids)` |
 | `trash()` | `selection.delete()` |
 | `setFeatureProperty(id, key, value)` | `features.update(id, patch)` |

@@ -656,38 +656,36 @@ draw.on('document.changed', (change) => {
 });
 ```
 
-`draw.getStore().subscribe(listener)` も同じ `DocumentChange` を届け
-ます。こちらはコレクションを通さずに文書を読むときにも使えます。
+`draw.document.subscribe(listener)` も同じ `DocumentChange` を届けます。
+オプション `previousValues` を付けると、地物の変更前の値も届きます。
 
 文書そのものを別の場所に置く必要があるときは、作るときにオプション
 `store` でインスタンスにストアを渡します。
 
-<!-- docs-check:
-declare function createServerStore(): Store;
--->
-
 ```ts
 import { createDraw } from '@sakuzu/maplibre-gl-draw';
-import type { Store } from '@sakuzu/maplibre-gl-draw/store';
+import { createStore, type Store } from '@sakuzu/maplibre-gl-draw/store';
 
-// Store の約束を満たす自前の実装
-const store: Store = createServerStore();
+// 組み込みのストアを包み、書き込みの 1 つを引き受ける
+const base = createStore();
+const store: Store = {
+  ...base,
+  setMetadata: (metadata) =>
+    metadata.title === '' ? false : base.setMetadata(metadata),
+};
 const draw = createDraw(map, { store });
 ```
 
-ストアが持つのは、文書 (地物、レイヤーとその重なりの順、グループ、
-ファイル、メタデータ) と、この端末の状態 (選択、編集中の地物、選んだ
-頂点、モード、読み取り専用、操作ロック、隠している項目) です。
-インスタンスは、どちらも `Store` のメソッドだけで読み書きし、変更を
-購読し、書き込みを `transact` でまとめます。`isReadOnly()` が true の
-あいだは、文書の書き込みを呼びません。描いている途中の形、範囲選択、
-ドラッグは、インスタンスが持ちます。
+ストアが持つのは文書です。地物を列の形の行で持ち、ほかにレイヤーと
+その重なりの順、グループ、ファイル、メタデータを持ちます。インスタンスは、
+文書を `Store` のメソッドだけで書き、変更を購読し、書き込みを `transact`
+でまとめます。この端末の状態 (選択、モード、読み取り専用、隠している
+項目)、描いている途中の形、ドラッグは、インスタンスが持ちます。
 
-自前のストアは、いくつかの約束を守ります。ID を重ねないこと、
-レイヤーの `items` とグループの `layerId` を合わせておくこと、いちばん
-外側の取引ごとに 1 回通知すること、別の場所から受け取った文書を
-`reset: true` の 1 つの `DocumentChange` で届けること、書き込みが
-当てはまったかどうかを返すことです。約束のすべては
+自前のストアは、全部のメソッドを書くのでなく、上のように `createStore()`
+が返すストアを包んで作ってください。ID を重ねないこと、いちばん外側の
+トランザクションごとに 1 回通知すること、書き込みが当てはまったかどうかを
+返すことなどの約束を、組み込みのストアが守ります。約束のすべては
 [`Store`](../api/maplibre-gl-draw/store/interfaces/Store.md) と
 [`StoreView`](../api/maplibre-gl-draw/store/interfaces/StoreView.md) に
 書いてあります。
@@ -703,10 +701,14 @@ const draw = createDraw(map, { store });
 ## 変更に入っているもの
 
 core は変更の履歴を持ちません。リスナーが文書を追いかけたり、前の状態に
-戻したりするのに必要なものは、すべての `DocumentChange` に入っています。
+戻したりするのに必要なものは、`DocumentChange` と一緒に届きます。
 
-- どの更新にも変更前の `previous` のオブジェクトが付き、削除には削除した
-  オブジェクトが付きます
+- `features` は、作成、更新、削除、移動した地物を ID で示します。
+  レイヤーとグループの更新には変更前の `previous` のオブジェクトが付き、
+  削除には削除したオブジェクトが付きます
+- `draw.document.subscribe` で `previousValues` を頼むと、削除した物も
+  含めて、地物の変更前の値が届きます。`features.restore` に渡すと
+  元に戻ります
 - 1 つのトランザクションが 1 つの変更になるので、幾何演算、グループ化、
   複数の地物のドラッグは 1 つの手順として届きます。読み込みとほかの
   まとめての編集は、同じ `operationId` を持つ部分に分かれて届きます

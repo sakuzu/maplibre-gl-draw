@@ -10,7 +10,11 @@ follows semantic versioning.
 Any number of features selected: the inspector, the layer panel and the
 legend read what the features have in common from core instead of
 making every one of them, and a style is written into many features in
-parts. It needs a core that has `features.summarize`, and kata ^1.11.0.
+parts. These changes will be released as 2.0.0, for core 3.0.0.
+
+### Added in 2.0.0
+
+- `InspectorSelection`, the type of what a section gets.
 
 ### Changed in 2.0.0
 
@@ -78,10 +82,6 @@ parts. It needs a core that has `features.summarize`, and kata ^1.11.0.
   pressed and then C with Shift, A is kept, where C was before.
 - kata ^1.11.0, for the color picker that tells when a color is let go
   of.
-
-### Added in 2.0.0
-
-- `InspectorSelection`, the type of what a section gets.
 
 ### Fixed in 2.0.0
 
