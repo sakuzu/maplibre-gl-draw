@@ -115,7 +115,7 @@ function setup(drapeUsable: boolean, wideFallback = false) {
     drapeBreaks: [],
     drapeCuts: [],
     drapeCursors: [newDrapeCursor()],
-    drapeTileDraws: [{ wrap: 0, draw: {}, projection: {} }],
+    drapeTileDraws: [{ wrap: 0, elements: Uint32Array.of(0), draw: {}, projection: {} }],
     pendingQuads: [],
     copies: [copy],
     baseCopy: copy,
@@ -258,7 +258,12 @@ describe('the painting of the drape among the layers', () => {
       ],
       drapeCuts: [{ at: 1, entry: 'areas', cut: null }],
       drapeCursors: copies.map(newDrapeCursor),
-      drapeTileDraws: [0, 1, 2].map((wrap) => ({ wrap, draw: { wrap }, projection: {} })),
+      drapeTileDraws: [0, 1, 2].map((wrap) => ({
+        wrap,
+        elements: Uint32Array.of(0, 1, 2),
+        draw: { wrap },
+        projection: {},
+      })),
       pendingQuads: [{ at: 2, order: 2, feature: image }],
     } as unknown as FrameState;
     const { shaderInitializer } = deps.renderers;
@@ -315,6 +320,24 @@ describe('the painting of the drape among the layers', () => {
     renderSegment(deps, frame, 0);
     expect(log).toContain('0: 2-3');
     expect(log.some((each) => each.endsWith('!'))).toBe(false);
+  });
+
+  it('paints a section on the tiles with something of it, and the highlight on every tile', () => {
+    const { deps, frame, log } = cutFrame();
+    const [left, middle, right] = frame.drapeTileDraws;
+    const drapeTileDraws = [
+      { ...left, elements: Uint32Array.of(0) },
+      { ...middle, elements: Uint32Array.of(1) },
+      { ...right, elements: new Uint32Array(0) },
+    ];
+    renderSegment(deps, { ...frame, drapeTileDraws }, 0);
+    expect(log.filter((each) => each.includes(':'))).toEqual([
+      '0: 0-1',
+      '1: 1-2',
+      '0: 2-3!',
+      '1: 2-3!',
+      '2: 2-3!',
+    ]);
   });
 
   it('paints each tile once, before the layers over it, and leaves them in their state', () => {

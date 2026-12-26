@@ -171,6 +171,8 @@ interface DrapePlanTile {
   tile: RenderableTerrainTile;
   cellOffset: number;
   grid: number;
+  /** The elements of the tile, in the drawing order */
+  elements: Uint32Array;
   groundMeters: number;
 }
 
@@ -197,6 +199,8 @@ interface DrapePlan {
 export interface DrapeTileDrawEntry {
   /** The copy of the world the tile is of (0 for the main one) */
   readonly wrap: number;
+  /** The elements of the tile, in the drawing order: a section without any of them skips it */
+  readonly elements: Uint32Array;
   readonly draw: DrapeTileDraw;
   readonly projection: ProjectionData;
 }
@@ -623,6 +627,7 @@ export class DrapePlanner {
           });
           tileDraws.push({
             wrap: item.plan.tile.wrap ?? 0,
+            elements: item.plan.elements,
             draw: {
               tileID: item.plan.tile.tileID,
               terrain: item.terrain,
@@ -942,7 +947,13 @@ export class DrapePlanner {
       // The stitching per edge is not decided here. The step, the coordinate transform and the
       // spacing are derived at the same single moment as the DEM they are bundled with (right
       // before drawing)
-      planTiles.push({ tile, cellOffset: entry.cellOffset, grid: entry.grid, groundMeters });
+      planTiles.push({
+        tile,
+        cellOffset: entry.cellOffset,
+        grid: entry.grid,
+        elements: entry.bins.elements,
+        groundMeters,
+      });
     }
     const pack = this.tileStore.pack;
     const drapePlan = this.plan;

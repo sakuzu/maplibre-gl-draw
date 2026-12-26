@@ -99,7 +99,9 @@ vi.mock('../terrain/drape/bin-store.js', () => ({
       };
     }
     entryOf(tile: RenderableTerrainTile) {
-      return fake.indexed.has(tile.x) ? { cellOffset: 0, grid: 4 } : undefined;
+      return fake.indexed.has(tile.x)
+        ? { cellOffset: 0, grid: 4, bins: { elements: [] } }
+        : undefined;
     }
     get pack() {
       return fake.packId === null ? null : { id: fake.packId, markedCount: 0 };

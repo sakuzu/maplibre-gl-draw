@@ -26,6 +26,7 @@ import { startMotionProgram } from '../motion-extents/motion-programs.js';
 import type { DrawnShapes } from '../sketch/drawn-shapes.js';
 import type { FrameBoxes } from '../sketch/frame-boxes.js';
 import type { TerrainContext } from '../terrain/context.js';
+import { hasElementIn } from '../terrain/drape/binning.js';
 import type { DrapeMark } from '../terrain/drape/cuts.js';
 import {
   setDrapePaintedDatasets,
@@ -235,7 +236,9 @@ function drapePainterOf(
       // The highlight reads every element of a pixel, so it is asked for only when there is one
       const segment = { paintFrom, paintTo, emitSelection: closes && drape.hasSelection };
       const { sourceFactors } = drape;
-      for (const { draw, projection } of tiles) {
+      for (const { draw, projection, elements } of tiles) {
+        // A tile with nothing of the section is not drawn: every pixel of it would look for it
+        if (!segment.emitSelection && !hasElementIn(elements, paintFrom, paintTo)) continue;
         drape.renderer?.drawTile(
           draw,
           projection,

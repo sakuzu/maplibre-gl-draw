@@ -2332,7 +2332,8 @@ with its points on top costs what it did before.
 
 The runs of a cell are in draw order. A section finds its first run by a
 binary search and stops at the end of its range, so the runs of the other
-sections are not read. The selection highlight is overlaid once, by the last
+sections are not read. A tile with no element of the section is not drawn for
+it (`TileBins.elements`). The selection highlight is overlaid once, by the last
 section, which reads all the runs for it when something is selected. It is
 neither buried nor doubled.
 

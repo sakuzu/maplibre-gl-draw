@@ -269,6 +269,8 @@ export interface TileBins {
   readonly cells: Int32Array;
   /** (elementIndex, edgeStart, edgeCount, baseInside) per run */
   readonly runs: Float32Array;
+  /** The elements with a run in the tile, in the drawing order */
+  readonly elements: Uint32Array;
   /** (x0, y0, x1, y1) per edge. In-tile 0..1 coordinates */
   readonly edges: Float32Array;
   /**
@@ -288,6 +290,22 @@ export interface TileBins {
   readonly maxEdgesPerCell: number;
   /** The largest number of runs that went into one cell (diagnostic) */
   readonly maxRunsPerCell: number;
+}
+
+/**
+ * Whether a tile has an element of the range `[from, to)`
+ *
+ * @param elements The elements of the tile, rising (`TileBins.elements`)
+ */
+export function hasElementIn(elements: Uint32Array, from: number, to: number): boolean {
+  let low = 0;
+  let high = elements.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (elements[middle] < from) low = middle + 1;
+    else high = middle;
+  }
+  return low < elements.length && elements[low] < to;
 }
 
 /** The identity of a tile */
@@ -428,6 +446,7 @@ function emptyBins(grid: number, edgeEstimate: number, overflow: boolean): TileB
     grid,
     cells: new Int32Array(grid * grid * 2),
     runs: new Float32Array(0),
+    elements: new Uint32Array(0),
     edges: new Float32Array(0),
     edgeStarts: new Float32Array(0),
     overflow,
@@ -490,6 +509,7 @@ function assembleBins(
     target.push(elementIndex, inside, edgeListIndex);
   };
 
+  const present: number[] = [];
   for (let p = 0; p < picked.indices.length; p++) {
     const index = picked.indices[p];
     const element = elements[index];
@@ -538,6 +558,7 @@ function assembleBins(
       if (emitted.has(cell)) continue;
       pushRun(cell, index, 0, list);
     }
+    if (emitted.size > 0 || scratch.size > 0) present.push(index);
   }
 
   // Repacking (laid out in the order cell -> run -> edge)
@@ -585,6 +606,7 @@ function assembleBins(
     grid,
     cells,
     runs: new Float32Array(runs),
+    elements: new Uint32Array(present),
     edges: new Float32Array(edges),
     edgeStarts: new Float32Array(edgeStarts),
     overflow: false,
