@@ -17,7 +17,7 @@
  * Address parameters:
  *   - `n`: the number of features (default 1000; 1000, 10000 and 100000 are linked)
  *   - `run`: the time a scene may run once it is prepared (ms; the preparation still has the 20
- *     seconds). With `run=0`, an edit written in parts is stopped at its second part
+ *     seconds). With `run=0`, an edit written in parts is stopped before its first part
  *   - `terrain`: `1` puts hills made in the page under the features (`edit-terrain.ts`)
  *
  * On window:
@@ -234,6 +234,7 @@ async function runScene(scene: Scene): Promise<SceneResult> {
   const load = async (doc: DrawDocument): Promise<void> => {
     const result = await draw.document.load(doc);
     if (!result) throw new Error('the document is read-only');
+    if (result.stopped) throw new Error('the time ran out while the document was loaded');
   };
 
   const ctx: SceneContext = {

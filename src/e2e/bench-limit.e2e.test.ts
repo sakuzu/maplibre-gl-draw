@@ -31,7 +31,7 @@ const CONTENT_TYPES: Record<string, string> = {
 };
 
 /** The number of features of the page */
-const COUNT = 10_000;
+const COUNT = 3_000;
 
 /** The limit of a scene of the page, preparation included (ms) */
 const SCENE_LIMIT_MS = 20_000;
@@ -99,22 +99,11 @@ function run(name: string): Promise<SceneResult> {
   return page.evaluate((scene) => (window as unknown as BenchWindow).runEditBench(scene), name);
 }
 
-/**
- * Opens the document of the page with the scene `open`, so that the scene after it starts from
- * the document as made without loading it again in its preparation; it would be refused if the
- * scene before had left the page read-only
- */
-async function openDocument(): Promise<void> {
-  const result = await run('open');
-  expect(result.error ?? '').not.toMatch(/read-only/);
-}
-
 describe(`the editing benchmark with ${COUNT.toLocaleString('en')} features`, () => {
   for (const scene of SCENES) {
     it(`${scene} stops when its time runs out and gives its result`, {
       timeout: browserTimeout(120_000),
     }, async () => {
-      await openDocument();
       const started = Date.now();
       const result = await run(scene);
       const took = Date.now() - started;
@@ -123,10 +112,10 @@ describe(`the editing benchmark with ${COUNT.toLocaleString('en')} features`, ()
       expect(result.error).toMatch(/time ran out/);
       // The scene gave its result in about its time: an edit left writing would take minutes
       expect(took).toBeLessThan(SCENE_LIMIT_MS * 2);
-      // The edit had started: it gave the number of features it changed
+      // The edit was called, and gave the number of features it changed
       const detail = JSON.stringify({ took, result });
       expect(typeof result.notes.changed, detail).toBe('number');
-      // The edit was still writing when the time ran out, and was stopped
+      // It had features left to write when the time ran out, and was stopped
       expect(result.notes.changed as number, detail).toBeLessThan(COUNT);
       expect(result.notes, detail).toMatchObject({ stopped: 'yes' });
     });
@@ -135,6 +124,17 @@ describe(`the editing benchmark with ${COUNT.toLocaleString('en')} features`, ()
   it('the page is writable after the last of them', {
     timeout: browserTimeout(60_000),
   }, async () => {
-    await openDocument();
+    // Refused if the scene before had left the page read-only. The load is stopped in its turn
+    const result = await run('open');
+    expect(result.error).toMatch(/time ran out/);
+    expect(result.error).not.toMatch(/read-only/);
+  });
+
+  it('a scene after a load that was stopped starts from the whole document', {
+    timeout: browserTimeout(60_000),
+  }, async () => {
+    expect((await run('open')).completed).toBe(false);
+    // It selects every feature by its ID, and is refused when one of them is not there
+    expect((await run('translateAll')).error).toBe('the time ran out');
   });
 });

@@ -180,6 +180,8 @@ features, groups, files and layers without writing it.
 - The numbers of the automatic names start again from the largest of the
   document when a load, or a write to the Store, replaces it. They went on
   from the document before.
+- `draw.features.getMany` and `draw.rendered.getMany` read the features
+  many at a time, and are several times faster for thousands of IDs.
 
 ### Fixed in 3.0.0
 

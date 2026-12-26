@@ -239,6 +239,26 @@ function colorsAround(page: Page, lngLat: number[]): Promise<Array<[number, numb
   );
 }
 
+/**
+ * Waits until the browser has drawn the frames asked for so far. The software WebGL takes seconds
+ * for a frame of a heavy scene, and the frames of a page opening wait in a queue, so the first
+ * frame after them comes only once they are done: a pixel read back is not given before
+ */
+async function framesDrawn(page: Page): Promise<void> {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        const { map } = window as unknown as E2EWindow;
+        map.once('render', () => {
+          const gl = map.getCanvas().getContext('webgl2') as WebGL2RenderingContext;
+          gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+          resolve();
+        });
+        map.triggerRepaint();
+      }),
+  );
+}
+
 /** Whether a color is the white of the fill of a handle */
 function isWhite([r, g, b]: [number, number, number]): boolean {
   return r >= 250 && g >= 250 && b >= 250;
@@ -932,6 +952,15 @@ describe('the examples', () => {
         id,
       );
     expect((await stats('cells'))?.total).toBe(250_000);
+    // The cells are drawn, then hidden while the points and the legend are looked at: they take
+    // most of the time of a frame, three seconds of four
+    const showCells = (visible: boolean) =>
+      page.evaluate(
+        (shown) => (window as unknown as E2EWindow).draw.datasets.get('cells')?.setVisible(shown),
+        visible,
+      );
+    await framesDrawn(page);
+    await showCells(false);
     await expect
       .poll(async () => (await stats('points'))?.total ?? 0, { timeout: browserTimeout(10_000) })
       .toBeGreaterThan(0);
@@ -955,12 +984,14 @@ describe('the examples', () => {
         timeout: browserTimeout(5_000),
       })
       .toBe(true);
+    await framesDrawn(page);
     expect(await actionChecked(page, 'Thin the points')).toBe(false);
     await pressAction(page, 'Thin the points');
     expect(await actionChecked(page, 'Thin the points')).toBe(true);
     await expect
       .poll(async () => (await stats('points'))?.visible, { timeout: browserTimeout(5_000) })
       .toBe(thinned?.visible);
+    await framesDrawn(page);
     // It opens on Positron, which the style of the address stands in for
     expect(
       (
@@ -1053,6 +1084,8 @@ describe('the examples', () => {
       }
       throw new Error('No building of four corners');
     });
+    // Behind the building clicked again
+    await showCells(true);
     await settle(page);
     const clicked = await recordDatasetClick(page);
     await click(page, await pageOf(page, target));

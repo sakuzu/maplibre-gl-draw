@@ -1176,7 +1176,8 @@ export const SCENES: readonly Scene[] = [
     },
     async run(ctx, document) {
       const result = await ctx.inputAsync(() => ctx.draw.document.load(document));
-      ctx.markOpened();
+      // A load stopped at the end of the time leaves a part of the document: not open as made
+      if (result && !result.stopped) ctx.markOpened();
       ctx.note('features', result?.featureIds.count() ?? 0);
       await ctx.settle();
     },

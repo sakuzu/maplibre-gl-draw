@@ -75,9 +75,11 @@ function wholeBox(instance: Instance): Box {
 /** The box of the points as they are drawn */
 function drawnBox(instance: Instance, ids: readonly string[]): Box {
   const box: Box = [Infinity, Infinity, -Infinity, -Infinity];
-  for (const id of ids) {
-    const geometry = instance.draw.rendered.get(id)?.geometry as GeoJSON.Point | undefined;
-    if (!geometry) throw new Error(`${id} is not drawn`);
+  // Read many at a time: every feature is read again after each part of a write
+  const drawn = instance.draw.rendered.getMany(ids);
+  for (let i = 0; i < ids.length; i++) {
+    const geometry = drawn[i]?.geometry as GeoJSON.Point | undefined;
+    if (!geometry) throw new Error(`${ids[i]} is not drawn`);
     const [x, y] = geometry.coordinates;
     box[0] = Math.min(box[0], x);
     box[1] = Math.min(box[1], y);
