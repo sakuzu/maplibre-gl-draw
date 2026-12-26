@@ -65,8 +65,19 @@ function roughElevation(x: number, y: number): number {
   return 500 + hills + (random - Math.floor(random) - 0.5);
 }
 
+/**
+ * The elevation of the stepped terrain in meters
+ *
+ * Flat ground in terraces about 90 m wide, with banks of 4 m between them that rise and fall in
+ * turn, each a pixel of the deepest tiles wide.
+ */
+function steppedElevation(x: number, y: number): number {
+  const terrace = Math.floor((x + 2 * y) / 80);
+  return 500 + 4 * (((terrace % 2) + 2) % 2);
+}
+
 /** The surfaces the elevation tiles are of */
-type Surface = 'peak' | 'flat' | 'rough';
+type Surface = 'peak' | 'flat' | 'rough' | 'stepped';
 
 /** The longitude and latitude of a point of a tile (fractions of the tile) */
 function tilePointToLngLat(z: number, x: number, y: number, fx: number, fy: number): number[] {
@@ -80,15 +91,16 @@ function tilePointToLngLat(z: number, x: number, y: number, fx: number, fy: numb
 /**
  * One elevation tile as a terrarium PNG
  *
- * @param surface The peak, the flat terrain (0 m everywhere) or the rough one
+ * @param surface The peak, the flat terrain (0 m everywhere), the rough one or the stepped one
  */
 async function renderTile(z: number, x: number, y: number, surface: Surface): Promise<ArrayBuffer> {
   const size = DEM_TILE_SIZE;
   const elevationAt = (i: number, j: number): number => {
     if (surface === 'flat') return 0;
-    if (surface === 'rough') {
+    if (surface === 'rough' || surface === 'stepped') {
       const scale = 2 ** (ROUGH_DEM_MAX_ZOOM - z);
-      return roughElevation((x * size + i + 0.5) * scale, (y * size + j + 0.5) * scale);
+      const heightOf = surface === 'rough' ? roughElevation : steppedElevation;
+      return heightOf((x * size + i + 0.5) * scale, (y * size + j + 0.5) * scale);
     }
     const [lng, lat] = tilePointToLngLat(z, x, y, (i + 0.5) / size, (j + 0.5) / size);
     return testElevation(lng, lat);
@@ -116,7 +128,7 @@ async function renderTile(z: number, x: number, y: number, surface: Surface): Pr
 /** Registers the protocol of the elevation tiles (once per page) */
 export function installTestDem(maplibregl: typeof MapLibre): void {
   maplibregl.addProtocol(PROTOCOL, async (params) => {
-    const match = /^e2e-dem:\/\/(?:(flat|rough)\/)?(\d+)\/(\d+)\/(\d+)$/.exec(params.url);
+    const match = /^e2e-dem:\/\/(?:(flat|rough|stepped)\/)?(\d+)\/(\d+)\/(\d+)$/.exec(params.url);
     if (!match) throw new Error(`unexpected elevation tile ${params.url}`);
     const [z, x, y] = match.slice(2).map(Number);
     return { data: await renderTile(z, x, y, (match[1] as Surface | undefined) ?? 'peak') };
@@ -135,6 +147,8 @@ export interface TestTerrainOptions {
    * at a high zoom
    */
   rough?: boolean;
+  /** Flat terraces with banks between them, read from tiles as deep as zoom 16 */
+  stepped?: boolean;
 }
 
 /**
@@ -147,12 +161,18 @@ export async function addTestTerrain(
   exaggeration: number,
   options: TestTerrainOptions = {},
 ): Promise<void> {
-  const surface = options.flat ? 'flat/' : options.rough ? 'rough/' : '';
+  const surface = options.flat
+    ? 'flat/'
+    : options.rough
+      ? 'rough/'
+      : options.stepped
+        ? 'stepped/'
+        : '';
   map.addSource(TEST_DEM_SOURCE, {
     type: 'raster-dem',
     tiles: [`${PROTOCOL}://${surface}{z}/{x}/{y}`],
     tileSize: DEM_TILE_SIZE,
-    maxzoom: options.rough ? ROUGH_DEM_MAX_ZOOM : DEM_MAX_ZOOM,
+    maxzoom: options.rough || options.stepped ? ROUGH_DEM_MAX_ZOOM : DEM_MAX_ZOOM,
     encoding: 'terrarium',
   });
   map.setTerrain({ source: TEST_DEM_SOURCE, exaggeration });

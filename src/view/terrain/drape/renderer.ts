@@ -15,7 +15,7 @@
  * our own triangles to disagree with the terrain). No lift (depth bias) is needed
  * either, so the "silhouette show-through" in which the fill on the far side of a
  * ridge shows through does not exist in principle. The line width can also be kept
- * constant in screen pixels (the inverse Jacobian maps a distance in tile-local
+ * constant in screen pixels (a Jacobian maps a distance in tile-local
  * coordinates to a screen distance).
  *
  * The limits and the degradation follow the upper limits of binning.ts. Only when
@@ -199,9 +199,17 @@ export const DRAPE_LIFT_RATIO = 1 / 2_500;
  * The width of a line is measured on the screen, so it follows the slope of the ground. Taken
  * from the triangle under the pixel, the slope jumps from triangle to triangle, and on a ground
  * with fine relief the edges of a line come out torn. Over a few cells the fine relief evens out,
- * while a hillside is still followed.
+ * and a slope wider than that is still followed.
  */
 const DRAPE_SLOPE_CELLS = 4;
+
+/**
+ * How large the slope around a pixel makes the ground on the screen, relative to the triangle under
+ * the pixel, where that slope is given up for the one of the triangle: wholly at the first, not at
+ * all from the second on, and in part between them
+ */
+const DRAPE_SLOPE_LOST = 0.3;
+const DRAPE_SLOPE_KEPT = 0.7;
 
 const VERTEX_SOURCE = (prelude: string, define: string): string => `#version 300 es
 ${prelude}
@@ -387,6 +395,20 @@ void main() {
     mat2 jacobian = mat2(
         (v_clip_du.xy - ndc * v_clip_du.z) * pixelsPerClip,
         (v_clip_dv.xy - ndc * v_clip_dv.z) * pixelsPerClip);
+
+    // At a step of the ground (a bank, a terrace) the slope around the pixel is not that of the
+    // ground under it, and may be close to edge on where the ground is plainly seen: everything on
+    // the ground would then be near the line. Where the ground seen is much larger than that
+    // slope makes it, the triangle under the pixel is taken instead
+    vec2 dpdx = dFdx(p);
+    vec2 dpdy = dFdy(p);
+    float det = dpdx.x * dpdy.y - dpdy.x * dpdx.y;
+    if (abs(det) > 1e-24) {
+        float shrunk = abs(det * (jacobian[0].x * jacobian[1].y - jacobian[1].x * jacobian[0].y));
+        float own = 1.0 - smoothstep(${DRAPE_SLOPE_LOST}, ${DRAPE_SLOPE_KEPT}, shrunk);
+        mat2 inverse = mat2(dpdy.y, -dpdx.y, -dpdy.x, dpdx.x) / det;
+        jacobian = jacobian * (1.0 - own) + inverse * own;
+    }
 
     ivec2 cell = ivec2(clamp(floor(p * u_cells), vec2(0.0), vec2(u_cells - 1.0)));
     int cellIndex = u_cell_base + cell.y * int(u_cells) + cell.x;

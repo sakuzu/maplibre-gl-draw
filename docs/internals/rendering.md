@@ -2197,7 +2197,9 @@ pixel is inside a polygon or how far it is from a line.
   slope of the ground over a few cells of the mesh around each vertex
   (`DRAPE_SLOPE_CELLS`), interpolated between the vertices. The derivatives
   of the tile coordinates are those of one triangle, and on a ground with
-  fine relief they tore the edges of a line
+  fine relief they tore the edges of a line. They are taken only where the
+  slope around the pixel makes the ground much smaller on the screen than it
+  is seen (beside a bank or the edge of a terrace)
 - Edges are binned into cells within each tile on the CPU and passed as a
   float texture (`drape/binning.ts`). A tile over
   `DRAPE_MAX_EDGES_PER_TILE` (120,000) edges is degraded without being

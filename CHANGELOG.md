@@ -357,9 +357,9 @@ application and an extension of 2.x change.
 - Over terrain, polygons and lines hidden with `draw.hidden` no longer
   stay painted on the ground, and polygons, lines and images shown again no
   longer stay missing, until the document changes or the map is zoomed.
-- Over terrain, at a high zoom with the map tilted, the outline of a polygon
-  and a line have smooth edges. They were torn into small bites where the
-  ground has fine relief
+- Over terrain with the map tilted, the outline of a polygon and a line have
+  smooth edges. They were torn into small bites where the ground has fine
+  relief, most of all at a high zoom, and left specks beside them
   ([#5](https://github.com/sakuzu/maplibre-gl-draw/issues/5)).
 - Over terrain, a dataset removed and added again under the same ID shows its
   new contents. The polygons and lines of the one before stayed painted on
