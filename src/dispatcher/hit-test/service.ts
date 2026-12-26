@@ -59,6 +59,14 @@ export type UnprojectFunction = (point: ScreenPoint) => { lng: number; lat: numb
  */
 export interface AnchorScreenProjector {
   project(coord: Coordinate): ScreenPoint | null;
+
+  /**
+   * Whether a coordinate lies on the far side of the globe, where nothing of it is drawn although
+   * `project` puts it on the disc (absent: no coordinate does)
+   *
+   * It costs far more than `project`, so it is asked only of what is within reach of the click.
+   */
+  isBeyondHorizon?(coord: Coordinate): boolean;
 }
 
 /**
@@ -617,6 +625,8 @@ export class HitTestServiceImpl implements HitTestService {
     const position: Coordinate = [0, 0];
 
     for (let k = 0; k < points.types.length; k++) {
+      const type = points.types[k];
+      const widestPx = tolerancePx + this.candidateReachPx(type) + markerReachPx;
       let nearest = Number.POSITIVE_INFINITY;
       for (let p = points.starts[k]; p < points.starts[k + 1]; p++) {
         position[0] = points.coordinates[p * 2];
@@ -630,10 +640,10 @@ export class HitTestServiceImpl implements HitTestService {
         if (!point) continue;
         usable = true;
         const distance = Math.hypot(point.x - screenPoint.x, point.y - screenPoint.y);
-        if (distance < nearest) nearest = distance;
+        if (!(distance <= widestPx && distance < nearest)) continue;
+        if (!projector.isBeyondHorizon?.(position)) nearest = distance;
       }
-      const type = points.types[k];
-      if (!(nearest <= tolerancePx + this.candidateReachPx(type) + markerReachPx)) continue;
+      if (nearest === Number.POSITIVE_INFINITY) continue;
 
       const feature = this.featureOf(points.idOf(k));
       if (!feature) continue;
@@ -687,7 +697,8 @@ export class HitTestServiceImpl implements HitTestService {
         if (!point) continue;
         usable = true;
         const distance = Math.hypot(point.x - screenPoint.x, point.y - screenPoint.y);
-        if (distance < nearest) nearest = distance;
+        if (!(distance <= reachPx && distance < nearest)) continue;
+        if (!projector.isBeyondHorizon?.(coord)) nearest = distance;
       }
 
       if (nearest <= reachPx) {

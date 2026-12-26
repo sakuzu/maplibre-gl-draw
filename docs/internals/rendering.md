@@ -336,7 +336,8 @@ that the two passes put a vertex on the same place, bit for bit:
 When the whole world is in view and on the globe, a chunk is drawn once
 (`ViewRange.mode` is `once`). Its parts may be packed on different turns, and
 the shader takes the turn of each back, so that every row is drawn at its
-stored longitudes.
+stored longitudes. While the globe turns into the flat map (between zoom 11
+and 12), it is drawn in copies as the flat map is.
 
 ## renderLayers
 

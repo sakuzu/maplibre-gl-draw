@@ -109,6 +109,29 @@ describe('screen space hit testing of symbols', () => {
     expect(service.hitTestAll({ x: 100, y: 0 }, unproject)).toEqual([]);
   });
 
+  it('does not hit a point on the far side of the globe, asking only of those within reach', () => {
+    const beyond = point('beyond', [170, 0]);
+    const seen = point('seen', [11, 0]);
+    const elsewhere = point('elsewhere', [40, 0]);
+    load([beyond, seen, elsewhere]);
+    const asked: number[] = [];
+    const service = new HitTestServiceImpl(store, spatialIndex, {
+      anchorScreen: {
+        project: ([lng]) => ({ x: lng === 40 ? 600 : 101, y: 0 }),
+        isBeyondHorizon: ([lng]) => {
+          asked.push(lng);
+          return lng === 170;
+        },
+      },
+    });
+
+    const all = service.hitTestAll({ x: 100, y: 0 }, unproject);
+    expect(all.map((r) => r.feature.id)).toEqual(['seen']);
+    const given = service.hitTestFeatures({ x: 100, y: 0 }, unproject, [beyond, seen, elsewhere]);
+    expect(given.map((r) => r.feature.id)).toEqual(['seen']);
+    expect(asked).not.toContain(40);
+  });
+
   it('falls back when the anchor projection is unusable (no terrain, zero regression)', () => {
     const target = point('on-ground', [10, 0]);
     load([target]);

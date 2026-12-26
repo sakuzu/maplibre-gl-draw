@@ -53,6 +53,7 @@ import type { Map as MapLibreMap, ProjectionData } from 'maplibre-gl';
 import type { AnchorProjector, ScreenPoint } from '../../shared/math/index.js';
 import { nearestLongitude } from '../../shared/math/longitude.js';
 import { lngLatToMercator, type OffsetUniforms } from '../shaders/helpers.js';
+import { ONLY_GLOBE_TRANSITION } from '../viewport.js';
 import { type AnchorGlobe, INACTIVE_ANCHOR_FRAME, type TerrainContext } from './context.js';
 import { getRenderableTerrainTiles, type TerrainLike } from './detect.js';
 import { groundElevationMeters, type TerrainElevationQuery } from './ground.js';
@@ -65,9 +66,6 @@ import { UPSTREAM_EARTH_RADIUS_METERS } from './upstream-terrain.js';
  * u_use_offset_mode at `zoom >= 12`).
  */
 const OFFSET_MODE_MIN_ZOOM = 12;
-
-/** The transition above which MapLibre's shader draws the globe alone */
-const ONLY_GLOBE_TRANSITION = 0.999;
 
 /**
  * Returns a number that changes whenever the elevations {@link anchorElevationMeters} returns

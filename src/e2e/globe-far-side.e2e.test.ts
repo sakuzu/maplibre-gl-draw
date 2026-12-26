@@ -29,6 +29,14 @@ import {
 /** On the far side of a globe seen from [0, 20], and inside its disc when projected */
 const POINT: [number, number] = [170, 10];
 
+interface TerrainWindow extends E2EWindow {
+  e2e: {
+    terrain: {
+      addTestTerrain(map: import('maplibre-gl').Map, exaggeration: number): Promise<void>;
+    };
+  };
+}
+
 let browser: Browser;
 let bundle: Bundle;
 
@@ -41,8 +49,14 @@ afterAll(async () => {
 });
 
 /** Opens a globe seen from a longitude, with one point, selected or not */
-async function openGlobe(lng: number, selected: boolean): Promise<Page> {
+async function openGlobe(lng: number, selected: boolean, terrain = false): Promise<Page> {
   const page = await openMapPage(browser, bundle, { center: [lng, 20], zoom: 1.2 });
+  if (terrain) {
+    await page.evaluate(async () => {
+      const { map, e2e } = window as unknown as TerrainWindow;
+      await e2e.terrain.addTestTerrain(map, 1);
+    });
+  }
   await page.evaluate(
     ([coordinates, select]) => {
       const { map, draw } = window as unknown as E2EWindow;
@@ -83,6 +97,16 @@ describe('a point on the far side of the globe', () => {
     const page = await openGlobe(0, false);
     await click(page, await pageOf(page, POINT));
     expect(await selectedIds(page)).toEqual([]);
+    await page.close();
+  });
+
+  it('is not selected or moved with terrain either, where points are hit on the screen', {
+    timeout: browserTimeout(60_000),
+  }, async () => {
+    const page = await openGlobe(0, false, true);
+    await click(page, await pageOf(page, POINT));
+    expect(await selectedIds(page)).toEqual([]);
+    expect(await dragPoint(page)).toEqual(POINT);
     await page.close();
   });
 

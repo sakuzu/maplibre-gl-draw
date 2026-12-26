@@ -245,7 +245,9 @@ float dem_elevation_meters(vec2 mercatorOffset) {
  * The uniforms for globe mode (defined in MapLibre's prelude):
  * - u_projection_tile_mercator_coords: the Mercator coordinates of the tile
  * - u_projection_clipping_plane: the clipping plane
- * - u_projection_fallback_matrix: the fallback matrix
+ * - u_projection_fallback_matrix: the fallback matrix. `ProjectionUniformManager` scales it so that
+ *   the elevation of projectTileWithElevation() is in meters on a globe, in the transition too (on
+ *   the flat map it is in Mercator units). The functions below give it as each takes it
  */
 export const OFFSET_MODE_GLSL =
   `

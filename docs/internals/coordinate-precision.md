@@ -120,8 +120,7 @@ vec4 project_position_to_clipspace_from_offset(
     // Globe mode: maplibre's projection
     if (u_projection_transition > 0.0) {
         vec2 mercator = lngLatToMercator(shifted + u_center_lnglat);
-        return projectTileWithElevation(mercator,
-                                        terrain_elevation_at(mercator));
+        return project_on_globe(mercator);
     }
     // High zoom: the offset path
     if (u_use_offset_mode > 0.5) {
@@ -133,6 +132,8 @@ vec4 project_position_to_clipspace_from_offset(
 }
 ```
 
+`project_on_globe` calls `projectTileWithElevation` with the elevation in
+meters, which a globe takes; the flat map takes Mercator units.
 `projectTileWithElevation` at elevation 0 gives the same result as
 maplibre's `projectTile()`. `ProjectionUniformManager`
 (`src/view/shaders/projection.ts`) writes `u_use_offset_mode` as 1 at
@@ -273,7 +274,9 @@ maplibre's globe projection is supported with the same data.
 - The globe uniforms (`u_projection_tile_mercator_coords`,
   `u_projection_clipping_plane`, `u_projection_transition`,
   `u_projection_fallback_matrix`) come from maplibre's prelude and are set
-  directly from `ProjectionData`
+  from `ProjectionData`. With terrain, the column of the fallback matrix
+  that takes the elevation is scaled, so that it takes meters as the globe
+  does
 - The data is the same, but the edges are cut finer on the globe: two
   projected vertices would be joined by a chord through the sphere, so an
   edge is cut along the Mercator plane before it is projected, as maplibre

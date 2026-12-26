@@ -307,7 +307,13 @@ application and an extension of 2.x change.
   ground, and grabbed there. They were drawn at the height of the sea, and
   the handles and the vertices could not be grabbed.
   `TerrainAnchors.project` gives the point on the screen there too, where
-  it gave a wrong one.
+  it gave a wrong one. A shader of your own that calls
+  `projectTileWithElevation` with `ProjectionUniformManager` gives the
+  elevation in meters on a globe, as maplibre's prelude takes it; the
+  functions of `OFFSET_MODE_GLSL` do so.
+- On a globe between zoom 11 and 12, where the globe turns into the flat
+  map, the features on the other side of the antimeridian are drawn. They
+  were missing.
 - Over terrain, with many points selected, moving the pointer no longer
   holds the page (about 80 milliseconds a move with 1,024 points).
 - Of several features selected, what is grabbed is the frame drawn around

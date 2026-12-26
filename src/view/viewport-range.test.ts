@@ -203,14 +203,20 @@ describe('frameRangeOf', () => {
     expect(frameRangeOf(null, CENTER, 1, GLOBE)).toEqual(whole);
   });
 
-  it('is drawn once over the box of the globe, on the way to the globe as well', () => {
-    for (const transition of [0.01, 0.5, 1]) {
-      expect(frameRangeOf(span(170, 190), CENTER, transition, GLOBE)).toEqual({
-        ...span(170, 190),
-        center: CENTER,
-        mode: 'once',
-        box: GLOBE,
-      });
+  it('is drawn once over the box of the globe', () => {
+    expect(frameRangeOf(span(170, 190), CENTER, 1, GLOBE)).toEqual({
+      ...span(170, 190),
+      center: CENTER,
+      mode: 'once',
+      box: GLOBE,
+    });
+  });
+
+  it('has the copies of the flat map while the globe is mixed with it', () => {
+    const flat = frameRangeOf(span(170, 190), CENTER, 0, GLOBE);
+    expect(flat.mode).toBe('copies');
+    for (const transition of [0.01, 0.5, 0.999]) {
+      expect(frameRangeOf(span(170, 190), CENTER, transition, GLOBE)).toEqual(flat);
     }
   });
 

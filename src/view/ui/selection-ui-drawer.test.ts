@@ -188,6 +188,40 @@ describe('the auxiliary handles of the extensions', () => {
     expect(auxiliary).toEqual([[[12, 3]]]);
   });
 
+  it('draws none for a point on the far side of the globe', () => {
+    const at: Coordinate = [170, 10];
+    const pin: Feature = {
+      ...square('pin', 0, 0),
+      type: 'Point',
+      geometry: { type: 'Point', coordinates: at },
+    };
+    const box = { topLeft: at, topRight: at, bottomRight: at, bottomLeft: at, center: at };
+    const draw = (seen: Coordinate) => {
+      const map = {
+        ...auxDeps.map,
+        getProjection: () => ({ type: 'globe' }),
+        project: () => ({ x: 0, y: 0 }),
+        unproject: () => ({ lng: seen[0], lat: seen[1] }),
+      } as unknown as MapLibreMap;
+      const selectionUIRenderer = {
+        ...auxDeps.selectionUIRenderer,
+        computeCombinedFeatureBoundingBox: () => box,
+        computeFeatureBoundingBox: () => box,
+      } as unknown as SelectionUIDrawerDeps['selectionUIRenderer'];
+      renderSelectionUI(
+        [pin],
+        ZOOM,
+        PROJECTION_DATA,
+        { ...auxDeps, map, selectionUIRenderer },
+        null,
+      );
+    };
+    draw([10, 10]);
+    expect(auxiliary).toEqual([]);
+    draw(at);
+    expect(auxiliary).toHaveLength(1);
+  });
+
   it('hides them while another operation runs and while the selection is locked', () => {
     const feature = store.getFeature('f2') as Feature;
     renderSelectionUI([feature], ZOOM, PROJECTION_DATA, auxDeps, { operation: 'move' });

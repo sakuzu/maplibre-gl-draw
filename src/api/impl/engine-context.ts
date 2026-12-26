@@ -30,7 +30,7 @@ import { DEFAULT_TOPOLOGY_CONFIG, mergeTopologyConfig } from '../../shared/confi
 import type { TraceConfig, TraceOptions } from '../../shared/config/trace.js';
 import { DEFAULT_TRACE_CONFIG, mergeTraceConfig } from '../../shared/config/trace.js';
 import { sampleOf } from '../../shared/feature-sample.js';
-import type { AnchorProjector } from '../../shared/math/index.js';
+import { type AnchorProjector, createCoordinateTransform } from '../../shared/math/index.js';
 import { createFieldsReader, type FieldsResolver } from '../../shared/transform-fields.js';
 import { deepFreeze } from '../../shared/utils/deep-freeze.js';
 import type { EventEmitter } from '../../shared/utils/event-emitter.js';
@@ -391,6 +391,7 @@ export function createContext(
     drawn: drawnIndex,
     anchorScreen: {
       project: (coord) => anchorProjector.project(coord[0], coord[1]),
+      isBeyondHorizon: createCoordinateTransform(map, anchorProjector).isBeyondHorizon,
     },
     // On the globe the edges are tested along the path they are drawn along
     drawnShape: createGlobeShapeResolver(map),

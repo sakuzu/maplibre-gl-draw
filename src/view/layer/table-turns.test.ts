@@ -633,7 +633,7 @@ describe('the rows moved by a set', () => {
 });
 
 describe('a frame drawn once', () => {
-  /** A render input of the globe, or on the way to it */
+  /** A render input of the globe (1), or on the way to it (below 1) */
   function globeInput(projectionTransition: number): CustomRenderMethodInput {
     const input = renderInput();
     const data = { ...input.defaultProjectionData, projectionTransition };
@@ -683,7 +683,7 @@ describe('a frame drawn once', () => {
     expect(builtIn(instance)).toBe(0);
   });
 
-  it('draws it once on the globe, and on the way to it, not built again between them', () => {
+  it('draws it once on the globe, and in two copies on the way to it, not built again between them', () => {
     const scene = sceneOf(
       LNGS.map((lng) => point(lng)),
       ACROSS,
@@ -699,10 +699,13 @@ describe('a frame drawn once', () => {
     settle(instance, () => instance.map.render(globeInput(0.5)));
     const { stats } = internalsOf(instance);
     const { chunksBuilt } = stats;
-    const half = expectOnce(scene, globeInput(0.5), LNGS);
-    expect(new Set(half.turns).size).toBe(2);
+    // The flat map mixed in has copies of the world (the globe alone has none)
+    const half = drawsOf(instance, globeInput(0.5));
+    expect(half).toHaveLength(2);
+    expect(half.map(({ pass }) => pass.mode)).toEqual(['copies', 'copies']);
     const whole = expectOnce(scene, globeInput(1), LNGS);
-    expect(whole.gpu).toBe(half.gpu);
+    expect(new Set(whole.turns).size).toBe(2);
+    expect(half.map(({ gpu }) => gpu)).toEqual([whole.gpu, whole.gpu]);
     expect(stats.chunksBuilt).toBe(chunksBuilt);
   });
 });

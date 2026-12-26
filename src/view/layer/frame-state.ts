@@ -58,7 +58,13 @@ import {
   type SelectionDocument,
 } from '../ui/helper.js';
 import type { SelectionExtensionRegistry } from '../ui/selection-ui/index.js';
-import { featureInRanges, frameRangeOf, type ViewportFilter, type ViewRange } from '../viewport.js';
+import {
+  featureInRanges,
+  frameRangeOf,
+  ONLY_GLOBE_TRANSITION,
+  type ViewportFilter,
+  type ViewRange,
+} from '../viewport.js';
 import { applyDrawBlendState } from './blend.js';
 import type { DisplayListCache } from './display-list.js';
 import {
@@ -763,8 +769,8 @@ function narrowingFilterOf(renderers: Renderers | null): ViewportFilter | undefi
  * One copy (the base one, unchanged) unless the view crosses the antimeridian. Across it,
  * each copy gets its range of the view, the features of that range, the virtual camera
  * (center and matrix moved by the copy's shift, computed in 64 bits) and the DEM atlas in the
- * frame of that camera. The globe draws with maplibre's projectTile, which has no seam, so it
- * keeps one copy.
+ * frame of that camera. The globe has no seam, so it keeps one copy; while it turns into the
+ * flat map, the flat map mixed in is moved for each copy, and the globe stays as it is.
  */
 export function planCopies(
   baseCopy: CopyPass,
@@ -781,7 +787,7 @@ export function planCopies(
   },
 ): CopyPass[] {
   const filter = narrowingFilterOf(options.renderers);
-  if (!filter || options.transition > 0) {
+  if (!filter || options.transition > ONLY_GLOBE_TRANSITION) {
     return [baseCopy];
   }
   const viewCopies = filter.getCopies();
@@ -818,15 +824,21 @@ export function planCopies(
     }
 
     // The virtual camera of this copy
-    const matrix = translateMatrixByLongitude(options.mainMatrixArray, shift);
+    const isMixed = options.transition > 0;
+    const moved = isMixed
+      ? Array.from(baseCopy.projectionData.fallbackMatrix)
+      : options.mainMatrixArray;
+    const flatMatrix = translateMatrixByLongitude(moved, shift);
+    const matrix = isMixed ? options.mainMatrixArray : flatMatrix;
     const center: [number, number] = [options.center[0] - shift, options.center[1]];
     // The same array type as the matrix maplibre hands over (it is uploaded as it is)
-    const baseMatrix = baseCopy.projectionData.mainMatrix as unknown;
+    const name = isMixed ? 'fallbackMatrix' : 'mainMatrix';
+    const baseMatrix = baseCopy.projectionData[name] as unknown;
     const projectionData = {
       ...baseCopy.projectionData,
-      mainMatrix: (baseMatrix instanceof Float32Array
-        ? new Float32Array(matrix)
-        : new Float64Array(matrix)) as unknown as CopyPass['projectionData']['mainMatrix'],
+      [name]: (baseMatrix instanceof Float32Array
+        ? new Float32Array(flatMatrix)
+        : new Float64Array(flatMatrix)) as unknown as CopyPass['projectionData']['mainMatrix'],
     };
     const base = baseCopy.terrainState;
     const terrainState: TerrainRenderState = base.active

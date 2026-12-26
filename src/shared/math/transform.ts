@@ -193,8 +193,11 @@ export function createCoordinateTransform(
     },
     isBeyondHorizon: (coord) => {
       if (!isGlobeProjection(map)) return false;
+      const point = project(coord);
+      // The pole of a globe zoomed in until it is flat: it has no place on the screen
+      if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return true;
       // What is seen where the coordinate is projected is the near side
-      const seen = unproject(project(coord));
+      const seen = unproject(point);
       return haversineDistanceMeters(coord, [seen.lng, seen.lat]) > BEYOND_HORIZON_METERS;
     },
   };

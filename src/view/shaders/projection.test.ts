@@ -157,3 +157,36 @@ describe('the terrain of the draw instance', () => {
     expect(lastValue('u_terrain_on')).toBe(0);
   });
 });
+
+describe('the flat map a globe is mixed with', () => {
+  it('takes the elevation in meters, and leaves the matrix of maplibre as it is', () => {
+    const context = new TerrainContext();
+    const matrices: number[][] = [];
+    const { gl } = createMockGL();
+    gl.uniformMatrix4fv = ((loc: { name: string }, _t: boolean, values: Iterable<number>) => {
+      if (loc.name === 'u_projection_fallback_matrix') matrices.push(Array.from(values));
+    }) as unknown as WebGL2RenderingContext['uniformMatrix4fv'];
+    const fallbackMatrix = Array.from({ length: 16 }, (_, i) => i + 1);
+    const projection = {
+      mainMatrix: new Float32Array(16),
+      fallbackMatrix,
+      projectionTransition: 0.5,
+    } as unknown as ProjectionData;
+    const scaled = (scale: number) =>
+      fallbackMatrix.map((value, i) => (i >= 8 && i < 12 ? value * scale : value));
+    const manager = new ProjectionUniformManager(gl).useTerrainState(context);
+    manager.getLocations({} as WebGLProgram);
+    beginRenderFrame();
+    try {
+      manager.setUniforms(projection, 11, null);
+      // The terrain comes within a frame, with the same projection data
+      setTerrainRenderState(context, { ...ACTIVE_TERRAIN, elevationScale: 0.5 });
+      manager.setUniforms(projection, 11, null);
+      manager.setUniforms(projection, 11, null);
+    } finally {
+      releaseTerrainContext(context);
+    }
+    expect(matrices).toEqual([scaled(1), scaled(0.5)]);
+    expect(fallbackMatrix).toEqual(Array.from({ length: 16 }, (_, i) => i + 1));
+  });
+});

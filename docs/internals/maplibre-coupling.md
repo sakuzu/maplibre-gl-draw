@@ -759,8 +759,9 @@ Each item has the same five parts.
   world copies they cover (`splitLongitudeCopies`), relying on the wrapped
   centre lying inside the unwrapped bounds. Rendering draws each copy
   through a virtual camera built from `defaultProjectionData` (`planCopies`
-  in `src/view/layer/frame-state.ts`) and keeps a single copy while
-  `projectionTransition` is above 0 (the globe has no seam). The DEM atlas
+  in `src/view/layer/frame-state.ts`) and keeps a single copy on the globe
+  (`projectionTransition` above 0.999), which has no seam. Below that the
+  flat map is mixed in, and a copy moves `fallbackMatrix` alone. The DEM atlas
   (`src/view/terrain/dem-atlas.ts`) places each terrain tile on the world
   copy nearest the centre, and `visibleTessellationRect` in
   `src/view/layer/terrain-resolver.ts` intersects it with the unwrapped
@@ -988,7 +989,8 @@ Each item has the same five parts.
   on every vertex, so the far side clips them whole; the combined frame of a
   multiple selection is a box on the map and is clipped like any line.
   Nothing of a frame is made from `map.project` on the CPU. The box a
-  selected point is grabbed by is made from it, so
+  selected point is grabbed by is made from it, or with terrain from the
+  anchor projection, which puts such a position on the near face as well, so
   `CoordinateTransform.isBeyondHorizon` (`src/shared/math/transform.ts`)
   tells a position the near face covers: `map.unproject` gives another
   place, more than 200 km away, where `map.project` puts it. Such a point

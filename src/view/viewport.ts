@@ -302,13 +302,20 @@ export function onceRangeOf(box: BoundingBox, center: number): ViewRange {
 }
 
 /**
+ * The transition above which maplibre draws the globe alone (`interpolateProjection` of its vertex
+ * prelude). Below it the flat map is mixed in, which has copies of the world as it has alone.
+ */
+export const ONLY_GLOBE_TRANSITION = 0.999;
+
+/**
  * The range of a frame
  *
  * @param span What the view shows (`getViewportRange`; null when the drawing is not narrowed down
  *   to the view, and the range is then the whole world)
  * @param center The longitude of the center of the camera, rounded to Float32 as the projection
  *   has it
- * @param transition `projectionTransition` of the projection of the frame (0 = the flat map)
+ * @param transition `projectionTransition` of the projection of the frame (0 = the flat map, and
+ *   above {@link ONLY_GLOBE_TRANSITION} the globe alone)
  * @param globeBox The box the drawing is culled with on the globe
  */
 export function frameRangeOf(
@@ -320,7 +327,7 @@ export function frameRangeOf(
   if (!span) return onceRangeOf({ minX: -180, minY: -90, maxX: 180, maxY: 90 }, center);
   const { west, east, south, north } = span;
   const view = { west, east, south, north, center };
-  if (transition > 0) return { ...view, mode: 'once', box: globeBox };
+  if (transition > ONLY_GLOBE_TRANSITION) return { ...view, mode: 'once', box: globeBox };
   return east - west < 360
     ? { ...view, mode: 'copies', box: { minX: west, minY: south, maxX: east, maxY: north } }
     : { ...view, mode: 'once', box: { minX: -180, minY: south, maxX: 180, maxY: north } };

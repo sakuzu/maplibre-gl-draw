@@ -209,4 +209,37 @@ describe('isBeyondHorizon of createCoordinateTransform', () => {
     expect(transform.isBeyondHorizon?.([-190, 10])).toBe(false);
     expect(transform.isBeyondHorizon?.([171, 10])).toBe(false);
   });
+
+  it('is true for a pole with no place on the screen (a globe zoomed in until it is flat)', () => {
+    const unproject = vi.fn(() => {
+      throw new Error('Invalid LngLat object: (NaN, NaN)');
+    });
+    const map = {
+      getProjection: () => ({ type: 'globe' }),
+      project: () => ({ x: Number.NaN, y: Number.NaN }),
+      unproject,
+    };
+    const transform = createCoordinateTransform(map as unknown as MapLibreMap, null);
+    expect(transform.isBeyondHorizon?.([0, -90])).toBe(true);
+  });
+});
+
+describe('isBesideGlobe of createCoordinateTransform', () => {
+  /** A map that projects every coordinate to (100, 0), and an anchor projection that does not */
+  function mapWithEdge(type: 'globe' | 'mercator') {
+    const map = { getProjection: () => ({ type }), project: () => ({ x: 100, y: 0 }) };
+    const anchors = { project: () => ({ x: 500, y: 500 }) };
+    return createCoordinateTransform(map as unknown as MapLibreMap, anchors);
+  }
+
+  it('is true where the coordinate given for a point is projected elsewhere', () => {
+    const transform = mapWithEdge('globe');
+    expect(transform.isBesideGlobe?.({ x: 110, y: 0 }, { lng: 0, lat: 0 })).toBe(true);
+    expect(transform.isBesideGlobe?.({ x: 101, y: 0 }, { lng: 0, lat: 0 })).toBe(false);
+  });
+
+  it('is false on a flat map', () => {
+    const transform = mapWithEdge('mercator');
+    expect(transform.isBesideGlobe?.({ x: 110, y: 0 }, { lng: 0, lat: 0 })).toBe(false);
+  });
 });
