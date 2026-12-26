@@ -13,6 +13,27 @@ import type { KindBatch } from './table-kinds.js';
 import type { OrderedChunkRange } from './table-partition.js';
 
 /**
+ * The last frame that drew something, and the one that did before it
+ *
+ * @internal
+ */
+export class DrawnFrames {
+  private last = -1;
+  private before = -1;
+
+  mark(frame: number): void {
+    if (this.last === frame) return;
+    this.before = this.last;
+    this.last = frame;
+  }
+
+  /** Whether the frame before `frame` drew it, once `frame` has drawn it too or not */
+  inFrameBefore(frame: number): boolean {
+    return (this.last === frame ? this.before : this.last) === frame - 1;
+  }
+}
+
+/**
  * A chunk of rows of every kind drawn in one draw
  *
  * @internal
@@ -29,6 +50,8 @@ export interface RowsChunkState extends RetainedChunkState<RowsChunk> {
    * drawn, and again into the batches built before they are swapped in (6.6)
    */
   written: Set<number> | null;
+  /** The frames that drew it, for a chunk of the frames the drape paints (none until one does) */
+  drawnIn?: DrawnFrames;
 }
 
 /**
@@ -111,26 +134,9 @@ export interface RowSetSide {
   shown: boolean;
 }
 
-/** The last frame that drew something, and the one that did before it */
-class DrawnFrames {
-  private last = -1;
-  private before = -1;
-
-  mark(frame: number): void {
-    if (this.last === frame) return;
-    this.before = this.last;
-    this.last = frame;
-  }
-
-  /** Whether the frame before `frame` drew it, once `frame` has drawn it too or not */
-  inFrameBefore(frame: number): boolean {
-    return (this.last === frame ? this.before : this.last) === frame - 1;
-  }
-}
-
 /**
  * The frames that drew rows of a set of two sides: a side that takes over from rows the frame
- * before drew is built in the frame, whether the chunks of the side before were all built or not
+ * before drew is built in the frame when it cannot draw them yet
  *
  * @internal
  */
@@ -155,11 +161,6 @@ export class RowSetDrawn {
   tookPlace(frame: number, draped: boolean): void {
     this.drew(frame, draped);
     if (draped) this.paints(frame);
-  }
-
-  /** Whether the frame before drew rows of the set, on either side */
-  before(frame: number): boolean {
-    return this.others.inFrameBefore(frame) || this.draped.inFrameBefore(frame);
   }
 
   /**
@@ -188,6 +189,8 @@ export interface RowSet<G extends object> extends RowSetSide {
    */
   other: RowSetSide | null;
   readonly drawnIn: RowSetDrawn;
+  /** Whether its chunks are built whatever the budget (`RowChunks.buildWhole`) */
+  whole?: boolean;
 }
 
 /** A side of a set before its first cut */

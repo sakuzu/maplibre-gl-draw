@@ -1098,8 +1098,12 @@ Rows the frame before drew never leave the picture for it:
 - The frames the analytic drape paints and the others have chunks of their
   own (`RowSet.other`). When the terrain comes or goes, the side that takes
   over is built in the frame, whatever the budget, for a group the frame
-  before drew rows of, or whose rows the drape painted, even while its
-  first build was under way (`RowChunks.takesOver`)
+  before drew rows of, or whose rows in view the drape painted, when that
+  side cannot draw every chunk in view now (`RowChunks.takesOver`): it may
+  never have been built, or only in part, or for another view
+- A chunk of the frames the drape paints that is refused for the memory of
+  the GPU has its points drawn from the other side, built in the frame when
+  the frame before drew them
 
 With `rendering.timeSlicing: false` the budget has no end, and every chunk
 in view is built in the frame.

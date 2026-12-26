@@ -74,6 +74,7 @@ import type { ViewPassFields } from '../viewport.js';
 import { RowChunkCuts, type TableLayerSurface } from './row-chunk-cuts.js';
 import {
   DRAPED_TYPES,
+  DrawnFrames,
   isDraped,
   type KindChunkState,
   newRowSetSide,
@@ -373,6 +374,7 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
    * rows of a range are looked at only when it is in view)
    */
   buildWhole(set: S): void {
+    set.whole = true;
     const before = this.current;
     this.current = set;
     try {
@@ -445,7 +447,12 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
       this.releaseSide(set.other);
       set.other = null;
     }
-    if (all && isDraped(set.drawing)) this.releaseSide(set);
+    if (!all || !isDraped(set.drawing)) return;
+    this.releaseSide(set);
+    // The side of the other frames goes on as it was built
+    if (set.other) Object.assign(set, sideOf(set.other));
+    set.other = null;
+    this.host.recut?.(set, true);
   }
 
   /** Forgets the renderers (every set was released) */
@@ -536,19 +543,37 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
 
   /**
    * Whether the side a set draws takes over from the other: the frame before drew rows of the set
-   * on the other side, and this one was never built, so they would be gone until it is
+   * on the other side, and this one cannot draw them all now, so they would be gone until it can
    */
   private takesOver(set: S, draped: boolean): boolean {
-    if (!this.env.bothSides || set.shown) return false;
-    return set.drawnIn.onOtherSide(this.frame, draped, () => this.holdsDraped(set));
+    if (!this.env.bothSides) return false;
+    const drawn = () => this.holdsDraped(set);
+    return !this.drawable(set, this.view) && set.drawnIn.onOtherSide(this.frame, draped, drawn);
   }
 
-  /** Whether the drape paints a row of a set */
-  private holdsDraped({ group }: S): boolean {
-    const { rows } = this.host;
+  /**
+   * Whether the side a set draws can draw every chunk in a view now: those it has, or those of the
+   * cut before while they are drawn. It may have been built for another view, or in part
+   */
+  private drawable(set: S, view: TableTurnFrame): boolean {
+    if (!set.chunks || set.drawing !== this.wanted(set).drawing) return false;
+    return this.drawnChunks(set).every(
+      (chunk) =>
+        chunk.type === 'immediate' ||
+        (chunk.batches && !isRefused(chunk)) ||
+        this.host.turnsOf(set, chunk, view).length === 0,
+    );
+  }
+
+  /** Whether the drape paints a row of a set in view */
+  private holdsDraped(set: S): boolean {
+    const { host } = this;
+    const { rows } = host;
+    const { group } = set;
     const end = rows.lengthOf(group);
     for (let row = 0; row < end; row++) {
-      if (DRAPED_TYPES.has(rows.typeOf(group, row)) && rows.hasGeometry(group, row)) return true;
+      if (!DRAPED_TYPES.has(rows.typeOf(group, row)) || !rows.hasGeometry(group, row)) continue;
+      if (!host.hidden(set, row) && host.inView(set, row)) return true;
     }
     return false;
   }
@@ -875,7 +900,7 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
       if (refused) this.refusedChunk(chunk as RowsChunkState);
       else this.left = true;
       if (refused || (chunk.type === 'rows' && chunk.draped)) {
-        this.drawFromOtherSide(set, from, to, refused);
+        this.drawFromOtherSide(set, from, to, refused ? (chunk as RowsChunkState) : null);
       }
       return;
     }
@@ -883,6 +908,10 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
       this.cuts.reportCoarsening(chunk.batches);
       this.turns.drawRows(set, chunk, from, to, pass, texture);
       this.drew(set);
+      if (chunk.draped && this.env.bothSides) {
+        chunk.drawnIn ??= new DrawnFrames();
+        chunk.drawnIn.mark(this.frame);
+      }
       return;
     }
     this.drew(set);
@@ -903,7 +932,7 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
     const refused = isRefused(chunk);
     if (refused) this.releaseRefused(chunk);
     const { from, to } = chunk.range;
-    return this.otherSideInView(set, from, to, refused)
+    return this.otherSideInView(set, from, to, refused ? chunk : null)
       .filter(({ batches }) => batches?.uploaded === true)
       .map(({ range }) => range);
   }
@@ -948,14 +977,19 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
   /**
    * Draws the points of the rows `[from, to)` of a chunk of the frames the drape paints from the
    * chunks of the other frames of their set, which hold them as well (only their points, tested
-   * against the terrain: the drape paints the rest). With `build`, the chunks of the other frames
-   * are cut and built for it when they are not (as the other frames would); else only those built
+   * against the terrain: the drape paints the rest). For a chunk refused, the chunks of the other
+   * frames are cut and built for it when they are not (as the other frames would); else only those built
    * for the surface of the frame are drawn. The rows not drawn wait for a later frame
    */
-  private drawFromOtherSide(set: S, from: number, to: number, build: boolean): void {
+  private drawFromOtherSide(
+    set: S,
+    from: number,
+    to: number,
+    refused: RowsChunkState | null,
+  ): void {
     const pass = this.pass as RowChunksPass;
     const texture = this.host.textureOf(set);
-    for (const chunk of this.otherSideInView(set, from, to, build)) {
+    for (const chunk of this.otherSideInView(set, from, to, refused)) {
       if (!chunk.batches?.uploaded || !texture) {
         this.left = true;
         continue;
@@ -970,9 +1004,14 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
    * The chunks of the other frames of a set that hold rows of `[from, to)` in view, for a frame the
    * drape paints (`drawFromOtherSide`), those built written to the GPU
    */
-  private otherSideInView(set: S, from: number, to: number, build: boolean): RowsChunkState[] {
+  private otherSideInView(
+    set: S,
+    from: number,
+    to: number,
+    refused: RowsChunkState | null,
+  ): RowsChunkState[] {
     if (!this.env.bothSides || this.host.cutOf(set).drawing !== 'draped') return [];
-    const chunks = build ? this.builtOtherSide(set) : this.otherSideReady(set);
+    const chunks = refused ? this.builtOtherSide(set, refused) : this.otherSideReady(set);
     if (!chunks) {
       this.left = true;
       return [];
@@ -1002,14 +1041,18 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
   /**
    * The chunks of the other frames of a set, cut and built for the surface of the frame as the
    * other frames would cut and build them (within the budget, but whatever it when the frame before
-   * drew rows of the set): the chunks of the cut before while those of the new cut are not built
+   * drew the rows of the chunk refused and they cannot draw them, or the set is built whole): the
+   * chunks of the cut before while those of the new cut are not built
    */
-  private builtOtherSide(set: S): readonly RowChunk[] {
+  private builtOtherSide(set: S, refused: RowsChunkState): readonly RowChunk[] {
     set.other ??= newRowSetSide();
-    const whole = !set.other.shown && set.drawnIn.before(this.frame);
+    const { frame } = this;
+    const drawn =
+      refused.drawnIn?.inFrameBefore(frame) || set.drawnIn.onOtherSide(frame, true, () => false);
     return this.onOtherSide(set, () => {
       this.otherDrawing = 'one-draw';
       try {
+        const whole = set.whole === true || (drawn && !this.drawable(set, this.schedule));
         this.cut(set, whole);
         this.advanceBuilds(set, whole);
         const chunks = set.chunks ?? [];

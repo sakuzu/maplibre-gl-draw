@@ -270,6 +270,9 @@ describe('the rows the frame before drew', () => {
   });
 });
 
+const drapeUsed = ({ engine }: Instance): boolean =>
+  getTerrainDrapeDebug(engine.customLayer.getTerrainContext()).used;
+
 describe('rows on one side of the antimeridian, both copies in view', () => {
   it('are drawn in the frame the terrain comes, and in the frame it goes', () => {
     const instance = instanceOf();
@@ -288,6 +291,7 @@ describe('rows on one side of the antimeridian, both copies in view', () => {
     slowClock();
     const take = putDemTerrain(instance.map);
     expect(missing(ids, drawnIn(instance))).toBe(0);
+    expect(drapeUsed(instance)).toBe(true);
     framesOf(instance, (drawn) => expect(missing(ids, drawn)).toBe(0));
     take();
     framesOf(instance, (drawn) => expect(missing(ids, drawn)).toBe(0));
@@ -312,7 +316,9 @@ describe('a first drawing under way', () => {
       if (take) take();
       else take = putDemTerrain(instance.map);
       const before = ids.filter((id) => drawn.has(id));
+      const painted = drapeUsed(instance);
       expect(missing(before, drawnIn(instance)), first).toBe(0);
+      expect(drapeUsed(instance)).toBe(!painted);
       framesOf(instance, (now) => expect(missing(before, now)).toBe(0));
       expect(missing(ids, drawnIn(instance))).toBe(0);
       vi.restoreAllMocks();
@@ -336,8 +342,7 @@ describe('a first drawing under way', () => {
     const take = putDemTerrain(instance.map);
     slowClock();
     instance.map.render();
-    const { used } = getTerrainDrapeDebug(instance.engine.customLayer.getTerrainContext());
-    expect(used).toBe(true);
+    expect(drapeUsed(instance)).toBe(true);
     take();
     expect(missing(ids, drawnIn(instance))).toBe(0);
   });

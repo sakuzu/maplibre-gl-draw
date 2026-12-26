@@ -8,7 +8,7 @@
  * and the order of the drawing by kind
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { BBox } from '../../geometry/types.js';
 import type { Feature } from '../../store/types.js';
 import { GpuLedger } from '../gpu-ledger.js';
@@ -526,6 +526,74 @@ describe('a set of two sides', () => {
     set.cut = { drawing: 'one-draw', surfaceKind: 'terrain', generation: 0 };
     chunks.releaseDraped(set, true);
     expect(frame({ ms: 0 })).toEqual(whole);
+  });
+
+  const draped = { drawing: 'draped', surfaceKind: 'terrain', generation: 0 } as const;
+  const flat = { drawing: 'one-draw', surfaceKind: 'flat', generation: 0 } as const;
+  const there: BBox = [90, -10, 110, 10];
+  /** Rows here and there, in chunks of their own */
+  const apart = [point(1), point(2, 'immediate'), point(100), point(3, 'immediate'), point(101)];
+
+  it('is built whole on a side built for another view, when it takes over in this one', () => {
+    const { frame, set } = scene(apart, null, { bothSides: true });
+    frame();
+    set.cut = draped;
+    frame();
+    expect(frame({ bounds: there })).toContain('rows 2-3');
+    set.cut = flat;
+    const back = frame({ ms: 0, bounds: there });
+    expect(back).toContain('rows 2-3');
+    expect(back).toContain('rows 4-5');
+  });
+
+  it('is built whole on a side left in the middle of a new cut', () => {
+    const { frame, set } = scene(rows, null, { bothSides: true });
+    frame();
+    const onTerrain = { drawing: 'one-draw', surfaceKind: 'terrain', generation: 1 } as const;
+    set.cut = onTerrain;
+    frame({ ms: 0 });
+    expect(set.retiring).not.toBeNull();
+    set.cut = { ...draped, generation: 1 };
+    expect(frame()).toEqual(whole);
+    set.cut = onTerrain;
+    expect(frame({ ms: 0 })).toEqual(whole);
+  });
+
+  it('goes on with the side built before, when that of the drape is let go', () => {
+    const { frame, set, chunks, stats } = scene(rows, null, { bothSides: true });
+    frame();
+    set.cut = draped;
+    frame();
+    const { chunksBuilt } = stats;
+    set.cut = flat;
+    chunks.releaseDraped(set, true);
+    expect(frame({ ms: 0 })).toEqual(whole);
+    expect(stats.chunksBuilt).toBe(chunksBuilt);
+    set.cut = draped;
+    expect(frame({ ms: 0 })).toEqual(whole);
+  });
+
+  it('is cut within the budget when the drape painted rows out of view only', () => {
+    const far = { ...point(100), type: 'Polygon' as const };
+    const { frame, set } = scene([far, point(101)], null, { bothSides: true });
+    set.cut = draped;
+    frame({ ms: 0 });
+    set.cut = flat;
+    const cut = vi.spyOn(set.drawnIn, 'onOtherSide');
+    frame({ ms: 0 });
+    expect(cut.mock.results.map(({ value }) => value)).toEqual([false]);
+  });
+
+  it('builds the other side within the budget for a chunk refused before it was drawn', () => {
+    const near = [point(1), point(2, 'immediate'), point(3)];
+    const { frame, set, refusing } = scene(near, null, { bothSides: true });
+    set.cut = draped;
+    // The first chunk is drawn, the second finds no room
+    let drawn = frame({ ms: 0 });
+    for (let i = 0; i < 9 && !drawn.includes('rows 0-1'); i++) drawn = frame({ ms: 0 });
+    expect(drawn).not.toContain('rows 2-3');
+    refusing.on = true;
+    expect(frame({ ms: 0 })).not.toContain('rows 2-3');
   });
 
   it('is built whole when it takes the place of rows drawn on the other side', () => {
