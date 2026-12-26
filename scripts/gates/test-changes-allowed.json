@@ -828,7 +828,7 @@
     },
     {
       "path": "src/e2e/bench-limit.e2e.test.ts",
-      "change": "the page is opened with 10,000 features and no time to run a scene once it is prepared, so every scene runs out of time whatever the speed of the machine",
+      "change": "the page is opened with 3,000 features and no time to run a scene once it is prepared, so every scene runs out of time whatever the speed of the machine, and with longer than the 20 seconds of the page to prepare one; a scene after a load that was stopped starts from the whole document",
       "unit": "the drawing of the layers from their rows"
     },
     {
@@ -1635,6 +1635,16 @@
       "path": "src/table/builder.test.ts",
       "change": "`coords` of a geometry of a table replaced by `coordinates` only",
       "unit": "the finish of the public API of 3.0.0"
+    },
+    {
+      "path": "src/e2e/table.e2e.test.ts",
+      "change": "`coords` of a geometry of a table replaced by `coordinates` only",
+      "unit": "the finish of the public API of 3.0.0"
+    },
+    {
+      "path": "src/e2e/examples.e2e.test.ts",
+      "change": "the datasets example is waited for until the frames asked for are drawn, and its cells are hidden while the points and the legend are looked at (what is checked and the times given do not change)",
+      "unit": "the checks that failed before the release of 3.0.0"
     }
   ]
 }

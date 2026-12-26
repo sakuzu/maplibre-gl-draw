@@ -224,6 +224,7 @@ export function createDocumentAccess(
   const layer: InstanceDocument = {
     // The reads of the document
     getFeature: (id: string) => features.getFeature(id),
+    getFeatures: (ids: readonly string[]) => matching.getFeatures(ids),
     listFeatures: () => matching.listFeaturesInOrder(true),
     listFeaturesInOrder: () => matching.listFeaturesInOrder(false),
     listFeatureNames: (type: Feature['type']) => matching.listFeatureNames(type),

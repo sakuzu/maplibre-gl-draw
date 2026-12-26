@@ -69,6 +69,11 @@ export interface DocumentReads {
   /** Returns the feature with this ID, or undefined */
   getFeature(id: string): Feature | undefined;
   /**
+   * The features with these IDs, in the order of the IDs, undefined for one not there: the rows of
+   * those not kept made are read many at a time
+   */
+  getFeatures(ids: readonly string[]): (Feature | undefined)[];
+  /**
    * Every feature, in no particular order, made each time it is called (none is kept for the next
    * call but the ones read one by one)
    */

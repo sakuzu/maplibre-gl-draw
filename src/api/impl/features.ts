@@ -389,7 +389,7 @@ export function createFeatures(deps: ResourceDeps, bulk?: FeatureBulkDeps): Feat
     get: (id) => store.getFeature(id),
     getMany(ids) {
       if (!Array.isArray(ids)) throw invalidInput('The IDs must be an array');
-      return ids.map((id) => store.getFeature(id));
+      return store.getFeatures(ids);
     },
     getProperty(id, key) {
       if (!store.hasFeature(id)) throw notFound('feature', id);

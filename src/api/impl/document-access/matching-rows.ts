@@ -27,6 +27,9 @@ interface IteratorState {
   readonly gone: Set<number>;
 }
 
+/** The most rows whose features `getFeatures` makes at once */
+const FEATURE_BATCH = 1024;
+
 /** The reads of many features (see the head of the file) */
 export function createMatchingRows(
   store: RowStore,
@@ -35,8 +38,8 @@ export function createMatchingRows(
   places: PlaceReads,
   order: OrderReads,
 ) {
-  const { featureOfRow, featuresOfRows } = features;
-  const { layerIdsInOrder, rowsOfLayer } = places;
+  const { featureOfRow, featuresOfRows, known, placeOf, remember } = features;
+  const { layerIdsInOrder, rowsOfLayer, readRowFields } = places;
   const { memberRefsOf } = order;
   /** The reads of many rows at once of the tables of a built-in Store (none for another Store) */
   const reads = tableReadsOf(tables);
@@ -68,6 +71,49 @@ export function createMatchingRows(
         for (const ref of rows.deleted) state.gone.add(ref);
       }
     }
+  };
+
+  /**
+   * The features of IDs, in the order of the IDs, undefined for one not there: those kept made as
+   * they are, the others read from their columns, a batch of rows of one layer at a time (the
+   * columns of a batch are those of every attribute its rows hold). Kept made as `getFeature`
+   * keeps each
+   */
+  const getFeatures = (ids: readonly string[]): (Feature | undefined)[] => {
+    // Every one kept is taken before one is remembered, which lets go of the oldest
+    const found = new Map<string, Feature | undefined>();
+    const missing: number[] = [];
+    for (const id of ids) {
+      if (typeof id !== 'string' || found.has(id)) continue;
+      const feature = known(id);
+      found.set(id, feature);
+      const ref = feature ? undefined : tables.getRowRef(id);
+      if (ref !== undefined) missing.push(ref);
+    }
+    if (missing.length > 0) {
+      const parents = readRowFields(Int32Array.from(missing), ['parent']).fields.get('parent');
+      const byLayer = new Map<string, number[]>();
+      const layerOfParent = new Map<unknown, string>();
+      missing.forEach((ref, i) => {
+        const parent = parents?.[i];
+        let layerId = layerOfParent.get(parent);
+        if (layerId === undefined) {
+          layerId = placeOf(parent).layerId;
+          layerOfParent.set(parent, layerId);
+        }
+        const refs = byLayer.get(layerId);
+        if (refs) refs.push(ref);
+        else byLayer.set(layerId, [ref]);
+      });
+      for (const refs of byLayer.values()) {
+        for (let from = 0; from < refs.length; from += FEATURE_BATCH) {
+          const batch = Int32Array.from(refs.slice(from, from + FEATURE_BATCH));
+          for (const feature of featuresOfRows(batch)) found.set(feature.id, feature);
+        }
+      }
+    }
+    for (const feature of found.values()) if (feature) remember(feature);
+    return ids.map((id) => found.get(id));
   };
 
   /**
@@ -260,6 +306,7 @@ export function createMatchingRows(
   }
 
   return {
+    getFeatures,
     rowsLeaveIterators,
     listFeaturesInOrder,
     listFeatureNames,

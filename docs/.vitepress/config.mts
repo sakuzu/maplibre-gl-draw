@@ -19,9 +19,9 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, posix } from 'node:path';
+import { join, posix, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type MarkdownIt from 'markdown-it';
 import { type DefaultTheme, defineConfig } from 'vitepress';
@@ -289,7 +289,19 @@ function buildProject(project: string, outDir: string): void {
       ['build', '--outDir', tmp, '--emptyOutDir', '--logLevel', 'warn'],
       { cwd: join(ROOT, project), stdio: 'inherit' },
     );
-    cpSync(tmp, outDir, { recursive: true, force: false, errorOnExist: true });
+    // Looked for here: `errorOnExist` of cpSync also refuses a folder that is there on Node 24
+    const taken = readdirSync(tmp, { recursive: true, withFileTypes: true })
+      .map((entry) => ({ entry, path: relative(tmp, join(entry.parentPath, entry.name)) }))
+      .filter(({ entry, path }) => {
+        const at = join(outDir, path);
+        // A folder of both is no conflict: the files in it are looked at one by one
+        return existsSync(at) && !(entry.isDirectory() && statSync(at).isDirectory());
+      })
+      .map(({ path }) => path);
+    if (taken.length > 0) {
+      throw new Error(`the site already has files of the build of ${project}: ${taken.join(', ')}`);
+    }
+    cpSync(tmp, outDir, { recursive: true });
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

@@ -183,10 +183,10 @@ export function createSketchesCollection(deps: SketchResourceDeps): SketchesColl
  */
 export function createRenderedResource(deps: SketchResourceDeps): RenderedResource {
   const { store, drawn } = deps;
-  const get = (id: string): Feature | undefined => {
-    if (typeof id !== 'string') return undefined;
-    const feature = store.getFeature(id);
+  /** A feature of the document as it is drawn, or undefined when it is not drawn */
+  const asDrawn = (feature: Feature | undefined): Feature | undefined => {
     if (!feature) return undefined;
+    const { id } = feature;
     // Hidden by the document (by itself, its group, its layer or this client), it is drawn by no
     // sketch; a patch drawn over it may hide it, not show it
     if (feature.visible === false || store.isHidden(id)) return undefined;
@@ -198,10 +198,10 @@ export function createRenderedResource(deps: SketchResourceDeps): RenderedResour
     return placeShown ? shown : undefined;
   };
   return {
-    get,
+    get: (id) => (typeof id === 'string' ? asDrawn(store.getFeature(id)) : undefined),
     getMany(ids) {
       if (!Array.isArray(ids)) throw invalidInput('The IDs must be an array');
-      return ids.map((id) => get(id));
+      return store.getFeatures(ids).map(asDrawn);
     },
   };
 }

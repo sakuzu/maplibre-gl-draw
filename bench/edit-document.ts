@@ -57,20 +57,47 @@ export function countFromSearch(search: string): { n: number } | { error: string
   return { n };
 }
 
+/** The longest time a timer of the browser holds (ms); a longer one runs at once */
+const MAX_TIMER_MS = 2_147_483_647;
+
 /**
  * Reads the time a scene may run once it is prepared from the address (`run`, in ms)
  *
  * @returns The time (null when `run` is not given: a scene may take the limit of the page,
- *   preparation included), or an error to show when it is not a whole number of 0 or more
+ *   preparation included), or an error to show when it is not a whole number from 0
+ *   to the longest time of a timer
  */
 export function runLimitFromSearch(search: string): { runMs: number | null } | { error: string } {
   const value = new URLSearchParams(search).get('run');
   if (value === null || value === '') return { runMs: null };
   const runMs = Number(value);
-  if (!Number.isInteger(runMs) || runMs < 0) {
-    return { error: `run=${value} is not a whole number of milliseconds, 0 or more` };
+  if (!Number.isInteger(runMs) || runMs < 0 || runMs > MAX_TIMER_MS) {
+    return {
+      error: `run=${value} is not a whole number of milliseconds from 0 to ${MAX_TIMER_MS}`,
+    };
   }
   return { runMs };
+}
+
+/** The longest a scene may take when the address does not say, preparation included (ms) */
+export const DEFAULT_SCENE_LIMIT_MS = 20_000;
+
+/**
+ * Reads the longest a scene may take, preparation included, from the address (`limit`, in ms)
+ *
+ * @returns The limit (that of the page when `limit` is not given), or an error to show when it
+ *   is not a whole number from 1 to the longest time of a timer
+ */
+export function sceneLimitFromSearch(search: string): { limitMs: number } | { error: string } {
+  const value = new URLSearchParams(search).get('limit');
+  if (value === null || value === '') return { limitMs: DEFAULT_SCENE_LIMIT_MS };
+  const limitMs = Number(value);
+  if (!Number.isInteger(limitMs) || limitMs < 1 || limitMs > MAX_TIMER_MS) {
+    return {
+      error: `limit=${value} is not a whole number of milliseconds from 1 to ${MAX_TIMER_MS}`,
+    };
+  }
+  return { limitMs };
 }
 
 /**

@@ -9,15 +9,17 @@
  * makes the features in code (`edit-document.ts`) and runs one scene of `edit-scenes.ts` at a
  * time, from a button or from `window.runEditBench(name)`. A scene first puts the page in the
  * state it starts from (not measured), then runs while every frame is drawn, until the drawing
- * has nothing left to do. A scene stops when it has run for 20 seconds, preparation included, or
- * when it has run for the time given by `run` once it is prepared; nothing runs between scenes. An edit written in parts writes them in later tasks, so when the
- * time runs out the instance is made read-only, which stops the edit at its next part, and it is
- * made writable again once the scene has given its result.
+ * has nothing left to do. A scene stops when it has run for 20 seconds (or the time given by
+ * `limit`), preparation included, or when it has run for the time given by `run` once it is
+ * prepared; nothing runs between scenes. An edit written in parts writes them in later tasks, so
+ * when the time runs out the instance is made read-only, which stops the edit at its next part,
+ * and it is made writable again once the scene has given its result.
  *
  * Address parameters:
  *   - `n`: the number of features (default 1000; 1000, 10000 and 100000 are linked)
- *   - `run`: the time a scene may run once it is prepared (ms; the preparation still has the 20
- *     seconds). With `run=0`, an edit written in parts is stopped at its second part
+ *   - `limit`: the longest a scene may take, preparation included (ms; default 20000)
+ *   - `run`: the time a scene may run once it is prepared (ms; the preparation still has the
+ *     `limit`). With `run=0`, an edit written in parts is stopped before its first part
  *   - `terrain`: `1` puts hills made in the page under the features (`edit-terrain.ts`)
  *
  * On window:
@@ -31,6 +33,7 @@ import { createDraw } from '@sakuzu/maplibre-gl-draw';
 import * as maplibregl from 'maplibre-gl';
 import {
   countFromSearch,
+  DEFAULT_SCENE_LIMIT_MS,
   EDIT_COUNTS,
   featureIdsOf,
   GRID_CENTER,
@@ -41,6 +44,7 @@ import {
   makeEmptyDocument,
   makeFeatureCollection,
   runLimitFromSearch,
+  sceneLimitFromSearch,
   terrainFromSearch,
 } from './edit-document';
 import {
@@ -56,9 +60,6 @@ import { addHillTerrain, installHillTerrain } from './edit-terrain';
 
 // Worker URL setup for v6 (side effect). Required before the Map is created.
 import './maplibre-setup';
-
-/** The longest a scene may take, preparation included (ms) */
-const SCENE_LIMIT_MS = 20_000;
 
 /** The frames drawn at least before the drawing counts as having nothing left to do */
 const SETTLE_MIN_FRAMES = 2;
@@ -127,6 +128,9 @@ const countsEl = el('counts');
 
 const requested = countFromSearch(location.search);
 const n = 'n' in requested ? requested.n : 0;
+const limitRequested = sceneLimitFromSearch(location.search);
+/** The longest a scene may take, preparation included (ms) */
+const sceneLimitMs = 'limitMs' in limitRequested ? limitRequested.limitMs : DEFAULT_SCENE_LIMIT_MS;
 const runRequested = runLimitFromSearch(location.search);
 /** The time a scene may run once it is prepared (null: the limit of the page, preparation included) */
 const runLimitMs = 'runMs' in runRequested ? runRequested.runMs : null;
@@ -214,7 +218,7 @@ function setButtons(enabled: boolean): void {
 async function runScene(scene: Scene): Promise<SceneResult> {
   const startedAt = performance.now();
   // Moved to the end of the time given to the run once the scene is prepared, when one is given
-  let deadline = startedAt + SCENE_LIMIT_MS;
+  let deadline = startedAt + sceneLimitMs;
   const expired = (): boolean => performance.now() > deadline;
 
   const inputs: number[] = [];
@@ -234,6 +238,7 @@ async function runScene(scene: Scene): Promise<SceneResult> {
   const load = async (doc: DrawDocument): Promise<void> => {
     const result = await draw.document.load(doc);
     if (!result) throw new Error('the document is read-only');
+    if (result.stopped) throw new Error('the time ran out while the document was loaded');
   };
 
   const ctx: SceneContext = {
@@ -313,7 +318,7 @@ async function runScene(scene: Scene): Promise<SceneResult> {
     stoppedAtLimit = true;
     draw.setReadOnly(true);
   };
-  let limitTimer = setTimeout(stopAtLimit, SCENE_LIMIT_MS);
+  let limitTimer = setTimeout(stopAtLimit, sceneLimitMs);
 
   let error: string | null = null;
   let completed = false;
@@ -418,6 +423,7 @@ for (const scene of SCENES) {
 
 window.editReady = (async (): Promise<EditInfo> => {
   if ('error' in requested) throw new Error(requested.error);
+  if ('error' in limitRequested) throw new Error(limitRequested.error);
   if ('error' in runRequested) throw new Error(runRequested.error);
   if ('error' in terrainRequested) throw new Error(terrainRequested.error);
   if ('error' in heightsRequested) throw new Error(heightsRequested.error);
