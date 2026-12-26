@@ -2208,10 +2208,14 @@ pixel is inside a polygon or how far it is from a line.
   `DRAPE_DETOUR_PX`. Only that point is looked at, so this is not a test of
   what is hidden. Of a line hidden by less than about its own width, one or two
   rows of pixels can stay along the edge of a bank, and a wide line right behind
-  a long gentle slope can still show for a part of its width
+  a long gentle slope can still show for a part of its width. The price is
+  about 1 px off the far side of a wide line in plain view along the top edge
+  of a sharp bank
 - The elevation tile of the ground beyond a tile border is not at hand. The
   ground there goes on as it comes to the border, mirrored through it
-  (`groundElevation`)
+  (`groundElevation`). Where the ground is not like that, as with a bank
+  within a few cells of the border, a line much wider than 3 px beside it can
+  still change its width at the border, by up to about a third
 - Edges are binned into cells within each tile on the CPU and passed as a
   float texture (`drape/binning.ts`). A tile over
   `DRAPE_MAX_EDGES_PER_TILE` (120,000) edges is degraded without being

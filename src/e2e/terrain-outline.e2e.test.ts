@@ -207,7 +207,7 @@ describe('the outline of a polygon on a ground with fine relief', () => {
   it.each([
     { pitch: 60, tornMost: 0, spreadMost: 0.8 },
     { pitch: 70, tornMost: 30, spreadMost: 1.4 },
-    { pitch: 75, tornMost: 80, spreadMost: 2.4 },
+    { pitch: 75, tornMost: 60, spreadMost: 2.4 },
   ])('is one band as wide as its style says, at a pitch of $pitch', async (scene) => {
     const { pitch, tornMost, spreadMost } = scene;
     await open({ rough: true }, { ...CAMERA, pitch });
@@ -347,19 +347,22 @@ describe('a line hidden behind a rise of the ground', () => {
 
 describe('a line beside a bank at the border of a tile', () => {
   it.each([3, 8])('is as wide as away from the border, with a width of %d', async (width) => {
-    const painted: number[] = [];
+    const painted: { fromSouth: number; fromNorth: number }[] = [];
     for (const row of [BANKED_ROWS.atBorder, BANKED_ROWS.awayFromBorders]) {
       if (painted.length > 0) await page.close();
-      const { used, fromSouth } = await paintedOfLine(
+      const { used, fromSouth, fromNorth } = await paintedOfLine(
         { banked: true },
         lineAlongRow(row + 2, row),
         width,
       );
       expect(used).toBe(true);
-      painted.push(fromSouth);
+      painted.push({ fromSouth, fromNorth });
     }
     const [atBorder, away] = painted;
-    expect(away).toBeGreaterThan(200);
-    expect(Math.abs(atBorder / away - 1), `${atBorder} and ${away} pixels`).toBeLessThan(0.05);
+    for (const side of ['fromSouth', 'fromNorth'] as const) {
+      const report = `${side}: ${atBorder[side]} and ${away[side]} pixels`;
+      expect(away[side], report).toBeGreaterThan(200);
+      expect(Math.abs(atBorder[side] / away[side] - 1), report).toBeLessThan(0.05);
+    }
   });
 });
