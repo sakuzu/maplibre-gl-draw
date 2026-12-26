@@ -108,21 +108,26 @@ function alignToPointer(
 }
 
 /**
- * Determines, in screen coordinates, whether the point is inside the handle's rectangle
+ * Determines, in screen coordinates, whether the point is on the handle
  *
- * Builds a rectangle from the handle's center position and radius (size/2), and determines
- * whether the click position is inside that rectangle.
+ * Builds a rectangle from the handle's center position on the screen and its radius (size/2),
+ * and determines whether the click position is inside that rectangle. A handle on the far side
+ * of the globe is not drawn, though it is projected on the near side, so no point is on it. That
+ * is asked last, of the few handles projected at the point.
  */
-function isPointInHandleRect(
+function isPointOnHandle(
   screenPoint: { x: number; y: number },
-  handleScreenPos: { x: number; y: number },
+  position: Coordinate,
   halfSize: number,
+  transform: CoordinateTransform,
 ): boolean {
+  const center = transform.project(position);
   return (
-    screenPoint.x >= handleScreenPos.x - halfSize &&
-    screenPoint.x <= handleScreenPos.x + halfSize &&
-    screenPoint.y >= handleScreenPos.y - halfSize &&
-    screenPoint.y <= handleScreenPos.y + halfSize
+    screenPoint.x >= center.x - halfSize &&
+    screenPoint.x <= center.x + halfSize &&
+    screenPoint.y >= center.y - halfSize &&
+    screenPoint.y <= center.y + halfSize &&
+    !transform.isBeyondHorizon?.(position)
   );
 }
 
@@ -136,10 +141,9 @@ function hitTestRotateHandle(
   params: Pick<HitTestParams, 'screenPoint' | 'transform'>,
 ): HandleHitResult | null {
   const handle = computeRotateHandle(marginedBbox, config.rotateHandle.distance, zoom);
-  const handleScreenPos = params.transform.project(handle.position);
   const halfSize = config.rotateHandle.point.size / 2;
 
-  if (isPointInHandleRect(params.screenPoint, handleScreenPos, halfSize)) {
+  if (isPointOnHandle(params.screenPoint, handle.position, halfSize, params.transform)) {
     return { type: 'rotate' };
   }
 
@@ -166,8 +170,7 @@ function hitTestResizeHandles(
   const halfSize = config.resizeHandle.point.size / 2;
 
   for (const handle of handles) {
-    const handleScreenPos = params.transform.project(handle.position);
-    if (isPointInHandleRect(params.screenPoint, handleScreenPos, halfSize)) {
+    if (isPointOnHandle(params.screenPoint, handle.position, halfSize, params.transform)) {
       return {
         type: 'resize',
         handle: handle.type,
@@ -245,7 +248,7 @@ function isInPointerBounds(coord: Coordinate, bounds: PointerBounds | null): boo
  *
  * The path used while thinning. Candidates are narrowed by the pointer rectangle before
  * being projected, so it stays cheap however large the set is. The test itself is the same
- * as in the full-enumeration path (isPointInHandleRect).
+ * as in the full-enumeration path (isPointOnHandle).
  */
 function hitTestVisibleRefs(
   feature: Feature,
@@ -261,8 +264,7 @@ function hitTestVisibleRefs(
     if (!position) continue;
     if (!isInPointerBounds(position, bounds)) continue;
 
-    const handleScreenPos = params.transform.project(position);
-    if (isPointInHandleRect(params.screenPoint, handleScreenPos, halfSize)) {
+    if (isPointOnHandle(params.screenPoint, position, halfSize, params.transform)) {
       // Do not hand out the reference stored in the cache as is (the caller keeps it)
       return { ...ref };
     }
@@ -303,8 +305,7 @@ function hitTestVertexHandles(
   const handles = computeVertexHandles(feature);
 
   for (const handle of handles) {
-    const handleScreenPos = params.transform.project(handle.position);
-    if (isPointInHandleRect(params.screenPoint, handleScreenPos, halfSize)) {
+    if (isPointOnHandle(params.screenPoint, handle.position, halfSize, params.transform)) {
       return {
         type: 'vertex',
         vertexRef: handle.vertexRef,
@@ -344,8 +345,7 @@ function hitTestMidpointHandles(
   const handles = computeMidpointHandles(feature);
 
   for (const handle of handles) {
-    const handleScreenPos = params.transform.project(handle.position);
-    if (isPointInHandleRect(params.screenPoint, handleScreenPos, halfSize)) {
+    if (isPointOnHandle(params.screenPoint, handle.position, halfSize, params.transform)) {
       return {
         type: 'midpoint',
         vertexRef: handle.vertexRef,
@@ -368,10 +368,9 @@ function hitTestCircleRadiusHandle(
   const handle = computeCircleRadiusHandle(feature);
   if (!handle) return null;
 
-  const handleScreenPos = params.transform.project(handle.position);
   const halfSize = config.radiusHandle.point.size / 2;
 
-  if (isPointInHandleRect(params.screenPoint, handleScreenPos, halfSize)) {
+  if (isPointOnHandle(params.screenPoint, handle.position, halfSize, params.transform)) {
     return { type: 'radius', featureId: feature.id };
   }
 
@@ -403,8 +402,7 @@ function hitTestAuxiliaryHandles(
   const halfSize = config.vertexHandle.point.size / 2;
 
   for (const { providerId, handle } of getAuxiliaryHandles(context)) {
-    const handleScreenPos = params.transform.project(handle.position);
-    if (isPointInHandleRect(params.screenPoint, handleScreenPos, halfSize)) {
+    if (isPointOnHandle(params.screenPoint, handle.position, halfSize, params.transform)) {
       return {
         type: 'auxiliary',
         featureId: feature.id,
@@ -452,8 +450,7 @@ export function hitTestGlobalAuxiliaryHandles(
   const halfSize = config.vertexHandle.point.size / 2;
 
   for (const { providerId, handle } of getGlobalHandles(context)) {
-    const handleScreenPos = transform.project(handle.position);
-    if (isPointInHandleRect(screenPoint, handleScreenPos, halfSize)) {
+    if (isPointOnHandle(screenPoint, handle.position, halfSize, transform)) {
       return {
         type: 'auxiliary',
         auxiliary: { providerId, handleId: handle.id, featureId: '', global: true },

@@ -138,10 +138,11 @@ application and an extension of 2.x change.
   give the number of features something of their positions was left out of,
   such as a fifth value.
 
-- The bulk edits `features.translate`, `rotate`, `scale`, `updateAll`,
-  `duplicate` and `restore` edit any number of features (IDs, an `IdSet`,
+- The bulk edits `features.translate`, `rotate`, `scale`, `updateAll` and
+  `duplicate` edit any number of features (IDs, an `IdSet`,
   the selection, layers) as one operation, written in parts that keep the
   map responding. They return a promise of the counts of the edit.
+  `features.restore` writes back the values before a change the same way.
   `draw.extensions.setTransformProvider` replaces the computation of the
   moves.
 - `draw.document.subscribe` delivers every `DocumentChange`, with
@@ -295,7 +296,8 @@ application and an extension of 2.x change.
 ### Fixed in 3.0.0
 
 - A selected point on the far side of the globe is no longer moved by a
-  drag on the near side
+  drag on the near side, and neither are the handles and the vertices of
+  another selected feature there
   ([#25](https://github.com/sakuzu/maplibre-gl-draw/issues/25)).
 - The rotate handle of the selection stands off the frame by
   `selectionStyle.rotateHandle.distance` CSS pixels on a map seen from

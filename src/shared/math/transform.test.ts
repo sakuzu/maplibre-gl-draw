@@ -1,13 +1,15 @@
 // SPDX-FileCopyrightText: 2026 SAKAIDA Atsushi
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { describe, expect, it } from 'vitest';
+import type { Map as MapLibreMap } from 'maplibre-gl';
+import { describe, expect, it, vi } from 'vitest';
 import type { Coordinate } from '../../store/types.js';
 import type { CoordinateTransform } from './transform.js';
 import {
   applyMarginToBoundingBox,
   clampCoordinate,
   clampLatitude,
+  createCoordinateTransform,
   expandQuad,
   lngLatToMercator,
 } from './transform.js';
@@ -240,5 +242,31 @@ describe('expandQuad', () => {
       [43, 8],
       [-3, 8],
     ]);
+  });
+});
+
+describe('isBeyondHorizon of createCoordinateTransform', () => {
+  /** A map whose projection puts every coordinate where `seen` is */
+  function mapSeeing(type: 'globe' | 'mercator', seen: Coordinate) {
+    const unproject = vi.fn(() => ({ lng: seen[0], lat: seen[1] }));
+    const map = { getProjection: () => ({ type }), project: () => ({ x: 0, y: 0 }), unproject };
+    return { transform: createCoordinateTransform(map as unknown as MapLibreMap, null), unproject };
+  }
+
+  it('is false on a flat map, without asking what is seen', () => {
+    const { transform, unproject } = mapSeeing('mercator', [0, 0]);
+    expect(transform.isBeyondHorizon?.([170, 10])).toBe(false);
+    expect(unproject).not.toHaveBeenCalled();
+  });
+
+  it('is true on a globe where another place is seen', () => {
+    expect(mapSeeing('globe', [10, 10]).transform.isBeyondHorizon?.([170, 10])).toBe(true);
+  });
+
+  it('is false for the place seen, on any copy of the world and with a ridge in front', () => {
+    const { transform } = mapSeeing('globe', [170, 10]);
+    expect(transform.isBeyondHorizon?.([170, 10])).toBe(false);
+    expect(transform.isBeyondHorizon?.([-190, 10])).toBe(false);
+    expect(transform.isBeyondHorizon?.([171, 10])).toBe(false);
   });
 });

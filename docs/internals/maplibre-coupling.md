@@ -986,7 +986,9 @@ Each item has the same five parts.
   `CoordinateTransform.isBeyondHorizon` (`src/shared/math/transform.ts`)
   tells a position the near face covers: `map.unproject` gives another
   place, more than 200 km away, where `map.project` puts it. Such a point
-  has no box.
+  has no box, and such a handle is not hit. A position nearer than that
+  beyond the edge still is, and so is one behind the camera at a pitch
+  near 85, which `map.unproject` gives back as it is.
 - Symptoms when it breaks — the frame of a selected point behind the
   sphere is drawn on its near face, or a drag of the near face moves it.
 - Check when upgrading — `src/e2e/globe.e2e.test.ts` holds that a point

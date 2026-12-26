@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * End-to-end tests: a point on the far side of the globe is not grabbed through the globe
+ * End-to-end tests: what is on the far side of the globe is not grabbed through the globe
  *
  * maplibre projects a coordinate of the far side to a place on the disc of the globe, where the
  * near side is seen. The point is not drawn there, so neither a click nor a drag there takes it
@@ -94,5 +94,51 @@ describe('a point on the far side of the globe', () => {
     expect(await selectedIds(page)).toHaveLength(1);
     expect(await dragPoint(page)).not.toEqual(POINT);
     await page.close();
+  });
+});
+
+/** An area on the far side of a globe seen from [0, 20], its corners inside the disc when projected */
+const AREA: [number, number][] = [
+  [160, 0],
+  [180, 0],
+  [180, 20],
+  [160, 20],
+  [160, 0],
+];
+
+describe('an area on the far side of the globe, selected', () => {
+  /** Drags from where maplibre projects a corner, and tells whether the area changed */
+  async function dragCorner(lng: number): Promise<boolean> {
+    const page = await openMapPage(browser, bundle, { center: [lng, 20], zoom: 1.2 });
+    await page.evaluate((ring) => {
+      const { map, draw } = window as unknown as E2EWindow;
+      map.setProjection({ type: 'globe' });
+      const area = draw.features.create({
+        type: 'Polygon',
+        geometry: { type: 'Polygon', coordinates: [ring] },
+      });
+      if (area) draw.selection.set('feature', [area.id]);
+    }, AREA);
+    await settle(page);
+    const from = await pageOf(page, AREA[0]);
+    await drag(page, from, { x: from.x + 40, y: from.y });
+    await settle(page);
+    const [area] = await features(page);
+    await page.close();
+    return (
+      JSON.stringify(area.geometry) !== JSON.stringify({ type: 'Polygon', coordinates: [AREA] })
+    );
+  }
+
+  it('is not changed by a drag of the near side where a corner is projected', {
+    timeout: browserTimeout(60_000),
+  }, async () => {
+    expect(await dragCorner(0)).toBe(false);
+  });
+
+  it('is changed by the same drag once it is on the near side', {
+    timeout: browserTimeout(60_000),
+  }, async () => {
+    expect(await dragCorner(170)).toBe(true);
   });
 });
