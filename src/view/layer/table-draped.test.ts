@@ -43,7 +43,7 @@ type Instance = ReturnType<typeof countedInstance>;
  * A draw instance over a Store of its own, on a map stub that draws on the counting GL, whose
  * allocations succeed (the drape checks them)
  */
-function countedInstance() {
+function countedInstance(rendering?: { timeSlicing: boolean }) {
   const counting = createCountingGL();
   const gl = new Proxy(counting.gl as object, {
     get(target, prop) {
@@ -53,7 +53,7 @@ function countedInstance() {
   }) as WebGL2RenderingContext;
   const map = createDrawingMapStub(gl);
   const store = createStore();
-  const drawOptions = { store: createCountingStore(store).store };
+  const drawOptions = { store: createCountingStore(store).store, rendering };
   checkDrawOptions(drawOptions);
   const engine = createEngine(
     map.map as MapLibreMap,
@@ -105,8 +105,8 @@ function demTerrain() {
  * An instance on the counting GL over the terrain, at a zoom the drape paints at (the zoom given
  * otherwise), destroyed at the end of the test
  */
-function instanceOf(zoom = 13): Instance {
-  const instance = countedInstance();
+function instanceOf(zoom = 13, rendering?: { timeSlicing: boolean }): Instance {
+  const instance = countedInstance(rendering);
   instances.push(instance);
   Object.assign(instance.map.map as object, {
     terrain: demTerrain(),
@@ -267,7 +267,8 @@ describe('the rows on a frame the drape paints', () => {
         return state / 2147483647;
       };
       const pick = <T>(list: readonly T[]): T => list[Math.floor(random() * list.length)];
-      const instance = instanceOf();
+      // The index of the drape is built in the frame of the edit, however busy the machine is
+      const instance = instanceOf(13, { timeSlicing: false });
       const { features, layers } = instance.draw;
       const [dot, , area] = shapes(3);
       const ids = ['a', 'b'].map((name) => layers.create({ name })?.id as string);
@@ -284,14 +285,18 @@ describe('the rows on a frame the drape paints', () => {
       const renderer = rendererOf(instance);
       const { rowsRead } = renderer;
       // The elements the drape paints and the points drawn, in one list
-      const log: Array<{ from: number; to: number } | TableDrawRecord> = [];
+      type Painted = { from: number; to: number; tiles: Set<unknown> };
+      const log: Array<Painted | TableDrawRecord> = [];
       const paint = vi
         .spyOn(DrapeRenderer.prototype, 'drawTile')
         .mockImplementation((...args: Parameters<DrapeRenderer['drawTile']>) => {
           const { paintFrom: from, paintTo: to } = args[7] ?? { paintFrom: 0, paintTo: 0 };
           const last = log.at(-1);
-          // (once for each tile)
-          if (!last || 'kind' in last || last.from !== from) log.push({ from, to });
+          const [tile] = args;
+          // (once for each tile: a section painted twice is in the list twice)
+          if (last && 'tiles' in last && last.from === from && !last.tiles.has(tile)) {
+            last.tiles.add(tile);
+          } else log.push({ from, to, tiles: new Set([tile]) });
         });
       renderer.recordDraws(log as TableDrawRecord[]);
       for (let step = 0; step < 15; step++) {
