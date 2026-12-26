@@ -330,6 +330,11 @@ application and an extension of 2.x change.
   did.
 - A press beside the globe, outside the frame of a selected point near its
   edge, no longer grabs the point.
+- A quick click with the mouse is no longer lost when the page is busy for
+  more than 300 milliseconds between the press and the release. Nor do two
+  quick taps fail to make a double click, or a tap act twice in a browser
+  without `sourceCapabilities`. The times are taken from when the input
+  happened (`timeStamp`) and not from when the page handled it.
 - The rotate handle of the selection stands off the frame by
   `selectionStyle.rotateHandle.distance` CSS pixels on a map seen from
   above, as the option says. It stood about twice as far at the equator,

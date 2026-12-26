@@ -154,6 +154,7 @@ interface Press {
   pointerType: PointerType;
   startPoint: { x: number; y: number };
   startLngLat: { lng: number; lat: number };
+  /** When the press began (see `inputTime`) */
   startTime: number;
   /** The last known position (used by dragcancel) */
   lastPoint: { x: number; y: number };
@@ -183,6 +184,17 @@ type LngLat = { lng: number; lat: number };
 function continuing(lngLat: LngLat, last: LngLat): LngLat {
   const lng = nearestLongitude(lngLat.lng, last.lng);
   return lng === lngLat.lng ? lngLat : { lng, lat: lngLat.lat };
+}
+
+/**
+ * When an input happened, on the clock of `performance.now()`
+ *
+ * The time it is handled is not used: a page kept busy between two inputs handles the second one
+ * late, and a quick click would look like a press held too long. An event made by hand can have no
+ * `timeStamp`, or 0, and is taken as it is handled.
+ */
+function inputTime(e: PointerOriginalEvent): number {
+  return e.timeStamp || performance.now();
 }
 
 /**
@@ -234,7 +246,7 @@ export function createInputNormalizer(
   let activeTouches = 0;
   /** The time the last touch ended (for filtering the compatibility mouse events) */
   let lastTouchEndTime = Number.NEGATIVE_INFINITY;
-  /** The last tap (for forming a dblclick from two taps) */
+  /** The last tap and when its finger was lifted (for forming a dblclick from two taps) */
   let lastTap: { point: Point; time: number } | null = null;
 
   /** The tabIndex the canvas had before attach, given back by detach */
@@ -320,7 +332,7 @@ export function createInputNormalizer(
       pointerType,
       startPoint: point,
       startLngLat: lngLat,
-      startTime: Date.now(),
+      startTime: inputTime(originalEvent),
       lastPoint: point,
       lastLngLat: lngLat,
       lastEvent: originalEvent,
@@ -394,7 +406,7 @@ export function createInputNormalizer(
     }
     emit(mouseEvent('mouseup', point, lngLat, originalEvent, current.pointerType));
 
-    const elapsed = Date.now() - current.startTime;
+    const elapsed = inputTime(originalEvent) - current.startTime;
     return (
       !current.dragging &&
       !current.longPressed &&
@@ -427,7 +439,7 @@ export function createInputNormalizer(
   function isTouchCompat(e: MouseEvent): boolean {
     const fromTouch = firesTouchEvents(e);
     if (fromTouch !== undefined) return fromTouch;
-    return activeTouches > 0 || Date.now() - lastTouchEndTime < TOUCH_COMPAT_WINDOW;
+    return activeTouches > 0 || inputTime(e) - lastTouchEndTime < TOUCH_COMPAT_WINDOW;
   }
 
   function handlePointerDown(e: PointerEvent): void {
@@ -603,7 +615,7 @@ export function createInputNormalizer(
 
   function handleTouchEnd(e: MapTouchEvent): void {
     activeTouches = e.originalEvent.touches.length;
-    if (activeTouches === 0) lastTouchEndTime = Date.now();
+    if (activeTouches === 0) lastTouchEndTime = inputTime(e.originalEvent);
 
     if (press?.source !== 'touch') return;
     const current = press;
@@ -621,7 +633,7 @@ export function createInputNormalizer(
 
     // Two taps close in time and place form a dblclick, after the second click (the
     // same order as the mouse)
-    const now = Date.now();
+    const now = inputTime(e.originalEvent);
     if (
       lastTap &&
       now - lastTap.time <= DOUBLE_TAP_TIME &&
@@ -636,7 +648,7 @@ export function createInputNormalizer(
 
   function handleTouchCancel(e: MapTouchEvent): void {
     activeTouches = e.originalEvent.touches.length;
-    if (activeTouches === 0) lastTouchEndTime = Date.now();
+    if (activeTouches === 0) lastTouchEndTime = inputTime(e.originalEvent);
     lastTap = null;
     if (press?.source === 'touch') cancelPress(press, e.originalEvent);
   }

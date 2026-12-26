@@ -96,7 +96,11 @@ describe('InputNormalizer', () => {
   function touch(
     type: 'touchstart' | 'touchmove' | 'touchend' | 'touchcancel',
     touches: Array<{ x: number; y: number }>,
-    options: { changed?: Array<{ x: number; y: number }>; touchType?: string } = {},
+    options: {
+      changed?: Array<{ x: number; y: number }>;
+      touchType?: string;
+      timeStamp?: number;
+    } = {},
   ): void {
     const changed = options.changed ?? touches;
     const points = type === 'touchend' ? changed : touches;
@@ -116,6 +120,7 @@ describe('InputNormalizer', () => {
         target: map.canvas,
         touches: touchList(touches, options.touchType),
         changedTouches: touchList(changed, options.touchType),
+        timeStamp: options.timeStamp,
         ...modifiers,
         preventDefault() {},
         stopPropagation() {},
@@ -285,6 +290,18 @@ describe('InputNormalizer', () => {
       expect(types().slice(-3)).toEqual(['mouseup', 'click', 'dblclick']);
     });
 
+    it('forms a dblclick from two quick taps handled late, on a page kept busy', () => {
+      const at = performance.now();
+      const finger = { x: 100, y: 100 };
+      touch('touchstart', [finger], { timeStamp: at });
+      touch('touchend', [], { changed: [finger], timeStamp: at + 50 });
+      vi.advanceTimersByTime(800);
+      touch('touchstart', [finger], { timeStamp: at + 150 });
+      touch('touchend', [], { changed: [finger], timeStamp: at + 200 });
+
+      expect(types().slice(-2)).toEqual(['click', 'dblclick']);
+    });
+
     it('reports a stylus on the touch events as pointerType pen', () => {
       touch('touchstart', [{ x: 100, y: 100 }], { touchType: 'stylus' });
 
@@ -390,6 +407,20 @@ describe('InputNormalizer', () => {
       mouse('mousedown', { x: 100, y: 100 });
       mouse('mouseup', { x: 100, y: 100 });
       mouse('click', { x: 100, y: 100 });
+
+      expect(types()).toEqual(afterTouch);
+    });
+
+    it('are not delivered a second time by a page kept busy after the tap', () => {
+      const at = performance.now();
+      touch('touchstart', [{ x: 100, y: 100 }], { timeStamp: at });
+      touch('touchend', [], { changed: [{ x: 100, y: 100 }], timeStamp: at + 50 });
+      const afterTouch = types();
+      vi.advanceTimersByTime(1500);
+
+      for (const type of ['mousemove', 'mousedown', 'mouseup', 'click'] as const) {
+        mouse(type, { x: 100, y: 100 }, { timeStamp: at + 60 });
+      }
 
       expect(types()).toEqual(afterTouch);
     });
@@ -552,6 +583,34 @@ describe('InputNormalizer', () => {
       mouse('click', { x: 10, y: 10 });
 
       expect(types()).toEqual(['mousedown', 'mouseup']);
+    });
+
+    it('measures an event without a time, or with the time 0, when it is handled', () => {
+      for (const timeStamp of [undefined, 0]) {
+        events = [];
+        mouse('mousedown', { x: 10, y: 10 }, { timeStamp });
+        vi.advanceTimersByTime(100);
+        mouse('mouseup', { x: 10, y: 10 }, { timeStamp });
+        mouse('click', { x: 10, y: 10 }, { timeStamp });
+        expect(types()).toEqual(['mousedown', 'mouseup', 'click']);
+
+        events = [];
+        mouse('mousedown', { x: 10, y: 10 }, { timeStamp });
+        vi.advanceTimersByTime(400);
+        mouse('mouseup', { x: 10, y: 10 }, { timeStamp });
+        mouse('click', { x: 10, y: 10 }, { timeStamp });
+        expect(types()).toEqual(['mousedown', 'mouseup']);
+      }
+    });
+
+    it('takes a quick click whose release is handled late, on a page kept busy', () => {
+      const timeStamp = performance.now();
+      mouse('mousedown', { x: 10, y: 10 }, { timeStamp });
+      vi.advanceTimersByTime(800);
+      mouse('mouseup', { x: 10, y: 10 }, { timeStamp: timeStamp + 60 });
+      mouse('click', { x: 10, y: 10 }, { timeStamp: timeStamp + 60 });
+
+      expect(types()).toEqual(['mousedown', 'mouseup', 'click']);
     });
 
     it('reports a pen that arrives through the mouse events as pointerType pen and keeps its slow tap', () => {
