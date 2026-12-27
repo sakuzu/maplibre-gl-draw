@@ -43,6 +43,13 @@ the project follows semantic versioning.
   its `baseStyle`, counts as left out: the value under it shows. It used to
   give the default.
 
+### Fixed in 3.1.0
+
+- `features.restore` takes back changes of one geometry given one after the
+  other, the last first. A vertex deleted before the
+  one after it was deleted too stayed away, one added and then deleted came
+  back for good, and one moved before a hole was added stayed moved.
+
 ## [3.0.0] - 2026-12-27
 
 A map holds hundreds of thousands of features: a layer keeps its features

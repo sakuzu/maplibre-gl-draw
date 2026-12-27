@@ -14,7 +14,7 @@
  * The keeper belongs to one instance; nothing is kept at the level of the module.
  */
 
-import { compareRings, followVertexDiff } from '../../shared/utils/vertex-changes.js';
+import { followTargetOf, keepVertexDiff } from '../../shared/utils/vertex-changes.js';
 import { NO_GEOMETRY_TYPE } from '../../store/built-in/geometry-column.js';
 import type { FeatureTables } from '../../store/built-in/types.js';
 import type { IdSet } from '../model.js';
@@ -201,12 +201,13 @@ export function createValuesKeeper(): ValuesKeeper {
         if (geometry.types[0] === NO_GEOMETRY_TYPE) continue;
         const now = geometryOfRow(geometry, 0);
         const last = ownGeometry(now);
+        const target = followTargetOf(last);
         for (const { shared, slot } of followed.get(ref) ?? []) {
           // A reference that names another row now is not followed
           if (shared.ids[slot] !== id) continue;
           const tracked = shared.tracked.get(slot);
           if (!tracked) continue;
-          tracked.diff = followVertexDiff(tracked.diff, compareRings(tracked.last, now));
+          tracked.diff = keepVertexDiff(tracked.diff, tracked.last, target);
           tracked.last = last;
         }
       }

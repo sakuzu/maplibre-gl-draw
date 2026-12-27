@@ -1453,11 +1453,12 @@ export interface FeaturesCollection {
      *   does not come back and is counted as skipped); the other vertices, such as those
      *   another edit moved since, stay as they are. The vertices are followed from the change to
      *   now as {@link VertexRef} says; one that cannot be followed is left as it is and counted
-     *   (`EditCounts.skippedVertexCount`). A change that changed the whole geometry (a move, a
-     *   rotation, a scaling, an edit that changed the type of the geometry, the number of its
-     *   parts or the number of the rings of a part) takes the whole geometry back. A geometry
-     *   given whole (`features.update`) with the same type, parts and rings is compared with
-     *   the one before vertex by vertex, as any other edit.
+     *   (`EditCounts.skippedVertexCount`), unless it came back since: when the edit that took it
+     *   away is taken back first, it is followed again. A change that
+     *   changed the whole geometry (a move, a rotation, a scaling, an edit that changed the type
+     *   of the geometry, the number of its parts or the number of the rings of a part) takes the
+     *   whole geometry back. A geometry given whole (`features.update`) with the same type, parts
+     *   and rings is compared with the one before vertex by vertex, as any other edit.
      * - Any other value (an attribute, a key of the look, a flag, the place) is written back key
      *   by key, feature by feature: a key the change did not write of a feature keeps what that
      *   feature has now, whatever the change wrote of other features. The layer or group a
@@ -2986,7 +2987,8 @@ export interface VertexSelection {
  * deleted or locked, and the drag goes on with the others (the other features of a drag of
  * shared vertices, say); it ends as cancelled (`drag.ended` with `cancelled: true`) only when
  * nothing is left in it, or when the document turns read-only. The vertex selection lets go of
- * the vertices it cannot follow; `features.restore` leaves them and counts them.
+ * the vertices it cannot follow; `features.restore` leaves them and counts them,
+ * unless they came back since.
  */
 export interface VertexRef {
     /** The part of a Multi geometry; 0 when it is left out */

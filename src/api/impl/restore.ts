@@ -41,8 +41,8 @@
 import type { BulkRowWork } from '../../operations/bulk-work.js';
 import { sameValue } from '../../shared/utils/same-value.js';
 import {
-  compareRings,
-  followVertexDiff,
+  followTargetOf,
+  keepVertexDiff,
   revertVertexDiff,
   type VertexGeometry,
 } from '../../shared/utils/vertex-changes.js';
@@ -799,7 +799,7 @@ function restoreWork(
               }
               if (current === null) continue;
               // The diff, followed to the geometry the later values left
-              const diff = followVertexDiff(tracked.diff, compareRings(tracked.last, current));
+              const diff = keepVertexDiff(tracked.diff, tracked.last, followTargetOf(current));
               const reverted = revertVertexDiff(current, diff);
               skipped += reverted.skippedVertexCount;
               current = { ...reverted.geometry, type: current.type };

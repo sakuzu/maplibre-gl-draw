@@ -65,7 +65,8 @@ export interface Selection {
  * deleted or locked, and the drag goes on with the others (the other features of a drag of
  * shared vertices, say); it ends as cancelled (`drag.ended` with `cancelled: true`) only when
  * nothing is left in it, or when the document turns read-only. The vertex selection lets go of
- * the vertices it cannot follow; `features.restore` leaves them and counts them.
+ * the vertices it cannot follow; `features.restore` leaves them and counts them,
+ * unless they came back since.
  */
 export interface VertexRef {
   /** The part of a Multi geometry; 0 when it is left out */

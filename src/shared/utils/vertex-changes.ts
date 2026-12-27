@@ -31,6 +31,12 @@
  * vertices side by side, deleting one is read as deleting the second: the geometry is the same
  * either way.
  *
+ * A vertex whose ring was taken away, or that was deleted, cannot be followed. When it comes back
+ * where it was (its deletion was taken back), it is followed again: a diff kept along the changes
+ * ({@link keepVertexDiff}) holds what it lost, with the geometry it was last seen in, and compares
+ * that geometry with the one now. Without it, two changes taken back in a row would not give
+ * back a vertex deleted before the one after it was deleted too.
+ *
  * The geometries are flat arrays, the shape of `GeometryColumn` for one geometry, so that the
  * comparison makes no object per vertex. A geometry of a column is read in place: its
  * `ringStarts` are the entries of the parts of its row (`subarray`), and its `positionStarts` and
@@ -169,6 +175,27 @@ export interface VertexDiff {
   readonly added: VertexEntries;
   /** The vertices that could not be followed along the later changes, and were left out */
   readonly skippedVertexCount: number;
+  /**
+   * What {@link skippedVertexCount} counts, to be followed again once it is back (none when left
+   * out)
+   */
+  readonly lost?: readonly LostVertices[];
+}
+
+/** The vertices of a diff, by what the change did to them */
+type DiffVertices = Pick<VertexDiff, 'moved' | 'deleted' | 'added'>;
+
+/** The vertices of a diff that one later change took away */
+interface LostVertices extends DiffVertices {
+  /** The geometry before that change: the indices of the vertices are those in it */
+  readonly geometry: VertexGeometry;
+}
+
+/** The geometry a diff is followed to ({@link keepVertexDiff}) */
+export interface FollowTarget {
+  readonly geometry: VertexGeometry;
+  /** Compares a geometry before with it: once for one geometry, however many diffs ask */
+  compare(before: VertexGeometry): RingSpans;
 }
 
 /** The result of {@link revertVertexDiff}. */
@@ -412,17 +439,21 @@ function followPlace(spans: RingSpans, o: number, place: number): number {
 
 /** Entries being made, grown as needed */
 class EntryBuilder {
-  parts = new Int32Array(8);
-  rings = new Int32Array(8);
-  indices = new Int32Array(8);
+  parts: Int32Array;
+  rings: Int32Array;
+  indices: Int32Array;
   positions: Float64Array;
   count = 0;
 
   constructor(
     private readonly valuesPerPosition: number,
     private readonly keepsPositions: boolean,
+    size = 8,
   ) {
-    this.positions = new Float64Array(keepsPositions ? 8 * valuesPerPosition : 0);
+    this.parts = new Int32Array(size);
+    this.rings = new Int32Array(size);
+    this.indices = new Int32Array(size);
+    this.positions = new Float64Array(keepsPositions ? size * valuesPerPosition : 0);
   }
 
   push(part: number, ring: number, index: number, from: ArrayLike<number>, at: number): void {
@@ -438,7 +469,7 @@ class EntryBuilder {
   }
 
   private grow(): void {
-    const size = this.parts.length * 2;
+    const size = Math.max(this.parts.length * 2, 8);
     const parts = new Int32Array(size);
     parts.set(this.parts);
     this.parts = parts;
@@ -525,17 +556,30 @@ export function diffVertices(
   };
 }
 
-/** Follows entries across a change; those that cannot be followed are left out and counted */
+/** Whether a vertex of a geometry before is the one at an index it was followed to */
+type IsSameVertex = (part: number, ring: number, before: number, after: number) => boolean;
+
+/** Entries of a diff followed across a change, and those that cannot be, as they were */
+interface FollowedEntries {
+  readonly entries: VertexEntries;
+  readonly lost: VertexEntries;
+}
+
+/**
+ * Follows entries across a change
+ *
+ * @param isSame - Which vertices to follow only (every one when left out)
+ */
 function followEntries(
   entries: VertexEntries,
   spans: RingSpans,
   valuesPerPosition: number,
-  keepsPositions: boolean,
-  places: boolean,
-): { entries: VertexEntries; skipped: number } {
+  { keepsPositions, places }: { readonly keepsPositions: boolean; readonly places: boolean },
+  isSame?: IsSameVertex,
+): FollowedEntries {
   const out = new EntryBuilder(valuesPerPosition, keepsPositions);
+  const lost = new EntryBuilder(valuesPerPosition, keepsPositions, 0);
   const s = spans.spans;
-  let skipped = 0;
   let sorted = true;
   for (let e = 0; e < entries.indices.length; e++) {
     const part = entries.parts[e];
@@ -549,8 +593,8 @@ function followEntries(
           : entries.indices[e] >= 0 && entries.indices[e] < s[o]
             ? followAt(spans, o, entries.indices[e])
             : -1;
-    if (index < 0) {
-      skipped++;
+    if (index < 0 || (isSame && !isSame(part, ring, entries.indices[e], index))) {
+      lost.push(part, ring, entries.indices[e], entries.positions, e);
       continue;
     }
     const c = out.count;
@@ -566,8 +610,31 @@ function followEntries(
   }
   const built = out.build();
   // Vertices that went to other indices of their ring are put back in the order of their indices
-  return { entries: sorted ? built : sortEntries(built, valuesPerPosition), skipped };
+  return {
+    entries: sorted ? built : sortEntries(built, valuesPerPosition),
+    lost: lost.build(),
+  };
 }
+
+/** Follows the vertices of a diff across a change, and gives those that cannot be, as they were */
+function followVertices(
+  diff: DiffVertices,
+  n: number,
+  spans: RingSpans,
+  isSame?: IsSameVertex,
+): { readonly followed: DiffVertices; readonly lost: DiffVertices } {
+  const vertices = { keepsPositions: true, places: false };
+  const moved = followEntries(diff.moved, spans, n, vertices, isSame);
+  const deleted = followEntries(diff.deleted, spans, n, { ...vertices, places: true }, isSame);
+  const added = followEntries(diff.added, spans, n, { ...vertices, keepsPositions: false }, isSame);
+  return {
+    followed: { moved: moved.entries, deleted: deleted.entries, added: added.entries },
+    lost: { moved: moved.lost, deleted: deleted.lost, added: added.lost },
+  };
+}
+
+const countOf = ({ moved, deleted, added }: DiffVertices): number =>
+  moved.indices.length + deleted.indices.length + added.indices.length;
 
 /**
  * Follows a diff across a later change of the same geometry: its vertices as the geometry is
@@ -578,18 +645,123 @@ function followEntries(
  * @returns The diff as the geometry is after the later change
  */
 export function followVertexDiff(diff: VertexDiff, spans: RingSpans): VertexDiff {
+  const { followed, lost } = followVertices(diff, diff.valuesPerPosition, spans);
+  return {
+    valuesPerPosition: diff.valuesPerPosition,
+    ...axesField(diff.axes),
+    ...followed,
+    skippedVertexCount: diff.skippedVertexCount + countOf(lost),
+  };
+}
+
+/** Makes the target of the diffs followed to a geometry */
+export function followTargetOf(geometry: VertexGeometry): FollowTarget {
+  const compared = new Map<VertexGeometry, RingSpans>();
+  return {
+    geometry,
+    compare(before) {
+      let spans = compared.get(before);
+      if (!spans) {
+        spans = compareRings(before, geometry);
+        compared.set(before, spans);
+      }
+      return spans;
+    },
+  };
+}
+
+/**
+ * Follows a diff across a later change of the same geometry as {@link followVertexDiff} does, and
+ * keeps the vertices that cannot be followed ({@link VertexDiff.lost}). One lost before is followed
+ * again when it is back: at the place it had in the geometry it was last seen in, compared with the
+ * one now, and at its position. A deleted vertex is back in this sense when the vertex it was
+ * before is
+ *
+ * @param diff - The diff, as the geometry was before the later change
+ * @param last - The geometry before the later change
+ * @param target - The geometry after it
+ * @returns The diff as the geometry is after the later change
+ */
+export function keepVertexDiff(
+  diff: VertexDiff,
+  last: VertexGeometry,
+  target: FollowTarget,
+): VertexDiff {
   const n = diff.valuesPerPosition;
-  const moved = followEntries(diff.moved, spans, n, true, false);
-  const deleted = followEntries(diff.deleted, spans, n, true, true);
-  const added = followEntries(diff.added, spans, n, false, false);
+  const step = followVertices(diff, n, target.compare(last));
+  let { followed } = step;
+  const lost: LostVertices[] = [];
+  const keep = (geometry: VertexGeometry, vertices: DiffVertices): void => {
+    if (countOf(vertices) > 0) lost.push({ geometry, ...vertices });
+  };
+  for (const before of diff.lost ?? []) {
+    const back = followVertices(
+      before,
+      n,
+      target.compare(before.geometry),
+      sameVertexIn(before.geometry, target.geometry),
+    );
+    if (countOf(back.followed) > 0) {
+      followed = {
+        moved: joinEntries(followed.moved, back.followed.moved, n),
+        deleted: joinEntries(followed.deleted, back.followed.deleted, n),
+        added: joinEntries(followed.added, back.followed.added, n),
+      };
+    }
+    keep(before.geometry, back.lost);
+  }
+  keep(last, step.lost);
   return {
     valuesPerPosition: n,
     ...axesField(diff.axes),
-    moved: moved.entries,
-    deleted: deleted.entries,
-    added: added.entries,
-    skippedVertexCount: diff.skippedVertexCount + moved.skipped + deleted.skipped + added.skipped,
+    ...followed,
+    skippedVertexCount: lost.reduce((count, vertices) => count + countOf(vertices), 0),
+    ...(lost.length > 0 && { lost }),
   };
+}
+
+/** Tells whether a vertex of one geometry has its position in another (the end of a ring does) */
+function sameVertexIn(before: VertexGeometry, after: VertexGeometry): IsSameVertex {
+  const firstOf = (g: VertexGeometry, part: number, ring: number): number =>
+    g.positionStarts[g.ringStarts[part] + ring];
+  const lengthOf = (g: VertexGeometry, part: number, ring: number): number => {
+    const [first, end] = [firstOf(g, part, ring), firstOf(g, part, ring + 1)];
+    return end - first - (isClosed(g, first, end) ? 1 : 0);
+  };
+  return (part, ring, from, to) => {
+    if (from === lengthOf(before, part, ring)) return to === lengthOf(after, part, ring);
+    return samePosition(
+      before,
+      firstOf(before, part, ring) + from,
+      after,
+      firstOf(after, part, ring) + to,
+    );
+  };
+}
+
+/** Two lists of entries as one, in the order of their parts, rings and indices */
+function joinEntries(a: VertexEntries, b: VertexEntries, valuesPerPosition: number): VertexEntries {
+  if (b.indices.length === 0) return a;
+  if (a.indices.length === 0) return b;
+  const entries = {
+    parts: joined(Int32Array, a.parts, b.parts),
+    rings: joined(Int32Array, a.rings, b.rings),
+    indices: joined(Int32Array, a.indices, b.indices),
+    positions: joined(Float64Array, a.positions, b.positions),
+  };
+  return sortEntries(entries, valuesPerPosition);
+}
+
+/** The numbers of two arrays in one */
+function joined<T extends Int32Array | Float64Array>(
+  type: new (length: number) => T,
+  a: T,
+  b: T,
+): T {
+  const out = new type(a.length + b.length);
+  out.set(a);
+  out.set(b, a.length);
+  return out;
 }
 
 /** Entries in the order of their parts, rings and indices */
