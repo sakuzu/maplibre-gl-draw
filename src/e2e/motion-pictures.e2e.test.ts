@@ -12,9 +12,11 @@
  * uniform scaling. With five extensions that name more features than are kept taking the sets 3
  * to 7 first, the same sketch takes none, and every row is drawn as the sketch draws it (the
  * current path). The picture of the current path is the picture of the same operation written
- * with `draw.features.translate`, `rotate` and `scale` once the sketches are removed (every pixel
- * of either has one of the same color at most 1 pixel away in the other), as before the sets of
- * motion: the rows of a sketch of an extension without a set draw as they did.
+ * with `draw.features.translate`, `rotate` and `scale` once the sketches are removed, within the
+ * same few levels as below, as before the sets of motion: the rows of a sketch of an extension
+ * without a set draw as they did. The write goes in parts, and a frame between two of them may pack
+ * the chunk from the center of a box around the rows before and after the move: float32 rounds the
+ * positions from there otherwise, by up to 11 levels at the edge of a line.
  *
  * The points, the solid lines, the areas and the Circles of the two paths are the same within a
  * pixel: every pixel of either within 16 levels of the colors the other takes at most 1 pixel away
@@ -349,43 +351,6 @@ async function capture(): Promise<Picture> {
 }
 
 /**
- * The pixels of either picture that have no pixel of the same color (within 1 level a channel)
- * at most 1 pixel away in the other: each picture widened by 1 pixel holds every pixel of the
- * other
- */
-function unmatchedWithinOnePixel(a: Picture, b: Picture): number {
-  if (a.width !== b.width || a.height !== b.height) return a.width * a.height;
-  const offset = (x: number, y: number) => (y * a.width + x) * 4;
-  const same = (p: Uint8Array, i: number, q: Uint8Array, j: number) =>
-    Math.abs((p[i] as number) - (q[j] as number)) <= 1 &&
-    Math.abs((p[i + 1] as number) - (q[j + 1] as number)) <= 1 &&
-    Math.abs((p[i + 2] as number) - (q[j + 2] as number)) <= 1 &&
-    Math.abs((p[i + 3] as number) - (q[j + 3] as number)) <= 1;
-  let unmatched = 0;
-  for (const [p, q] of [
-    [a.pixels, b.pixels],
-    [b.pixels, a.pixels],
-  ] as const) {
-    for (let y = 0; y < a.height; y++) {
-      for (let x = 0; x < a.width; x++) {
-        const i = offset(x, y);
-        let found = false;
-        for (let dy = -1; dy <= 1 && !found; dy++) {
-          for (let dx = -1; dx <= 1 && !found; dx++) {
-            const nx = x + dx;
-            const ny = y + dy;
-            if (nx < 0 || ny < 0 || nx >= a.width || ny >= a.height) continue;
-            found = same(p, i, q, offset(nx, ny));
-          }
-        }
-        if (!found) unmatched++;
-      }
-    }
-  }
-  return unmatched;
-}
-
-/**
  * The pixels of either picture with a channel more than `levels` off the range the other takes in
  * the 3 by 3 pixels around: `unmatchedBetweenNeighbours` with room for a few levels
  */
@@ -539,7 +504,7 @@ describe('the pictures of many features moved, turned and scaled on the flat map
       expect(unmatchedBetweenNeighbours(fast, still)).toBeGreaterThan(1_000);
       expect(offBetweenNeighbours(fast, still, LEVELS)).toBeGreaterThan(1_000);
       expect(offBetweenNeighbours(fast, current, LEVELS)).toBe(0);
-      expect(unmatchedWithinOnePixel(current, done)).toBe(0);
+      expect(offBetweenNeighbours(current, done, LEVELS)).toBe(0);
     });
   }
 
@@ -568,7 +533,7 @@ describe('the pictures of many features moved, turned and scaled on the flat map
       // Where the pattern does not slide, the two paths draw the same but for the ends of a few
       // dashes
       if (!slides) expect(unmatchedBetweenNeighbours(fast, current)).toBeLessThanOrEqual(DASH_ENDS);
-      expect(unmatchedWithinOnePixel(current, done)).toBe(0);
+      expect(offBetweenNeighbours(current, done, LEVELS)).toBe(0);
     });
   }
 });
@@ -750,7 +715,7 @@ describe('the pictures of rows moved far from the center of the camera on the fl
     // The comparison tells the move apart
     expect(unmatchedBetweenNeighbours(fast, still)).toBeGreaterThan(1_000);
     expect(offBetweenNeighbours(fast, current, LEVELS)).toBe(0);
-    expect(unmatchedWithinOnePixel(current, done)).toBe(0);
+    expect(offBetweenNeighbours(current, done, LEVELS)).toBe(0);
   });
 
   it('are the same turned about a center far from the center of the camera, and as written', {
@@ -775,7 +740,7 @@ describe('the pictures of rows moved far from the center of the camera on the fl
     }
     expect(unmatchedBetweenNeighbours(fast, still)).toBeGreaterThan(1_000);
     expect(offBetweenNeighbours(fast, current, LEVELS)).toBe(0);
-    expect(unmatchedWithinOnePixel(current, done)).toBe(0);
+    expect(offBetweenNeighbours(current, done, LEVELS)).toBe(0);
   });
 });
 
