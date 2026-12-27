@@ -14,7 +14,7 @@ import type { Feature } from '../../index.js';
 import { DRAW_PROPERTY_PREFIX } from '../../shared/properties.js';
 import type { RowGroup } from '../../store/built-in/drawn-rows.js';
 import { drawnRowsOf } from '../../store/built-in/drawn-rows.js';
-import { runClock } from '../../test-support/clock.js';
+import { machineTime } from '../../test-support/clock.js';
 import { createCountedInstance, createSyntheticDrag, gridPoints } from '../../test-utils.js';
 import { ROW_STATE_MOTION_MASK, ROW_STATE_MOTION_SHIFT } from '../renderers/row-state.js';
 import type { RowsChunkData } from '../renderers/rows/rows-format.js';
@@ -22,9 +22,6 @@ import { type RowsChunk, RowsRenderer } from '../renderers/rows/rows-renderer.js
 import { type InverseRegion, inverseRegion, regionMeets } from '../sketch/drawn-inverse.js';
 import type { TableDrawRecord } from './table-draw-types.js';
 import type { TableLayerRenderer } from './table-retained.js';
-
-// It takes the time of the machine
-runClock();
 
 type Instance = ReturnType<typeof createCountedInstance>;
 
@@ -334,9 +331,9 @@ describe('making the bytes of every row of a group again', () => {
     const time = (): number => {
       const runs: number[] = [];
       for (let run = 0; run < 5; run++) {
-        const at = performance.now();
+        const at = machineTime();
         renderer.state.remakeBytes(place.layerId, groupCache);
-        runs.push(performance.now() - at);
+        runs.push(machineTime() - at);
       }
       return runs.sort((a, b) => a - b)[2];
     };

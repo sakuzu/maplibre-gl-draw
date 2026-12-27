@@ -556,8 +556,7 @@ describe('the chunks of a document of mixed kinds, loaded straight and after an 
   for (const n of [2_000, 20_000]) {
     for (const frames of [false, true]) {
       for (const clockStep of [null, 2]) {
-        const clock =
-          clockStep === null ? 'the clock as it is' : 'the budget of the frames run out';
+        const clock = clockStep === null ? 'the clock stopped' : 'the budget of the frames run out';
         // The slow clock runs the loads of 20,000 features in many short frames
         const timeout = n === 20_000 && clockStep !== null ? 60_000 : undefined;
         it(`are the same for ${n} features, ${frames ? 'with' : 'without'} frames while it loads, with ${clock}`, {

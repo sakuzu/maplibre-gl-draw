@@ -11,7 +11,7 @@
  */
 
 import { LngLatBounds } from 'maplibre-gl';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { geometryColumnOf, newRowFields } from '../../api/impl/feature-rows.js';
 import type { DocumentGroup, DocumentLayer, DrawDocument, Feature, Layer } from '../../index.js';
 import { createRowPageBuilder } from '../../store/built-in/pages.js';
@@ -25,6 +25,7 @@ type Instance = ReturnType<typeof createCountedInstance>;
 const instances: Instance[] = [];
 
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const instance of instances.splice(0)) instance.draw.destroy();
 });
 
@@ -345,9 +346,25 @@ async function oneChange(doc: Doc): Promise<Settled> {
   return settledOf(instance);
 }
 
-async function loadInParts(doc: Doc, frames: boolean): Promise<Settled> {
+/**
+ * Loads the document through `draw.document.load`
+ *
+ * @param step How far the clock moves whenever it is read (ms): the budgets of the parts and of the
+ *   frames run out, and the load is written in many parts. 0 for a clock that stands still: a part
+ *   of the most rows a first part has, then the rest
+ */
+async function loadInParts(doc: Doc, frames: boolean, step: number): Promise<Settled> {
   const instance = instanceOver(doc.n);
   settle(instance);
+  let now = 0;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => {
+    now += step;
+    return now;
+  });
+  let parts = 0;
+  const stop = instance.draw.document.subscribe(() => {
+    parts++;
+  });
   let done = false;
   const loading = instance.draw.document.load(drawDocumentOf(doc)).then((result) => {
     done = true;
@@ -360,6 +377,9 @@ async function loadInParts(doc: Doc, frames: boolean): Promise<Settled> {
     }
   }
   await loading;
+  stop();
+  clock.mockRestore();
+  if (step > 0) expect(parts).toBeGreaterThan(2);
   settle(instance);
   return settledOf(instance);
 }
@@ -496,8 +516,13 @@ async function carriedPagesPath(doc: Doc): Promise<Settled> {
 type Path = { name: string; run: (doc: Doc) => Promise<Settled> };
 
 const PATHS: Path[] = [
-  { name: 'loaded in parts, frames between them', run: (doc) => loadInParts(doc, true) },
-  { name: 'loaded in parts, no frames between them', run: (doc) => loadInParts(doc, false) },
+  { name: 'loaded in two parts, frames between them', run: (doc) => loadInParts(doc, true, 0) },
+  { name: 'loaded in two parts, no frames between them', run: (doc) => loadInParts(doc, false, 0) },
+  { name: 'loaded in many parts, frames between them', run: (doc) => loadInParts(doc, true, 2) },
+  {
+    name: 'loaded in many parts, no frames between them',
+    run: (doc) => loadInParts(doc, false, 2),
+  },
   {
     name: 'written to the Store 4,350 at a time, frames between them',
     run: (doc) => storeInParts(doc, 4_350, 'frames'),

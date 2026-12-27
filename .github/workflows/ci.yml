@@ -65,7 +65,7 @@ jobs:
         run: npm run docs:check -- --skip-e2e --base origin/${{ github.base_ref || 'main' }}
 
   unit:
-    name: unit ${{ matrix.shard }}/4
+    name: unit ${{ matrix.shard }}/${{ strategy.job-total }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -86,10 +86,10 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}
       - run: npx playwright-core install --with-deps chromium-headless-shell
-      - run: npm test -- --shard=${{ matrix.shard }}/4
+      - run: npm test -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
   e2e-shard:
-    name: e2e ${{ matrix.shard }}/10
+    name: e2e ${{ matrix.shard }}/${{ strategy.job-total }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -114,7 +114,7 @@ jobs:
       - run: npm run build
       - run: npm run ui:build
       # The files are divided by the time they take (src/e2e/shards.ts)
-      - run: npm run test:e2e -- --shard=${{ matrix.shard }}/10
+      - run: npm run test:e2e -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
   # The names of the two jobs below are the required status checks of the main branch ruleset. They
   # run whatever came before, since a job that is skipped counts as one that passed

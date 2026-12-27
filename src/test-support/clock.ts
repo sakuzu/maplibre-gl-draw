@@ -10,7 +10,8 @@
  * (`stopped-clock.ts`): the work is cut by its amount alone, the same everywhere.
  *
  * A test of the cutting by time moves a clock of its own (`vi.spyOn(performance, 'now')`). One that
- * measures real time, or waits for it, calls `runClock` at the top of its file.
+ * measures real time reads `machineTime`; a file whose tests all measure it, or wait for it, calls
+ * `runClock` at its top.
  */
 
 /** Stops `performance.now` */
@@ -22,4 +23,9 @@ export function stopClock(): void {
 export function runClock(): void {
   // The stopped one stands in front of that of the prototype
   Reflect.deleteProperty(performance, 'now');
+}
+
+/** The time of the machine (ms), whatever the clock of the tests is at */
+export function machineTime(): number {
+  return Performance.prototype.now.call(performance);
 }
