@@ -97,7 +97,7 @@ async function open(
 
 describe('the playground', () => {
   it('opens on the overview by default: five layers, the dataset under them, the area with a hole selected and both rules in the Legend tab', {
-    timeout: 60_000,
+    timeout: testTimeout(60_000),
   }, async () => {
     const { page, context, errors } = await open();
     await page.waitForFunction(
@@ -193,7 +193,7 @@ describe('the playground', () => {
     expect(errors).toEqual([]);
   });
 
-  it('?plain is empty', { timeout: 60_000 }, async () => {
+  it('?plain is empty', { timeout: testTimeout(60_000) }, async () => {
     const { page, context, errors } = await open('&plain');
     const drawing = await page.evaluate(() => {
       const { draw } = window as unknown as E2EWindow;
@@ -210,7 +210,7 @@ describe('the playground', () => {
   });
 
   it('shows the buttons that move, turn and scale the selection whole, clear of the bar of the drawing tools and of the panels, on a page 900 and 1280 pixels wide', {
-    timeout: 60_000,
+    timeout: testTimeout(60_000),
   }, async () => {
     for (const width of [900, 1280]) {
       const { page, context, errors } = await open('&plain', { width, height: 757 });
@@ -292,7 +292,7 @@ describe('the playground', () => {
   });
 
   it('copies the selection and paints it with its buttons, which stand clear of the other buttons, of the bar of the drawing tools and of the panels', {
-    timeout: 60_000,
+    timeout: testTimeout(60_000),
   }, async () => {
     for (const width of [900, 1280]) {
       const { page, context, errors } = await open('&plain', { width, height: 757 });
@@ -377,7 +377,7 @@ describe('the playground', () => {
   });
 
   it('selects every feature of the layers with its button, and shows how many are selected', {
-    timeout: 60_000,
+    timeout: testTimeout(60_000),
   }, async () => {
     const { page, context, errors } = await open('&plain');
     await page.getByRole('button', { name: 'Stamp', exact: true }).waitFor();
@@ -415,7 +415,7 @@ describe('the playground', () => {
   });
 
   it('takes the last edit back with its button, a step a press, and the button stands clear of the others', {
-    timeout: 60_000,
+    timeout: testTimeout(60_000),
   }, async () => {
     const { page, context, errors } = await open('&plain', { width: 1024, height: 757 });
     await page.getByRole('button', { name: 'Stamp', exact: true }).waitFor();
@@ -482,7 +482,7 @@ describe('the playground', () => {
   });
 
   it('has its switches in the card of actions, which a press and Shift with a letter run, and which show changes made by code', {
-    timeout: 60_000,
+    timeout: testTimeout(60_000),
   }, async () => {
     const { page, context, errors } = await open('&plain');
     const card = page.locator('.mgd-ui [data-role="actions"]');
