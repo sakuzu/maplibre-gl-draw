@@ -16,7 +16,10 @@
  * same few levels as below, as before the sets of motion: the rows of a sketch of an extension
  * without a set draw as they did. The write goes in parts, and a frame between two of them may pack
  * the chunk from the center of a box around the rows before and after the move: float32 rounds the
- * positions from there otherwise, by up to 11 levels at the edge of a line.
+ * positions from there otherwise, by a small part of a pixel, which the rasterizer can turn into up
+ * to 11 levels at the edge of a line (measured). That is a few pixels only (at most 60 measured, of
+ * 64 origins), so the pixels without the same color within a pixel are counted too
+ * (`ROUNDED_PIXELS`): a write that places every row 0.02 of a pixel off leaves more than 30,000.
  *
  * The points, the solid lines, the areas and the Circles of the two paths are the same within a
  * pixel: every pixel of either within 16 levels of the colors the other takes at most 1 pixel away
@@ -99,6 +102,12 @@ const MANY = 1_100;
 
 /** The levels a channel of the fast path may lie off the colors of the current path about it */
 const LEVELS = 16;
+
+/**
+ * The pixels the rounding of another origin may leave without the same color within a pixel (at most
+ * 60 measured)
+ */
+const ROUNDED_PIXELS = 200;
 
 /** The pixels of dashes the fast path may draw otherwise than the current path, the pattern kept */
 const DASH_ENDS = 10;
@@ -351,6 +360,43 @@ async function capture(): Promise<Picture> {
 }
 
 /**
+ * The pixels of either picture that have no pixel of the same color (within 1 level a channel)
+ * at most 1 pixel away in the other: each picture widened by 1 pixel holds every pixel of the
+ * other
+ */
+function unmatchedWithinOnePixel(a: Picture, b: Picture): number {
+  if (a.width !== b.width || a.height !== b.height) return a.width * a.height;
+  const offset = (x: number, y: number) => (y * a.width + x) * 4;
+  const same = (p: Uint8Array, i: number, q: Uint8Array, j: number) =>
+    Math.abs((p[i] as number) - (q[j] as number)) <= 1 &&
+    Math.abs((p[i + 1] as number) - (q[j + 1] as number)) <= 1 &&
+    Math.abs((p[i + 2] as number) - (q[j + 2] as number)) <= 1 &&
+    Math.abs((p[i + 3] as number) - (q[j + 3] as number)) <= 1;
+  let unmatched = 0;
+  for (const [p, q] of [
+    [a.pixels, b.pixels],
+    [b.pixels, a.pixels],
+  ] as const) {
+    for (let y = 0; y < a.height; y++) {
+      for (let x = 0; x < a.width; x++) {
+        const i = offset(x, y);
+        let found = false;
+        for (let dy = -1; dy <= 1 && !found; dy++) {
+          for (let dx = -1; dx <= 1 && !found; dx++) {
+            const nx = x + dx;
+            const ny = y + dy;
+            if (nx < 0 || ny < 0 || nx >= a.width || ny >= a.height) continue;
+            found = same(p, i, q, offset(nx, ny));
+          }
+        }
+        if (!found) unmatched++;
+      }
+    }
+  }
+  return unmatched;
+}
+
+/**
  * The pixels of either picture with a channel more than `levels` off the range the other takes in
  * the 3 by 3 pixels around: `unmatchedBetweenNeighbours` with room for a few levels
  */
@@ -505,6 +551,7 @@ describe('the pictures of many features moved, turned and scaled on the flat map
       expect(offBetweenNeighbours(fast, still, LEVELS)).toBeGreaterThan(1_000);
       expect(offBetweenNeighbours(fast, current, LEVELS)).toBe(0);
       expect(offBetweenNeighbours(current, done, LEVELS)).toBe(0);
+      expect(unmatchedWithinOnePixel(current, done)).toBeLessThan(ROUNDED_PIXELS);
     });
   }
 
@@ -534,6 +581,7 @@ describe('the pictures of many features moved, turned and scaled on the flat map
       // dashes
       if (!slides) expect(unmatchedBetweenNeighbours(fast, current)).toBeLessThanOrEqual(DASH_ENDS);
       expect(offBetweenNeighbours(current, done, LEVELS)).toBe(0);
+      expect(unmatchedWithinOnePixel(current, done)).toBeLessThan(ROUNDED_PIXELS);
     });
   }
 });
@@ -716,6 +764,7 @@ describe('the pictures of rows moved far from the center of the camera on the fl
     expect(unmatchedBetweenNeighbours(fast, still)).toBeGreaterThan(1_000);
     expect(offBetweenNeighbours(fast, current, LEVELS)).toBe(0);
     expect(offBetweenNeighbours(current, done, LEVELS)).toBe(0);
+    expect(unmatchedWithinOnePixel(current, done)).toBeLessThan(ROUNDED_PIXELS);
   });
 
   it('are the same turned about a center far from the center of the camera, and as written', {
@@ -741,6 +790,7 @@ describe('the pictures of rows moved far from the center of the camera on the fl
     expect(unmatchedBetweenNeighbours(fast, still)).toBeGreaterThan(1_000);
     expect(offBetweenNeighbours(fast, current, LEVELS)).toBe(0);
     expect(offBetweenNeighbours(current, done, LEVELS)).toBe(0);
+    expect(unmatchedWithinOnePixel(current, done)).toBeLessThan(ROUNDED_PIXELS);
   });
 });
 
