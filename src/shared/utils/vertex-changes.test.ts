@@ -9,8 +9,7 @@
  * vertex before the span keeps its index, one after it moves by the difference of the lengths,
  * one inside the span goes where its position is, and the others between two of these go to as many
  * between the two in their order (and cannot be followed when there are more or fewer). In a ring
- * that kept its length, every vertex keeps its index unless that changes more of them. One whose
- * ring is gone cannot be followed.
+ * moved as a whole, every vertex keeps its index. One whose ring is gone cannot be followed.
  *
  * The properties are checked on geometries changed at random, with a random generator of a fixed
  * seed written here.
@@ -313,7 +312,6 @@ describe('diffVertices', () => {
   const b = [1, 0];
   const c = [2, 0];
   const d = [3, 0];
-  const e = [4, 0];
   const x = [9, 9];
   const y = [8, 8];
 
@@ -380,12 +378,12 @@ describe('diffVertices', () => {
       ],
       added: [],
     });
-    // b deleted, and x added before e, at once
-    const both = diffVertices(make(line([a, b, c, d, e])), make(line([a, c, d, x, e])));
+    // b deleted, and x added before d, at once
+    const both = diffVertices(make(line([a, b, c, d])), make(line([a, c, x, d])));
     expect(entries(both)).toMatchObject({
       moved: [],
       deleted: [{ index: 1, position: b }],
-      added: [{ index: 3 }],
+      added: [{ index: 2 }],
     });
   });
 
@@ -826,10 +824,10 @@ describe('the rule of a change of rings, of parts and of the vertices of a span'
     expect([0, 1, 2, 3, 4].map((index) => followVertexIndex(fewer, 0, 0, index))).toEqual([
       0, -1, -1, 2, 3,
     ]);
-    // b deleted and x added past c and d, in a line that keeps its length
-    const same = compareRings(make(line([a, b, c, d, e])), make(line([a, c, d, x, e])));
-    expect([0, 1, 2, 3, 4].map((index) => followVertexIndex(same, 0, 0, index))).toEqual([
-      0, -1, 1, 2, 4,
+    // b deleted and x added at the other side of c, in a line that keeps its length
+    const same = compareRings(make(line([a, b, c, d])), make(line([a, c, x, d])));
+    expect([0, 1, 2, 3].map((index) => followVertexIndex(same, 0, 0, index))).toEqual([
+      0, -1, 1, 3,
     ]);
   });
 
@@ -840,7 +838,7 @@ describe('the rule of a change of rings, of parts and of the vertices of a span'
     ]);
   });
 
-  it('keeps the indices when vertices moved together, also onto where others of them were', () => {
+  it('keeps the indices of a shape moved as a whole, also onto one of its corners', () => {
     const corner = [
       [134.161, 38.65],
       [134.171, 38.65],
@@ -857,11 +855,24 @@ describe('the rule of a change of rings, of parts and of the vertices of a span'
     );
     const all = [0, 1, 2, 3, 4, 5];
     expect(all.map((index) => followVertexIndex(spans, 0, 0, index))).toEqual(all);
-    // Some of a line only, the others where they were
-    const some = compareRings(make(line([a, b, c, x, e])), make(line([a, c, d, x, [5, 0]])));
-    expect([0, 1, 2, 3, 4].map((index) => followVertexIndex(some, 0, 0, index))).toEqual([
-      0, 1, 2, 3, 4,
-    ]);
+  });
+
+  it('follows each vertex left by its position when one is deleted and one added at once', () => {
+    const next = random(31);
+    for (let round = 0; round < 500; round++) {
+      const length = 4 + Math.floor(next() * 9);
+      const ring = Array.from({ length }, (_, i) => [i, next()]);
+      const gone = Math.floor(next() * length);
+      const after = ring.filter((_, i) => i !== gone);
+      after.splice(Math.floor(next() * length), 0, [50, next()]);
+      const spans = compareRings(make(line(ring)), make(line(after)));
+      ring.forEach((position, i) => {
+        if (i === gone) return;
+        expect(followVertexIndex(spans, 0, 0, i), JSON.stringify({ ring, after })).toBe(
+          after.indexOf(position),
+        );
+      });
+    }
   });
 
   it('keeps the indices of a shape moved a long way, risen, or with a vertex moved more', () => {
@@ -903,6 +914,13 @@ describe('the rule of a change of rings, of parts and of the vertices of a span'
     );
   });
 
+  it('follows the vertices left when one is moved, one deleted and one added at once', () => {
+    // c kept, b deleted, d moved to y, and x added
+    const spans = compareRings(make(line([a, b, c, d, e])), make(line([a, c, x, [8, 8], e])));
+    expect(followVertexIndex(spans, 0, 0, 2)).toBe(1);
+    expect(followVertexIndex(spans, 0, 0, 4)).toBe(4);
+  });
+
   it('reads a vertex deleted and one added on an even line by the positions', () => {
     const even = [0, 1, 2, 3, 4].map((x) => [x, 0]);
     const spans = compareRings(
@@ -922,7 +940,7 @@ describe('the rule of a change of rings, of parts and of the vertices of a span'
     ]);
   });
 
-  it('follows each vertex to itself on a grid, unless more are found by their positions than lost', () => {
+  it('follows each vertex of a ring moved on a grid to itself, unless more are found than lost', () => {
     const next = random(29);
     const cell = () => Math.floor(next() * 6);
     let others = 0;
@@ -934,8 +952,7 @@ describe('the rule of a change of rings, of parts and of the vertices of a span'
       }
       const ring = [...cells.values()];
       const [dx, dy] = [1 + cell(), cell() - 3];
-      const isMoved = ring.map(() => next() < 0.7);
-      const after = ring.map(([px, py], i) => (isMoved[i] ? [px + dx, py + dy] : [px, py]));
+      const after = ring.map(([px, py]) => [px + dx, py + dy]);
       const spans = compareRings(make([[ring]]), make([[after]]));
       const to = ring.map((_, i) => followVertexIndex(spans, 0, 0, i));
       if (to.every((at, i) => at === i)) continue;

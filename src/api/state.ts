@@ -59,10 +59,9 @@ export interface Selection {
  *   span and one of them, or its two ends). When as many are between the two now as before, they
  *   were moved, and each goes to one of those, in their order. When there are more or fewer, or
  *   one of those was followed there from elsewhere, they cannot be followed.
- * - When the ring has as many vertices as before, there is another reading: every vertex of the
- *   span keeps its index, and those that are not where they were were moved (a shape moved so that a
- *   corner lands where another one was). It is taken unless the positions tell of fewer vertices
- *   changed, a vertex that cannot be followed counted as one deleted and one added.
+ * - When the ring has as many vertices as before and none of them is where it was, the shape may
+ *   have been moved as a whole, so that a corner lands exactly where another one was: every vertex
+ *   keeps its index, unless more vertices are found at their positions than cannot be followed.
  *
  * The rings are matched by their numbers only while there are as many of them as before: when
  * the geometry has another type or another number of parts, no vertex of the feature can be

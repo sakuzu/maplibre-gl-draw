@@ -151,8 +151,8 @@ function span(a: readonly Pos[], b: readonly Pos[]): { p: number; s: number } {
 
 /**
  * Where each vertex of `a` is in `b`, as `VertexRef` follows it (null: it cannot be): in the span by
- * its position, and between two followed so in their order, when there are as many; at its index when
- * that changes no more vertices
+ * its position, and between two followed so in their order, when there are as many. When none is
+ * where it was, at its index, unless more are found than lost
  */
 function follows(a: readonly Pos[], b: readonly Pos[]): Array<number | null> {
   const { p, s } = span(a, b);
@@ -184,12 +184,9 @@ function follows(a: readonly Pos[], b: readonly Pos[]): Array<number | null> {
       out[from + 1 + j] = i;
     });
   }
-  /** The vertices a reading changes: those moved, deleted and added */
-  const cost = (to: ReadonlyArray<number | null>): number =>
-    to.filter((i, k) => i === null || !eqPos(a[k], b[i])).length +
-    b.filter((_, i) => !to.includes(i)).length;
-  const kept = [...a.keys()];
-  return shift === 0 && cost(kept) <= cost(out) ? kept : out;
+  const isWhole = shift === 0 && !a.some((q, i) => eqPos(q, b[i]));
+  const lost = out.filter((i) => i === null).length;
+  return isWhole && lost >= taken.size - (taken.has(null) ? 1 : 0) ? [...a.keys()] : out;
 }
 
 /**

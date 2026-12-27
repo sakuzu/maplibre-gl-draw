@@ -17,8 +17,9 @@
  *   or its two ends): when as many are between the two now as before, they were moved, and go to
  *   those in their order. When there are more or fewer, or one of them was followed there from
  *   elsewhere, they cannot be followed.
- * - When the ring kept its length, its vertices may instead all have moved and kept their indices.
- *   The reading that changes fewer vertices is taken ({@link matchSpan}).
+ * - When the ring kept its length and none of its vertices is where it was, the shape may have been
+ *   moved as a whole: every vertex keeps its index, unless more are found by their positions than
+ *   cannot be followed ({@link matchSpan}).
  * - The rings are matched only while there are as many as before: when the geometry has another
  *   type or another number of parts, no vertex can be followed, and when a part has another
  *   number of rings, no vertex of that part can be.
@@ -223,6 +224,7 @@ export function compareRings(before: VertexGeometry, after: VertexGeometry): Rin
       spans[o + 6] = matchSpan(
         { geometry: before, first: firstB, start, end: lengthB - tail },
         { geometry: after, first: firstA, start, end: lengthA - tail },
+        lengthB === lengthA && start === 0 && tail === 0,
         remap,
       );
       if (lengthB !== lengthA || spans[o + 6] >= 0) keepsIndices = false;
@@ -268,35 +270,43 @@ interface Span {
  * after are at it (in a span that kept its length, one whose position is the one it had stays), and
  * the others as {@link followRuns} says.
  *
- * In a span that kept its length this is one of two readings, and the indices are the other: every
- * vertex that is not where it was moved. The one that changes fewer vertices is taken, the indices
- * when both change as many. By its position a vertex found again is unchanged, and one that cannot
- * be followed counts twice (it was deleted, and another one added), so the positions change fewer
- * when they find more vertices than they lose. A shape moved so that a corner lands where another
- * one was finds one and loses the rest.
+ * A shape moved as a whole may put a corner exactly where another one was, on a grid or a snapped
+ * point, which would let go of all the others. So in a ring that kept its length, and of which no
+ * vertex is where it was, the positions are believed only when they find more vertices than they
+ * lose. While something of the ring is still in its place, equal positions tell of the same vertex:
+ * reading a vertex deleted and one added as moves would give the vertex of one to the other.
  *
- * @returns Where the entries of the span start in `remap`, or -1 when no vertex is matched: each
- *   keeps its index in a span that kept its length, and none can be followed in another
+ * @param isWhole - Whether the span is the whole of a ring that kept its length
+ * @returns Where the entries of the span start in `remap`, or -1 for none: each vertex keeps its
+ *   index in a span that kept its length (nothing matched, or the shape was moved as a whole), and
+ *   none can be followed in another
  */
-function matchSpan(before: Span, after: Span, remap: number[]): number {
+function matchSpan(before: Span, after: Span, isWhole: boolean, remap: number[]): number {
   const { start } = before;
   const count = before.end - start;
   const keepsLength = before.end === after.end;
   if (count === 0 || after.end === start || (keepsLength && count < 2)) return -1;
   const stays = (i: number): boolean =>
     keepsLength && samePosition(before.geometry, before.first + i, after.geometry, after.first + i);
-  const longitude = ({ geometry: g, first }: Span, i: number): number =>
-    g.coordinates[(first + i) * g.valuesPerPosition];
-  // Only a longitude there before and after is worth a key: a shape moved by hand has next to none
-  const longitudes = new Set<number>();
-  for (let i = start; i < before.end; i++) if (!stays(i)) longitudes.add(longitude(before, i));
+  // Equal positions have equal marks. Only a mark there before and after is worth a key: a shape
+  // moved by hand has next to none
+  const markOf = ({ geometry: g, first }: Span, i: number): number => {
+    const at = (first + i) * g.valuesPerPosition;
+    return g.coordinates[at] + g.coordinates[at + 1] * Math.E;
+  };
+  const marks = new Set<number>();
+  let isMovedWhole = isWhole;
+  for (let i = start; i < before.end; i++) {
+    if (stays(i)) isMovedWhole = false;
+    else marks.add(markOf(before, i));
+  }
   // The indices after the change, by position (-1 for a position held twice or more)
   const where = new Map<string, number>();
   const shared = new Set<number>();
   for (let i = start; i < after.end; i++) {
-    const x = longitude(after, i);
-    if (!longitudes.has(x) || stays(i)) continue;
-    shared.add(x);
+    const mark = markOf(after, i);
+    if (!marks.has(mark) || stays(i)) continue;
+    shared.add(mark);
     const key = keyOf(after.geometry, after.first + i);
     where.set(key, where.has(key) ? -1 : i);
   }
@@ -308,7 +318,7 @@ function matchSpan(before: Span, after: Span, remap: number[]): number {
       targets[i - start] = i;
       continue;
     }
-    if (!shared.has(longitude(before, i))) continue;
+    if (!shared.has(markOf(before, i))) continue;
     const key = keyOf(before.geometry, before.first + i);
     if ((where.get(key) ?? -1) >= 0) from.set(key, from.has(key) ? -1 : i);
   }
@@ -320,7 +330,7 @@ function matchSpan(before: Span, after: Span, remap: number[]): number {
   }
   if (found === 0) return -1;
   followRuns(targets, start, after.end);
-  if (keepsLength && targets.reduce((lost, to) => lost + (to < 0 ? 1 : 0), 0) >= found) return -1;
+  if (isMovedWhole && targets.reduce((n, to) => n + (to < 0 ? 1 : 0), 0) >= found) return -1;
   const at = remap.length;
   for (const to of targets) remap.push(to);
   return at;
