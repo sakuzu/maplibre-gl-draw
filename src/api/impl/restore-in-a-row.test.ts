@@ -330,6 +330,37 @@ describe('the changes of a geometry taken back one after the other', () => {
     expect(geometryOf()).toEqual(line(0, 1, 2.5, 3, 4));
   });
 
+  it('takes back a vertex moved and one added in one change', async () => {
+    create(line(0, 1, 2, 3, 4, 5, 6));
+    write(line(0, 1, 8, 2, 3.5, 4, 5, 6));
+    const own = take();
+    // Another user deletes the vertex after the one moved
+    write(line(0, 1, 8, 2, 3.5, 5, 6));
+    take();
+    await restore(own);
+    expect(geometryOf()).toEqual(line(0, 1, 2, 3, 5, 6));
+  });
+
+  it('puts a vertex moved back on its side of one another user added', async () => {
+    create(line(0, 1, 2, 3, 4, 5, 6));
+    write(line(0, 1, 8, 2, 3.5, 4, 5, 6));
+    const own = take();
+    write(line(0, 1, 8, 2, 3.5, 9, 4, 5, 6));
+    take();
+    await restore(own);
+    expect(geometryOf()).toEqual(line(0, 1, 2, 3, 9, 4, 5, 6));
+  });
+
+  it('takes back a vertex moved that another user moved as they deleted one', async () => {
+    create(line(0, 1, 2, 3, 4, 5, 6));
+    write(line(0, 1, 2, 3.5, 4, 5, 6));
+    const own = take();
+    write(line(0, 1, 2, 3.7, 4, 6));
+    take();
+    await restore(own);
+    expect(geometryOf()).toEqual(line(0, 1, 2, 3, 4, 6));
+  });
+
   it('gives back a vertex once two later changes were taken back at once', async () => {
     create(line(0, 1, 2, 3, 4, 5, 6, 7));
     write(line(0, 2, 3, 4, 5, 6, 7));

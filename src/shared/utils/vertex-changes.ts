@@ -13,8 +13,9 @@
  * - A vertex after the span moves its index by the difference of the lengths of the ring.
  * - A vertex inside the span goes to the index where its position is now, when the span holds that
  *   position once before and once after (several places changed at once, a ring turned around).
- *   Any other keeps its index when the ring keeps its length (the vertex was moved), and cannot be
- *   followed when the length changed, or when another vertex went to its index.
+ * - The others are read between two vertices followed so (or an end of the span and one of them,
+ *   or its two ends): when as many are between the two now as before, they were moved, and go to
+ *   those in their order. When there are more or fewer, they cannot be followed.
  * - The rings are matched only while there are as many as before: when the geometry has another
  *   type or another number of parts, no vertex can be followed, and when a part has another
  *   number of rings, no vertex of that part can be.
@@ -261,8 +262,8 @@ interface Span {
 
 /**
  * Where the vertices of a span go: to the vertex at their position, when one vertex before and one
- * after are at it. In a span that kept its length, a vertex whose position is the one it had stays,
- * and one with no such vertex keeps its index unless another went there
+ * after are at it (in a span that kept its length, one whose position is the one it had stays), and
+ * the others as {@link followRuns} says
  *
  * @returns Where the entries of the span start in `remap`, or -1 when no vertex is matched: each
  *   keeps its index in a span that kept its length, and none can be followed in another
@@ -282,27 +283,54 @@ function matchSpan(before: Span, after: Span, remap: number[]): number {
     where.set(key, where.has(key) ? -1 : i);
   }
   const from = new Map<string, number>();
+  const targets = new Int32Array(count).fill(-1);
   for (let i = start; i < before.end; i++) {
-    if (stays(i)) continue;
+    if (stays(i)) {
+      targets[i - start] = i;
+      continue;
+    }
     const key = keyOf(before.geometry, before.first + i);
     if ((where.get(key) ?? -1) >= 0) from.set(key, from.has(key) ? -1 : i);
   }
-  const targets = new Int32Array(count).fill(-1);
-  const isTaken = new Uint8Array(after.end - start);
   let matched = false;
   for (const [key, i] of from) {
     if (i < 0) continue;
-    const to = where.get(key) as number;
-    targets[i - start] = to;
-    isTaken[to - start] = 1;
+    targets[i - start] = where.get(key) as number;
     matched = true;
   }
   if (!matched) return -1;
+  followRuns(targets, start, after.end);
   const at = remap.length;
-  for (let k = 0; k < count; k++) {
-    remap.push(targets[k] < 0 && keepsLength && isTaken[k] === 0 ? start + k : targets[k]);
-  }
+  for (const to of targets) remap.push(to);
   return at;
+}
+
+/**
+ * Follows the vertices of a span no position matched: a run of them between two matched vertices
+ * (the vertices beside the span are matched too) goes to the vertices between the two after the
+ * change, in their order, when there are as many and none of them is matched. The order is the other
+ * way when the two are (a ring turned around)
+ *
+ * @param targets - Where each vertex of the span goes (-1 for none), written to
+ * @param start - The index the span starts at, before and after
+ * @param end - The index it ends at after
+ */
+function followRuns(targets: Int32Array, start: number, end: number): void {
+  const isTaken = new Uint8Array(end - start);
+  for (const to of targets) if (to >= 0) isTaken[to - start] = 1;
+  const count = targets.length;
+  let left = -1;
+  for (let k = 0; k <= count; k++) {
+    if (k < count && targets[k] < 0) continue;
+    const from = left < 0 ? start - 1 : targets[left];
+    const to = k < count ? targets[k] : end;
+    const run = k - left - 1;
+    const step = to > from ? 1 : -1;
+    let isRun = run > 0 && (to - from) * step === run + 1;
+    for (let j = 1; isRun && j <= run; j++) isRun = isTaken[from + j * step - start] === 0;
+    for (let j = 1; isRun && j <= run; j++) targets[left + j] = from + j * step;
+    left = k;
+  }
 }
 
 /** Where the numbers of a matched ring start in `spans`, or -1 when the ring is not matched */
@@ -336,7 +364,7 @@ export function followAt(spans: RingSpans, o: number, index: number): number {
  * @param index - The index of the vertex before the change; the closing position of a closed
  *   ring is the first vertex
  * @returns The index after the change, or -1 when the vertex cannot be followed (it is not in
- *   the geometry before, it was deleted, or its ring is not there after)
+ *   the geometry before, nothing tells where it went, or its ring is not there after)
  */
 export function followVertexIndex(
   spans: RingSpans,
@@ -371,7 +399,8 @@ export function followVertex(spans: RingSpans, ref: VertexRef): VertexRef | null
 
 /**
  * Follows where deleted vertices go: before a vertex, or at the end of the ring. The end is that of
- * the ring after while something of the ring is left: in a ring drawn anew, it is none
+ * the ring after while something of the ring is left: in a ring of another length drawn anew, it is
+ * none. One of the same length reads as a ring whose vertices all moved, which keeps its end
  */
 export function followPlace(spans: RingSpans, o: number, place: number): number {
   const s = spans.spans;

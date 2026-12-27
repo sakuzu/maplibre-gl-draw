@@ -1450,10 +1450,11 @@ export interface FeaturesCollection {
      *   {@link FeatureValues}): a vertex the change moved goes back to where it was, a vertex it
      *   added is deleted, and a vertex it deleted comes back before the vertex that was after
      *   it (at the end when it was the last one; when the vertex that was after it is gone, or
-     *   nothing is left of the ring, it does not come back and is counted as skipped); the other vertices, such as those
-     *   another edit moved since, stay as they are. The vertices are followed from the change to
-     *   now as {@link VertexRef} says; one that cannot be followed is left as it is and counted
-     *   (`EditCounts.skippedVertexCount`), unless a vertex is at its position again: when the
+     *   nothing is left of the ring, it does not come back and is counted as skipped: a ring drawn
+     *   anew with as many vertices reads as one whose vertices all moved); the other vertices, such
+     *   as those another edit moved since, stay as they are. The vertices are followed from the
+     *   change to now as {@link VertexRef} says; one that cannot be followed is left as it is and
+     *   counted (`EditCounts.skippedVertexCount`), unless a vertex is at its position again: when the
      *   edit that took it away is taken back first, it is followed again. A change that
      *   changed the whole geometry (a move, a rotation, a scaling, an edit that changed the type
      *   of the geometry, the number of its parts or the number of the rings of a part) takes the
@@ -2976,9 +2977,11 @@ export interface VertexSelection {
  * - A vertex after the span moves its index by the difference of the lengths of the ring.
  * - A vertex inside the span goes to the index where its position is now, when the span holds that
  *   position once before and once after (several places changed at once, or the ring was turned
- *   around). Any other keeps its index when the ring keeps its length (the vertex was moved), and
- *   cannot be followed when the length changed, or when another vertex went to its index (the
- *   vertex was deleted).
+ *   around).
+ * - The other vertices inside the span are read between two vertices followed so (or an end of the
+ *   span and one of them, or its two ends). When as many are between the two now as before, they
+ *   were moved, and each goes to one of those, in their order (an edit that only moves vertices
+ *   leaves every index as it was). When there are more or fewer, they cannot be followed.
  *
  * The rings are matched by their numbers only while there are as many of them as before: when
  * the geometry has another type or another number of parts, no vertex of the feature can be

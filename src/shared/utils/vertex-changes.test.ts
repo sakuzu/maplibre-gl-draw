@@ -7,8 +7,9 @@
  * The rule is the one `VertexRef` states: each ring is compared before and after, and the span
  * between the vertices equal from its start and those equal from its end is what changed. A
  * vertex before the span keeps its index, one after it moves by the difference of the lengths,
- * one inside it keeps its index when the length is the same and cannot be followed otherwise,
- * and one whose ring is gone cannot be followed.
+ * one inside it goes where its position is, the others between two of these go to as many between
+ * the two in their order (and cannot be followed when there are more or fewer), and one whose ring
+ * is gone cannot be followed.
  *
  * The properties are checked on geometries changed at random, with a random generator of a fixed
  * seed written here.
@@ -167,17 +168,17 @@ describe('followVertex', () => {
     ]);
   });
 
-  it('reads two places changed at once as one span between them', () => {
+  it('follows the vertices moved, and those between them, when a vertex is deleted at once', () => {
     // Vertices 1 and 3 moved: the span is 1 to 3, and vertex 2, inside it, keeps its index
     const moved = compareRings(make(line([a, b, c, d, e])), make(line([a, x, c, y, e])));
     expect([0, 1, 2, 3, 4].map((index) => followVertexIndex(moved, 0, 0, index))).toEqual([
       0, 1, 2, 3, 4,
     ]);
-    // Vertex 1 deleted and vertex 3 moved: the span 1 to 3 changed its length, and vertex 2 is the
-    // one at its position
+    // Vertex 1 deleted and vertex 3 moved: the span 1 to 3 changed its length, vertex 2 is the one at
+    // its position, and one vertex is between it and vertex 4, before and after
     const both = compareRings(make(line([a, b, c, d, e])), make(line([a, c, y, e])));
     expect([0, 1, 2, 3, 4].map((index) => followVertexIndex(both, 0, 0, index))).toEqual([
-      0, -1, 1, -1, 3,
+      0, -1, 1, 2, 3,
     ]);
   });
 
@@ -800,6 +801,34 @@ describe('the rule of a change of rings, of parts and of the vertices of a span'
     const spans = compareRings(make(line([a, b, c, d, e])), make(line([e, d, c, b, a])));
     expect([0, 1, 2, 3, 4].map((index) => followVertexIndex(spans, 0, 0, index))).toEqual([
       4, 3, 2, 1, 0,
+    ]);
+  });
+
+  it('follows a vertex moved as the ring was turned around, or begun elsewhere', () => {
+    const turned = compareRings(make(line([a, b, c, d, e])), make(line([e, d, x, b, a])));
+    expect([0, 1, 2, 3, 4].map((index) => followVertexIndex(turned, 0, 0, index))).toEqual([
+      4, 3, 2, 1, 0,
+    ]);
+    const closed = { closed: true };
+    const begun = compareRings(
+      make(line([a, b, c, d, e]), closed),
+      make(line([c, x, e, a, b]), closed),
+    );
+    expect([0, 1, 2, 3, 4].map((index) => followVertexIndex(begun, 0, 0, index))).toEqual([
+      3, 4, 0, 1, 2,
+    ]);
+  });
+
+  it('cannot follow a vertex to where as many are not, or one that is another', () => {
+    // One vertex is where b and c were: which of the two it was is not told. e was moved
+    const fewer = compareRings(make(line([a, b, c, d, e])), make(line([a, x, d, [8, 8]])));
+    expect([0, 1, 2, 3, 4].map((index) => followVertexIndex(fewer, 0, 0, index))).toEqual([
+      0, -1, -1, 2, 3,
+    ]);
+    // b deleted and x added at the other side of c, in a line that keeps its length
+    const same = compareRings(make(line([a, b, c, d])), make(line([a, c, x, d])));
+    expect([0, 1, 2, 3].map((index) => followVertexIndex(same, 0, 0, index))).toEqual([
+      0, -1, 1, 3,
     ]);
   });
 
