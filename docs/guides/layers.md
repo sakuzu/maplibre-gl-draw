@@ -27,9 +27,10 @@ if (notes) {
 ## Layers
 
 A `Layer` has a `name`, `visible`, `locked`, an `opacity`, an optional
-`styleRule` ([Styles](styles.md)) and optional `metadata` of your own. What
-it holds is read with `layers.countItems` and `layers.listItemIds` (the
-IDs of its features and groups, from the back).
+`styleRule` and an optional `baseStyle`, the look its features share
+([Styles](styles.md)), and optional `metadata` of your own. What it holds
+is read with `layers.countItems` and `layers.listItemIds` (the IDs of its
+features and groups, from the back).
 
 | Method | Does |
 | --- | --- |

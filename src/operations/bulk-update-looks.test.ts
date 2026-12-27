@@ -5,8 +5,8 @@
  * The patch of each look given to `features.updateAll` as a function, and the geometry of a patch
  * against the number of values of the positions of the layers of the target:
  *
- * - The function is called once for the features that have the same type, the same style and the
- *   same zoom of creation, as many times for 10,000 features as for 1,000
+ * - The function is called once for the features in one layer that have the same type, the same
+ *   style and the same zoom of creation, as many times for 10,000 features as for 1,000
  * - The document it writes is the one `update` writes feature by feature with the patch of the
  *   look of each feature, and the counts follow the rules of a patch given whole (a feature it
  *   changes nothing of is not counted, a locked feature stays and is counted, `null` leaves the
@@ -175,9 +175,9 @@ describe('the function of the looks', () => {
       }),
     );
     expect(samples).toEqual([
-      { type: 'Point', style: { strokeColor: '#ff0000' }, createdZoom: 10 },
-      { type: 'Point', style: { strokeColor: '#ff0000' }, createdZoom: 12 },
-      { type: 'Point', style: { strokeColor: '#0000ff' } },
+      { type: 'Point', style: { strokeColor: '#ff0000' }, createdZoom: 10, layerId: 'l' },
+      { type: 'Point', style: { strokeColor: '#ff0000' }, createdZoom: 12, layerId: 'l' },
+      { type: 'Point', style: { strokeColor: '#0000ff' }, layerId: 'l' },
     ]);
     expect(ids.map((id) => draw.features.get(id)?.style.strokeWidth)).toEqual([
       3 / 16,
@@ -189,6 +189,31 @@ describe('the function of the looks', () => {
       3 / 16,
       3 / 4,
       3,
+    ]);
+  });
+
+  it('is called for each layer of features that look the same, and writes the patch of each', async () => {
+    draw.layers.create({ id: 'm', name: 'm', baseStyle: { point: { pointRadius: 20 } } });
+    const ids = ['l', 'm', 'l', 'm'].map((layerId, i) => {
+      const id = `q${i}`;
+      const geometry = { type: 'Point' as const, coordinates: [i, 0] };
+      draw.features.create({ id, type: 'Point', layerId, geometry });
+      return id;
+    });
+    const asked: (string | undefined)[] = [];
+    const counts = await finish(
+      draw.features.updateAll(ids, ({ layerId }) => {
+        asked.push(layerId);
+        return layerId === 'm' ? { style: { pointShape: 'square' } } : null;
+      }),
+    );
+    expect(asked).toEqual(['l', 'm']);
+    expect(counts?.changedCount).toBe(2);
+    expect(ids.map((id) => draw.features.get(id)?.style)).toEqual([
+      {},
+      { pointShape: 'square' },
+      {},
+      { pointShape: 'square' },
     ]);
   });
 

@@ -64,13 +64,13 @@ import {
 } from '../terrain/polygon.js';
 import { reportTerrainCoarsening } from '../terrain/state.js';
 import type { TessellationStep } from '../terrain/tessellation.js';
-import { ByTypeAndColor, RowStyleSlots } from './row-style-slots.js';
+import { ByTypeAndColor, RowStyleSlots, styleDecisionOf } from './row-style-slots.js';
 import type { RowsDraft } from './rows-draft.js';
 import type { DrawnGeometry, RowsToDraw } from './rows-to-draw.js';
 import { dashSegmentLength, packCircleCenter, writeRowStyle } from './table-collect-circle.js';
 import { coordsBox, ringBox, rowPartBox, startPart } from './table-collect-turns.js';
 
-export { RowStyleSlots };
+export { RowStyleSlots, styleDecisionOf };
 
 /** The key of the created zoom in the attributes of a row */
 const CREATED_ZOOM_KEY = drawPropertyKey('createdZoom');

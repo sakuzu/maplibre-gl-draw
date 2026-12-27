@@ -1670,6 +1670,36 @@
       "path": "src/view/terrain/drape/renderer.test.ts",
       "change": "the loop over the runs of a cell is found by its new start (what is checked does not change)",
       "unit": "the order of the rows on terrain"
+    },
+    {
+      "path": "src/operations/bulk-update-looks.test.ts",
+      "change": "the function given to features.updateAll is told the layer of the features and is called for each layer (the samples of the test gain layerId, and a test of two layers is added; the other assertions do not change)",
+      "unit": "the base style of a layer (3.1.0)"
+    },
+    {
+      "path": "src/view/style-rule.test.ts",
+      "change": "resolveFeatureStyle is gone: the style with the color of the rule is put together by layeredStyle, with the base style of the layer (the tests of the color ask it through a helper of the file, and tests of the base style are added; the assertions do not change)",
+      "unit": "the base style of a layer (3.1.0)"
+    },
+    {
+      "path": "src/index.test.ts",
+      "change": "LayerBaseStyle, resolveLayerStyle and sanitizeBaseStyle join the list of the public names",
+      "unit": "the base style of a layer (3.1.0)"
+    },
+    {
+      "path": "src/api/impl/import-export/native-upgrade.test.ts",
+      "change": "the native format written as version 4.1.0, which adds the baseStyle of a layer (the version data of 2.x is brought to)",
+      "unit": "the base style of a layer (3.1.0)"
+    },
+    {
+      "path": "src/api/impl/positionless-documents.test.ts",
+      "change": "the native format written as version 4.1.0, which adds the baseStyle of a layer (the version written, and 4.2.0 for the newer minor version of 4)",
+      "unit": "the base style of a layer (3.1.0)"
+    },
+    {
+      "path": "src/e2e/examples.e2e.test.ts",
+      "change": "the native format written as version 4.1.0 (the version of the document the example downloads)",
+      "unit": "the base style of a layer (3.1.0)"
     }
   ]
 }

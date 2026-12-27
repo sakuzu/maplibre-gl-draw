@@ -66,9 +66,15 @@ export interface BulkFrameRows {
   framedByFeature(type: string): boolean;
   /**
    * The half width and the half height, in CSS px, of the marker of a row of one position of a
-   * type, a style and a position (the extent the frame of a point spans before the margin)
+   * type, a style and a position in a layer, whose base style it takes (the extent the frame of a
+   * point spans before the margin)
    */
-  pointExtent(type: string, style: Feature['style'] | undefined, at: [number, number]): PointHalf;
+  pointExtent(
+    type: string,
+    style: Feature['style'] | undefined,
+    at: [number, number],
+    layerId: string,
+  ): PointHalf;
 }
 
 /** The half width and the half height of the marker of a point, in CSS px */
@@ -100,7 +106,7 @@ export function framedByFeature(
 
 /** What the instances of a group read of its rows while they are made */
 interface Framing {
-  /** The extents of the markers by type and style, made once per group */
+  /** The extents of the markers by type and style, made once per group (its rows in one layer) */
   readonly extents: Map<string, PointHalf>;
   longest: number;
   readsStyles: boolean;
@@ -171,7 +177,8 @@ function writeInstance(
     const key = `${type}\u0000${style}`;
     let extent = framing.extents.get(key);
     if (!extent) {
-      extent = rows.pointExtent(type, reader.styleOf(style), [box[0], box[1]]);
+      const layerId = reader.placeOf(reader.refOf(group, row))?.layerId ?? '';
+      extent = rows.pointExtent(type, reader.styleOf(style), [box[0], box[1]], layerId);
       framing.extents.set(key, extent);
     }
     values[at + 5] = extent[0];

@@ -13,13 +13,15 @@
 import { describe, expect, it } from 'vitest';
 import { MESSAGES_EN } from '../messages.js';
 import { geometryFromCoordinates } from '../shared/utils/coordinates.js';
-import type { Feature, FeatureStyle, StyleRule } from '../store/types.js';
+import type { Feature, FeatureStyle, LayerBaseStyle, StyleRule } from '../store/types.js';
 import {
   applyRuleColor,
+  baseOf,
   deriveLegend,
   evaluateStyleRule,
   getStyleRuleChannel,
-  resolveFeatureStyle,
+  layeredStyle,
+  resolveLayerStyle,
   resolveRuleColor,
 } from './style-rule.js';
 
@@ -208,6 +210,10 @@ describe('the priority of resolveRuleColor / applyRuleColor', () => {
     other: '#888888',
   };
 
+  /** The style of a feature with the color of the rule, as a feature of the type */
+  const styleOf = (feature: Feature, type = 'Polygon') =>
+    layeredStyle(feature.style, resolveRuleColor(feature, rule), undefined, type);
+
   it('returns null when there is no rule', () => {
     expect(resolveRuleColor(makeFeature({ type: 'a' }), undefined)).toBeNull();
   });
@@ -217,32 +223,28 @@ describe('the priority of resolveRuleColor / applyRuleColor', () => {
   });
 
   it('a feature that has its own color beats the rule', () => {
-    const style = resolveFeatureStyle(
-      makeFeature({ type: 'a' }, { fillColor: '#0000ff' }),
-      rule,
-      'fill',
-    );
+    const style = styleOf(makeFeature({ type: 'a' }, { fillColor: '#0000ff' }));
     expect(style?.fillColor).toBe('#0000ff');
   });
 
   it('a feature style other than color does not get in the way of the rule', () => {
-    const style = resolveFeatureStyle(makeFeature({ type: 'a' }, { strokeWidth: 3 }), rule, 'fill');
+    const style = styleOf(makeFeature({ type: 'a' }, { strokeWidth: 3 }));
     expect(style?.fillColor).toBe('#ff0000');
     expect(style?.strokeWidth).toBe(3);
   });
 
   it('the color property that is set changes per channel', () => {
     const feature = makeFeature({ type: 'a' });
-    expect(resolveFeatureStyle(feature, rule, 'point')?.pointColor).toBe('#ff0000');
-    expect(resolveFeatureStyle(feature, rule, 'stroke')?.strokeColor).toBe('#ff0000');
-    expect(resolveFeatureStyle(feature, rule, 'fill')?.fillColor).toBe('#ff0000');
+    expect(styleOf(feature, 'Point')?.pointColor).toBe('#ff0000');
+    expect(styleOf(feature, 'LineString')?.strokeColor).toBe('#ff0000');
+    expect(styleOf(feature, 'Polygon')?.fillColor).toBe('#ff0000');
   });
 
   it('an own color on another channel does not get in the way of the rule', () => {
     // Even for a feature where only the fill is specified individually, the rule color of
     // the stroke takes effect
     const feature = makeFeature({ type: 'a' }, { fillColor: '#0000ff' });
-    expect(resolveFeatureStyle(feature, rule, 'stroke')?.strokeColor).toBe('#ff0000');
+    expect(styleOf(feature, 'LineString')?.strokeColor).toBe('#ff0000');
   });
 
   it('returns the original style as is when the rule color is null', () => {
@@ -255,6 +257,82 @@ describe('the priority of resolveRuleColor / applyRuleColor', () => {
     const style: FeatureStyle = { strokeWidth: 2 };
     applyRuleColor(style, '#ff0000', 'fill');
     expect(style.fillColor).toBeUndefined();
+  });
+});
+
+describe('layeredStyle', () => {
+  const base: LayerBaseStyle = {
+    point: { pointColor: '#aaaaaa', pointRadius: 9 },
+    stroke: { strokeColor: '#bbbbbb', strokeWidth: 5 },
+    fill: { fillColor: '#cccccc', fillOpacity: 0.4, strokeColor: '#ffffff' },
+  };
+
+  it('puts the own style over the color of the rule over the base style, key by key', () => {
+    expect(layeredStyle({ fillOpacity: 0.9 }, '#ff0000', base, 'Polygon')).toEqual({
+      fillColor: '#ff0000',
+      fillOpacity: 0.9,
+      strokeColor: '#ffffff',
+    });
+    expect(layeredStyle({ fillColor: '#0000ff' }, '#ff0000', base, 'Polygon')?.fillColor).toBe(
+      '#0000ff',
+    );
+    expect(layeredStyle({}, null, base, 'Polygon')).toEqual(base.fill);
+  });
+
+  it('takes the part of the base style of the type', () => {
+    const taken = {
+      Point: 'point',
+      MultiPoint: 'point',
+      LineString: 'stroke',
+      MultiLineString: 'stroke',
+      Freehand: 'stroke',
+      Polygon: 'fill',
+      MultiPolygon: 'fill',
+      Circle: 'fill',
+    } as const;
+    for (const [type, part] of Object.entries(taken)) {
+      expect(baseOf(base, type), type).toBe(base[part]);
+    }
+  });
+
+  it('gives an Image and a custom type no base style, and their rule color as before', () => {
+    const own: FeatureStyle = { strokeWidth: 1 };
+    for (const type of ['Image', 'Marker', 'constructor']) {
+      expect(baseOf(base, type), type).toBeUndefined();
+      expect(layeredStyle(own, null, base, type), type).toBe(own);
+      expect(layeredStyle(own, '#ff0000', base, type), type).toEqual({
+        strokeWidth: 1,
+        fillColor: '#ff0000',
+      });
+    }
+  });
+
+  it('reads a key given as undefined as no key', () => {
+    const own: FeatureStyle = { fillColor: undefined, fillOpacity: undefined };
+    expect(layeredStyle(own, null, base, 'Polygon')).toEqual(base.fill);
+    expect(layeredStyle(own, '#ff0000', base, 'Polygon')).toEqual({
+      ...base.fill,
+      fillColor: '#ff0000',
+    });
+  });
+
+  it('gives the own style itself without a base style, and changes nothing it is given', () => {
+    const own: FeatureStyle = { strokeWidth: 1 };
+    expect(layeredStyle(own, null, undefined, 'Polygon')).toBe(own);
+    expect(layeredStyle(own, null, { point: { pointRadius: 9 } }, 'Polygon')).toBe(own);
+    const before = structuredClone(base);
+    layeredStyle(own, '#ff0000', base, 'Polygon');
+    expect(base).toEqual(before);
+    expect(own).toEqual({ strokeWidth: 1 });
+  });
+
+  it('resolveLayerStyle leaves the color of the rule out', () => {
+    const layer = { baseStyle: base, styleRule: { kind: 'single', color: '#ff0000' } };
+    expect(resolveLayerStyle({ fillOpacity: 0.9 }, layer, 'Polygon')).toEqual({
+      ...base.fill,
+      fillOpacity: 0.9,
+    });
+    expect(resolveLayerStyle(undefined, undefined, 'Polygon')).toBeUndefined();
   });
 });
 

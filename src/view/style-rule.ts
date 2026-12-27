@@ -9,10 +9,11 @@
  * same functions can be used both from rendering (FeatureDrawer) and from
  * datasets, they depend on neither the Store, nor WebGL, nor the DOM.
  *
- * The priority of evaluation is "the feature's own color > the layer's rule > the default
- * color". Whether a feature has its own color is decided by the presence of the color
- * property of the relevant channel, to match the existing style resolution (FeatureDrawer
- * merges `style.fillColor` and the like into the defaults property by property).
+ * The priority of evaluation is "the feature's own style > the color of the layer's rule > the
+ * base style of the layer > the default", key by key (`layeredStyle`). Whether a feature has its
+ * own color is decided by the presence of the color property of the relevant channel, to match the
+ * existing style resolution (FeatureDrawer merges `style.fillColor` and the
+ * like into the defaults property by property).
  * Therefore the rule does apply to a feature that only holds things other than colors,
  * such as `{ strokeWidth: 3 }`.
  *
@@ -25,7 +26,14 @@ import { MESSAGES_EN, type Messages, resolveMessages } from '../messages.js';
 import { toHexColor } from '../shared/color.js';
 import { interpolateHexColor } from '../shared/utils/color.js';
 import { deepFreeze } from '../shared/utils/deep-freeze.js';
-import type { Feature, FeatureStyle, FeatureType, StyleRule } from '../store/types.js';
+import type {
+  Feature,
+  FeatureStyle,
+  FeatureType,
+  Layer,
+  LayerBaseStyle,
+  StyleRule,
+} from '../store/types.js';
 
 /**
  * One row of a legend derived by {@link deriveLegend}: a label and a color.
@@ -202,7 +210,7 @@ function ruleColorOf(rule: StyleRule, value: unknown): string {
  * Returns the rule color of a feature, or null when there is no rule.
  *
  * Returns null when there is no rule. The precedence of the feature's own style is a
- * per-channel decision, so it is not decided here (`applyRuleColor` does it).
+ * per-channel decision, so it is not decided here (`layeredStyle` does it).
  *
  * @param feature The target feature
  * @param rule The style rule of the layer (undefined when it is not set)
@@ -241,23 +249,78 @@ export function applyRuleColor(
 }
 
 /**
- * Returns the effective style of a feature under the style rule of its layer.
+ * The part of a base style that a type of feature takes
  *
- * A combination of `resolveRuleColor` and `applyRuleColor`. The rendering path that uses a
- * cache caches only the resolution of the rule color, so it calls the two separately.
+ * This alone decides which types take a base style: the points, the lines and the areas the
+ * library draws. The others (an Image, the custom types) take none, though a rule has a channel
+ * for them.
  *
- * @param feature The target feature
- * @param rule The style rule of the layer
- * @param channel The channel that carries the rule color
- * @returns The effective style
+ * @internal
  */
-export function resolveFeatureStyle(
-  feature: Feature,
-  rule: StyleRule | undefined,
-  channel: StyleRuleChannel,
+export function baseOf(
+  baseStyle: LayerBaseStyle | undefined,
+  type: FeatureType,
 ): FeatureStyle | undefined {
-  const style = feature.style as FeatureStyle | undefined;
-  return applyRuleColor(style, resolveRuleColor(feature, rule), channel);
+  switch (type) {
+    case 'Point':
+    case 'MultiPoint':
+      return baseStyle?.point;
+    case 'LineString':
+    case 'MultiLineString':
+    case 'Freehand':
+      return baseStyle?.stroke;
+    case 'Polygon':
+    case 'MultiPolygon':
+    case 'Circle':
+      return baseStyle?.fill;
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * The style a feature is drawn with, before the defaults: its own style over the color of the
+ * rule over the base style, key by key
+ *
+ * The layers and the datasets put the styles together here. A key whose value is `undefined` is
+ * no key: the one under it shows.
+ *
+ * @param own The feature's own style
+ * @param ruleColor The rule color (null means there is no rule)
+ * @param base The base style of the layer or the dataset
+ * @param type The type of the feature
+ * @returns The style, shared and not to be changed: `own` itself when nothing goes under it, and
+ *   the base style itself when nothing goes over it
+ * @internal
+ */
+export function layeredStyle(
+  own: FeatureStyle | undefined,
+  ruleColor: string | null,
+  base: LayerBaseStyle | undefined,
+  type: FeatureType,
+): FeatureStyle | undefined {
+  const styled = applyRuleColor(own, ruleColor, getStyleRuleChannel(type));
+  const under = baseOf(base, type);
+  if (!under || !styled) return styled ?? under;
+  const look: Record<string, unknown> = { ...under };
+  for (const [key, value] of Object.entries(styled)) {
+    if (value !== undefined) look[key] = value;
+  }
+  return look as FeatureStyle;
+}
+
+/**
+ * The style of a feature over the base style of its layer, without the color of the rule (see
+ * `resolveLayerStyle` of the public entry)
+ *
+ * @internal
+ */
+export function resolveLayerStyle(
+  style: FeatureStyle | undefined,
+  layer: Pick<Layer, 'baseStyle'> | undefined,
+  type: FeatureType,
+): FeatureStyle | undefined {
+  return layeredStyle(style, null, layer?.baseStyle, type);
 }
 
 /**

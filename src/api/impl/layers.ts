@@ -23,6 +23,7 @@ import type {
 import { requireAccepted } from './accepted-ids.js';
 import type { ResourceDeps } from './shared.js';
 import {
+  checkBaseStyle,
   filterEntries,
   invalidInput,
   isRecord,
@@ -46,10 +47,21 @@ const INPUT_KEYS = [
   'locked',
   'opacity',
   'styleRule',
+  'baseStyle',
   'metadata',
   'index',
 ] as const;
-const PATCH_KEYS = ['name', 'visible', 'locked', 'opacity', 'styleRule', 'metadata'] as const;
+const PATCH_KEYS = [
+  'name',
+  'visible',
+  'locked',
+  'opacity',
+  'styleRule',
+  'baseStyle',
+  'metadata',
+] as const;
+/** The keys of a patch that `undefined` removes; the others keep their value */
+const REMOVABLE_KEYS: readonly string[] = ['styleRule', 'baseStyle', 'metadata'];
 const FILTER_KEYS = ['visible', 'locked'] as const;
 
 /** The most IDs a range returns at once */
@@ -365,6 +377,7 @@ export function prepareLayer(
       locked: input.locked ?? false,
       opacity: input.opacity ?? 1,
       styleRule: input.styleRule as StyleRule | undefined,
+      ...(input.baseStyle !== undefined && { baseStyle: input.baseStyle }),
       metadata: input.metadata,
     },
     index,
@@ -380,8 +393,7 @@ function prepareLayerPatch(patch: LayerPatch): Partial<StoredLayer> {
   const updates: Partial<StoredLayer> = {};
   for (const key of PATCH_KEYS) {
     if (!(key in record)) continue;
-    // A styleRule or a metadata given as undefined removes it; the other keys keep their value
-    if (record[key] === undefined && key !== 'styleRule' && key !== 'metadata') continue;
+    if (record[key] === undefined && !REMOVABLE_KEYS.includes(key)) continue;
     (updates as Record<string, unknown>)[key] = record[key];
   }
   return updates;
@@ -399,6 +411,7 @@ function checkLayerFields(record: Record<string, unknown>): void {
   if (styleRule !== undefined && !isStyleRule(styleRule)) {
     throw invalidInput('styleRule is not a valid style rule');
   }
+  checkBaseStyle(record.baseStyle);
   if (metadata !== undefined && !isRecord(metadata)) {
     throw invalidInput('metadata must be an object');
   }

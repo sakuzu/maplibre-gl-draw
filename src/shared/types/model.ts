@@ -458,8 +458,17 @@ export type StyleRule =
     };
 
 /**
+ * The look the features of a layer share (`Layer.baseStyle`), for each part a style rule colors:
+ * `point` for points, `stroke` for lines and `fill` for areas
+ *
+ * The look of a feature is put together key by key, the strongest first: its own style, the
+ * color of the layer rule, the base style of the layer, the default.
+ */
+export type LayerBaseStyle = Partial<Record<'point' | 'stroke' | 'fill', FeatureStyle>>;
+
+/**
  * A layer of the document: an ordered list of features and groups, with its own visibility,
- * lock and style rule
+ * lock, style rule and base style
  *
  * Every feature belongs to one layer. The layers are stacked in the order of
  * `getLayerOrder()`, and within a layer the items (the features in no group, and the groups)
@@ -503,6 +512,8 @@ export interface Layer {
    * it is updated with `updateLayer(id, { styleRule })`.
    */
   styleRule: StyleRule | undefined;
+  /** The look its features share (none when omitted): see {@link LayerBaseStyle} */
+  baseStyle?: LayerBaseStyle | undefined;
 }
 
 /**
@@ -758,7 +769,7 @@ export interface Metadata {
  * first problem. The format is described in the data format reference.
  */
 export interface Data {
-  /** The version of the native format (`'4.0.0'` for this release) */
+  /** The version of the native format (`'4.1.0'` for this release) */
   version: string;
   /** When the data was written (an ISO 8601 timestamp) */
   created?: string;

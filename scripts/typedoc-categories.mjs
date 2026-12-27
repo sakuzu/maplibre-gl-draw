@@ -27,7 +27,7 @@ const MAIN_CATEGORIES = [
   'Datasets',
   'Store',
   'Extensions',
-  'Style rule functions',
+  'Style functions',
   'GeoJSON functions',
   'Parse functions',
   'Image functions',

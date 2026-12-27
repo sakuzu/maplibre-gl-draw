@@ -44,7 +44,8 @@ layerOrder[]: layer IDs and entries of the application, the last is the
               front
 
 layers
-  Layer { id, name, visible, locked, opacity, items[], styleRule?, metadata? }
+  Layer { id, name, visible, locked, opacity, items[], styleRule?,
+          baseStyle?, metadata? }
     items[]: feature IDs and group IDs, the last is the front
 
 groups
@@ -403,7 +404,7 @@ serialize it with `JSON.stringify` and store it as `application/json`.
 
 ```json
 {
-  "version": "4.0.0",
+  "version": "4.1.0",
   "created": "2026-01-05T12:00:00.000Z",
   "modified": "2026-01-05T12:00:00.000Z",
   "metadata": { "title": "Survey", "description": "Field notes" },
@@ -421,6 +422,10 @@ serialize it with `JSON.stringify` and store it as `application/json`.
         "property": "type",
         "map": { "residential": "#ff0000", "commercial": "#00aa00" },
         "other": "#cccccc"
+      },
+      "baseStyle": {
+        "point": { "pointRadius": 6 },
+        "fill": { "fillOpacity": 0.2, "strokeColor": "#ffffff" }
       }
     }
   ],
@@ -462,29 +467,36 @@ serialize it with `JSON.stringify` and store it as `application/json`.
   example, `parcels` is a dataset drawn behind `layer-1`. The order of the
   `layers` array has no meaning
 - `groupId` of a feature in no group, and `styleRule` and `metadata` of a
-  layer that has none, are `undefined`, so `JSON.stringify` leaves them out
+  layer that has none, are `undefined`, so `JSON.stringify` leaves them
+  out. The key `baseStyle` is not there for a layer without one
+- `baseStyle` holds a `FeatureStyle` for each of `point`, `stroke` and
+  `fill` (see [Styles](../guides/styles.md#the-base-style-of-a-layer))
 - The `geometry` of a feature without one is `null` (see
   [Features without a geometry](#features-without-a-geometry))
 
 ### Version
 
-`version` follows semantic versioning. The current version is `4.0.0`.
+`version` follows semantic versioning. The current version is `4.1.0`.
 
 - A minor version only adds fields. Data of an older minor version loads as
   it is. Data of a newer minor version than the last one the library knows
   of its major loads with a warning on the console, and the fields it adds
   are kept but not interpreted. This holds for every major version the
   library reads: `2.x` (newer than `2.0.0`), `3.x` (newer than `3.0.0`) and
-  `4.x` (newer than `4.0.0`)
+  `4.x` (newer than `4.1.0`)
 - Version `4.0.0` lets a feature have the geometry `null` (see
   [Features without a geometry](#features-without-a-geometry)). A reader of
   `3.x` (the library 2.x) cannot read such a feature and refuses the whole
   document, so the major version changed: that reader refuses data of
-  `4.0.0` by its version instead. Every document is written as `4.0.0`,
-  whether it holds a feature without a geometry or not
+  `4.0.0` by its version instead
+- Version `4.1.0` adds the `baseStyle` of a layer. A reader of `4.0.0`
+  (the library 3.0) loads it with the warning, and draws the layer without
+  its base style
+- Every document is written as `4.1.0`, whatever it holds
+- Data of version `4.0.0` loads as it is
 - Data of version `3.x` loads as it is: it holds no feature without a
   geometry
-- Data of version `2.x` is upgraded to `4.0.0` when it is loaded: a
+- Data of version `2.x` is upgraded to `4.1.0` when it is loaded: a
   `coordinates` array becomes the `geometry` of the type, the values of the
   library in `properties` get their prefix, the `order` of a layer becomes
   `items`, a group gets the `layerId` of the layer that lists it, and the
@@ -505,7 +517,8 @@ and the document stays as it was.
 - `version` passes [Version](#version), and `features` is an array
 - Every layer has a non-empty string `id`, a string `name`, boolean
   `visible` and `locked`, a finite `opacity` and an `items` array of
-  strings. `styleRule` and `metadata`, when present, are objects. Layer IDs
+  strings. `styleRule`, `baseStyle` and
+  `metadata`, when present, are objects. Layer IDs
   are unique
 - `layerOrder` is an array of distinct non-empty strings that lists every
   layer of the data
@@ -813,7 +826,8 @@ Both formats check geometries with the same rules.
 A style read from a file (`style` in the native format,
 `maplibre-gl-draw:style` and the simplestyle keys in GeoJSON) is checked key
 by key. A key that fails is dropped; the rest of the style and the feature
-are kept.
+are kept. Each part of the `baseStyle` of a layer is checked the same way,
+and a key of `baseStyle` other than `point`, `stroke` and `fill` is dropped.
 
 | Key | Accepted value |
 | --- | --- |

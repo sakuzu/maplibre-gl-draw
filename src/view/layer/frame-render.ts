@@ -768,14 +768,14 @@ export function readDrawnGroups(
       type === 'Image' ||
       customRenderers.has(type) ||
       extensions.getBoundingBoxCalculator(type) !== undefined,
-    pointExtent: (type, style, at) => {
-      // The extent of the marker is read from the type and the style alone, as the frame of a
-      // point reads it from its feature
+    pointExtent: (type, style, at, layerId) => {
+      // The extent of the marker is read from the type, the style and the layer alone, as the
+      // frame of a point reads it from its feature
       const extent = extensions.resolvePointFrameExtent({
         id: '',
         type,
         geometry: { type: 'Point', coordinates: at },
-        layerId: '',
+        layerId,
         groupId: undefined,
         properties: {},
         style: style ?? {},

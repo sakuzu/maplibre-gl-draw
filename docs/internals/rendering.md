@@ -503,7 +503,7 @@ batcher. It accumulates features of the same kind and style and draws them
 in as few draw calls as the draw order allows.
 
 ```typescript
-batchManager.beginFrame(projectionData, zoom, layer); // styleRule
+batchManager.beginFrame(projectionData, zoom, layer); // styleRule and baseStyle
 for (const feature of features) {
   batchManager.processFeature(feature, isSelected);
 }
@@ -881,7 +881,7 @@ evaluated.
 ```typescript
 class FeatureDrawer {
   drawFeature(feature, projectionData, zoom, layer?): void;
-  // used by the batchers; the layer's styleRule is evaluated here
+  // used by the batchers; the layer's styleRule and baseStyle are put in here
   getPointStyle(feature, layer?): PointStyle;
   getLineStringStrokeStyle(feature, layer?): SDFStrokeStyle;
   getPolygonStyles(feature, layer?): { fillColor; strokeStyle };
@@ -897,9 +897,24 @@ never rewritten with rule colors. The three getters call `resolveStyle()`:
    custom types)
 2. The draw instance's `StyleRuleCache` (the `styleRules` of the render
    scope) resolves `(feature, layer?.styleRule)` to a rule color
-3. `applyRuleColor(feature.style, ruleColor, channel)` puts it on the
-   style. A feature with its own color for that channel keeps it, so the
-   priority is per-feature color, then layer rule, then default
+3. `layeredStyle(feature.style, ruleColor, layer?.baseStyle, type)` puts
+   the style together key by key: the feature's own, the rule color, the
+   part of the layer's `baseStyle` for the type (`baseOf`; none for an
+   Image and a custom type), then the default under them. A key whose
+   value is `undefined` is no key
+
+The rows a layer draws at once do not go through `FeatureDrawer`. Their
+styles are resolved by the same `layeredStyle`, once for each style, type
+and rule color of a group (`RowStyleSlots`), so a base style adds no work
+per row. The tables of the looks (`RowsStyles`, `RowsPalette`) are found
+by the same three, so a layer whose `baseStyle` changed to another
+reference makes them again and fills its chunks again, as it does for a
+new `styleRule`. A dataset uses `layeredStyle` as well, so a layer and a
+dataset with the same rows and the same base style draw the same picture.
+
+What reads the size of a marker outside of the drawing reads it over the
+base style too: the hit test, the search range of its candidates and the
+frames of a selection.
 
 The evaluation itself is a pure function in `view/style-rule.ts`, usable
 without rendering. The rule types are described in the
@@ -1152,7 +1167,8 @@ too much is still correct, rebuilding too little leaves a stale picture.
 | Feature coordinates or properties               | its chunk          |
 | Feature type, visible, style reference, groupId | its layer          |
 | Feature moved to another layer                  | both layers        |
-| Layer styleRule, visible, order; layer deleted  | that layer         |
+| Layer styleRule, baseStyle, visible, order      | that layer         |
+| Layer deleted                                   | that layer         |
 | Layer opacity alone                             | nothing            |
 | Reordering inside a layer (layerReorder)        | that layer         |
 | Group changes (groups, groupReorder)            | all layers         |

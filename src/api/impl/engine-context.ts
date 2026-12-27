@@ -59,13 +59,14 @@ import type { Store } from '../../store/built-in/types.js';
 import type { InstanceDocument } from '../../store/document-access.js';
 import { isFeatureLocked } from '../../store/lock.js';
 import { StoreSpatialIndex } from '../../store/spatial/store-spatial-index.js';
-import type { FeatureStyle, Layer, Mode } from '../../store/types.js';
+import type { Layer, Mode } from '../../store/types.js';
 import { resolveWritableLayerId } from '../../store/writable-layer.js';
 import { pointMarkerReachPx } from '../../view/renderers/point/point-style.js';
 import { createDrawnIndex, type DrawnIndex } from '../../view/sketch/drawn-hits.js';
 import { createDrawnShapes, type DrawnShapes } from '../../view/sketch/drawn-shapes.js';
 import { memberRowsOf } from '../../view/sketch/selected-members.js';
 import { Sketches } from '../../view/sketch/sketches.js';
+import { resolveLayerStyle } from '../../view/style-rule.js';
 import { createSelectionScope, type SelectionScope } from '../../view/ui/selection-scope.js';
 import type { FeatureTypesCollection } from '../extensions.js';
 import { type AcceptedIds, createAcceptedIds } from './accepted-ids.js';
@@ -398,10 +399,14 @@ export function createContext(
     drawnShape: createGlobeShapeResolver(map),
     // A click on the marker of a point hits the point (the look of a point is read at each
     // hit, so a change of the style option applies at once). The candidates are searched as far
-    // as the largest marker the points name, or that of the style option when it is larger
+    // as the largest marker the points or the base styles of the layers name, or that of the style
+    // option when it is larger
     pointMarker: {
-      reachPx: (feature) =>
-        pointMarkerReachPx(feature.style as FeatureStyle | undefined, featureStyle.point.point),
+      reachPx: (feature) => {
+        const layer = store.getLayer(feature.layerId);
+        const style = resolveLayerStyle(feature.style, layer, feature.type);
+        return pointMarkerReachPx(style, featureStyle.point.point);
+      },
       maxReachPx: () => {
         const largest = store.largestPointMarker();
         const defaults = featureStyle.point.point;

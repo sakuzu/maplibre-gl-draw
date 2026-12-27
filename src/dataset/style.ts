@@ -11,9 +11,9 @@
  * polluted).
  */
 
-import type { Feature, FeatureStyle, StyleRule } from '../shared/types/model.js';
+import type { Feature, FeatureStyle, FeatureType, StyleRule } from '../shared/types/model.js';
 import { StyleRuleCache } from '../view/cache/style-rule.js';
-import { applyRuleColor, getStyleRuleChannel, type StyleRuleChannel } from '../view/style-rule.js';
+import { layeredStyle } from '../view/style-rule.js';
 import type { DatasetBaseStyle } from './types.js';
 
 /**
@@ -79,18 +79,15 @@ export class DisplayFeatureStyler {
   /**
    * Returns the feature carrying the rule color and the base style
    *
-   * When the individual style has a color for that channel, the rule has no effect
-   * (applyRuleColor returns the same reference). The base style goes underneath the rule color
-   * and the individual style, so it is spread first and overwritten afterwards. Only when neither
-   * the rule nor the base style had any effect is the original feature returned as it is.
+   * Only when neither the rule nor the base style had any effect is the original feature returned
+   * as it is.
    */
   prepare(feature: Feature): Feature {
     const cached = this.preparedCache.get(feature.id);
     if (cached) return cached;
 
-    const channel = getStyleRuleChannel(feature.type);
     const ruleColor = this.styleCache.resolve(feature, this.styleRule);
-    const style = this.effectiveStyle(feature.style, ruleColor, channel);
+    const style = this.effectiveStyle(feature.style, ruleColor, feature.type);
     const prepared = style === feature.style ? feature : { ...feature, style: style ?? {} };
     this.preparedCache.set(feature.id, prepared);
     return prepared;
@@ -98,7 +95,7 @@ export class DisplayFeatureStyler {
 
   /**
    * The style that `prepare` gives a feature: the individual style over the rule color over the
-   * base style of the channel
+   * base style, as the layers put them together (`layeredStyle`)
    *
    * @param style The individual style (undefined for none)
    * @param ruleColor The rule color (null without a rule)
@@ -106,11 +103,9 @@ export class DisplayFeatureStyler {
   effectiveStyle(
     style: FeatureStyle | undefined,
     ruleColor: string | null,
-    channel: StyleRuleChannel,
+    type: FeatureType,
   ): FeatureStyle | undefined {
-    const styled = applyRuleColor(style, ruleColor, channel);
-    const base = this.baseStyle?.[channel];
-    return base ? { ...base, ...styled } : styled;
+    return layeredStyle(style, ruleColor, this.baseStyle, type);
   }
 
   /** Like `prepare`, but returns the feature as it is when nothing is set */

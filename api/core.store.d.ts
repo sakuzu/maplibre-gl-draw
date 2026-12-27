@@ -347,8 +347,8 @@ export interface Store extends StoreView {
  * - A change written to the Store directly is followed by the instance: an item deleted leaves the
  *   selection, the editing and the items this client hides (at the end of its operation, for an
  *   operation in parts), and a feature it changes is drawn as it is now.
- * - An optional field (`Layer.metadata`, `Layer.styleRule`) may be given as `null`: null is
- *   accepted and read as `undefined`.
+ * - An optional field (`Layer.metadata`, `Layer.styleRule`, `Layer.baseStyle`) may be given as
+ *   `null`: null is accepted and read as `undefined`.
  */
 export interface StoreView {
   /**

@@ -13,6 +13,7 @@ import type { Position } from 'geojson';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import type { TopHit, TopmostHitOptions } from '../../dispatcher/hit-test/topmost.js';
 import type { BBox } from '../../geometry/types.js';
+import type { DrawnInput } from '../../modes/draw/drawn-input.js';
 import type { ModeManager } from '../../modes/manager.js';
 import { formatColor } from '../../shared/color.js';
 import type { BoxSelectionStyleConfig } from '../../shared/config/rendering.js';
@@ -25,9 +26,14 @@ import type { SnapResult as StoredSnapResult } from '../../snapping/types.js';
 import type { Store } from '../../store/built-in/types.js';
 import type { DocumentAccess } from '../../store/document-access.js';
 import type { StoreSpatialIndex } from '../../store/spatial/store-spatial-index.js';
-import type { Feature as StoredFeature, TentativeState } from '../../store/types.js';
+import type {
+  Feature as StoredFeature,
+  Layer as StoredLayer,
+  TentativeState,
+} from '../../store/types.js';
 import { isWritableLayer } from '../../store/writable-layer.js';
 import type { ExternalFiles } from '../../view/external-files.js';
+import { baseOf } from '../../view/style-rule.js';
 import {
   anchorElevationMeters,
   getAnchorElevationGeneration,
@@ -49,7 +55,7 @@ import type {
 } from '../extension/context.js';
 import type { Hit } from '../extension/provider.js';
 import type { ExtensionsCollections } from '../extensions.js';
-import type { Feature, FeatureInput, Layer } from '../model.js';
+import type { Feature, FeatureInput, FeatureStyle, Layer } from '../model.js';
 import type { SelectionStyleOptions } from '../options.js';
 import type { SnapResult } from '../state.js';
 import type { AcceptedIds } from './accepted-ids.js';
@@ -501,6 +507,20 @@ export function toHit(
 }
 
 /**
+ * The style of a feature a built-in mode drew: its own, with each key of the default style of the
+ * mode that the base style of its layer does not give
+ */
+function styleWithDefaults(
+  { type, style }: FeatureInput,
+  defaults: FeatureStyle,
+  layer: StoredLayer | undefined,
+): FeatureStyle {
+  const base = (baseOf(layer?.baseStyle, type) ?? {}) as Record<string, unknown>;
+  const added = Object.entries(defaults).filter(([key]) => base[key] === undefined);
+  return { ...Object.fromEntries(added), ...style };
+}
+
+/**
  * The context of one mode, with what ends it
  *
  * @internal
@@ -568,10 +588,11 @@ export function createModeContext(
     hitTest: base.hitTest,
     snap: base.snap,
     setMode: (mode) => services.modeManager.setMode(mode),
-    commitFeature(input) {
+    commitFeature({ defaultStyle, ...input }: DrawnInput) {
       if (store.isReadOnly() || store.isInteractionLocked()) return null;
       const layerId = input.layerId ?? services.getWritableLayerId();
-      if (layerId === '' || !isWritableLayer(store.getLayer(layerId), store)) {
+      const layer = store.getLayer(layerId);
+      if (layerId === '' || !isWritableLayer(layer, store)) {
         // The layer went away, or was locked or hidden, while drawing: the drawing is dropped
         clearPreview();
         services.modeManager.setMode('select');
@@ -588,6 +609,7 @@ export function createModeContext(
       ) {
         properties[DRAW_PROPERTY_KEYS.createdZoom] = map.getZoom();
       }
+      const style = defaultStyle && styleWithDefaults(input, defaultStyle, layer);
       const id = input.id ?? pendingId ?? undefined;
       // An ID the mode gave is asked to acceptsId; the one the library made for the preview is
       // not, also when the mode gives it back as the ID of the shape
@@ -597,6 +619,7 @@ export function createModeContext(
         const create = () =>
           services.getDraw().features.create({
             ...input,
+            ...(style && { style }),
             ...(id !== undefined && { id }),
             layerId,
             properties: properties as FeatureInput['properties'],

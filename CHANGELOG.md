@@ -6,6 +6,38 @@ the project follows semantic versioning.
 
 ## [Unreleased]
 
+### Added in 3.1.0
+
+- `Layer.baseStyle`, the look the features of a layer share, for each part
+  a style rule colors (`point`, `stroke` and `fill`), given to
+  `layers.create` and `layers.update`. The look of a feature is put
+  together key by key: its own style, the color of the layer rule, the base
+  style, the default. The features are not written, so a layer of any size
+  changes its look in one write. The drawing, the hit test, the frames of a
+  selection, `features.getAppliedStyle` and `features.summarize` take it
+  into account ([Styles](docs/guides/styles.md#the-base-style-of-a-layer)).
+- The type `LayerBaseStyle`. `DatasetBaseStyle` is another name of it.
+- `resolveLayerStyle(style, layer, type)` gives the style of a feature over
+  the base style of its layer, for an extension that draws beside a feature
+  or measures it.
+- `sanitizeBaseStyle(value)` gives the usable part of a base style that
+  came from outside.
+- `FeatureStyleSample.layerId`: the function given to `features.updateAll`
+  is told the layer of the features, and is called for each layer of
+  features that look the same.
+
+### Changed in 3.1.0
+
+- `document.toJSON()` writes the native format 4.1.0, which adds the
+  `baseStyle` of a layer. Data of 4.0.0 loads as it is. The library 3.0
+  loads data of 4.1.0 with a warning on the console and draws the layers
+  without their base style.
+- A freehand stroke drawn into a layer whose base style has a `strokeWidth`
+  for its lines is created without the `strokeWidth` of 3 of its own.
+- A key given as `undefined` in the `style` of a row of a dataset, or in
+  its `baseStyle`, counts as left out: the value under it shows. It used to
+  give the default.
+
 ## [3.0.0] - 2026-12-27
 
 A map holds hundreds of thousands of features: a layer keeps its features

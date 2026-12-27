@@ -11,7 +11,14 @@
 
 import type { Feature as GeoJSONFeature, Geometry as GeoJSONGeometry } from 'geojson';
 import type { ProjectionData } from 'maplibre-gl';
-import type { BoundingBox, Coordinate, Feature, Layer, StyleRule } from '../shared/types/model.js';
+import type {
+  BoundingBox,
+  Coordinate,
+  Feature,
+  Layer,
+  LayerBaseStyle,
+  StyleRule,
+} from '../shared/types/model.js';
 import type { PixelRatioInput } from '../shared/utils/pixel-ratio.js';
 import type { PreparedTable, Table } from '../table/types.js';
 import type { GpuLedger } from '../view/gpu-ledger.js';
@@ -20,7 +27,6 @@ import type { RetainedDrawFactors } from '../view/renderers/draw-factors.js';
 import type { PointStyle } from '../view/renderers/point/point-shape.js';
 import type { RetainedRendererSet } from '../view/renderers/retained.js';
 import type { RowsRenderer } from '../view/renderers/rows/rows-renderer.js';
-import type { StyleRuleChannel } from '../view/style-rule.js';
 import type { TerrainContext } from '../view/terrain/context.js';
 import type { ViewPassFields } from '../view/viewport.js';
 import type {
@@ -31,7 +37,7 @@ import type {
 import type { TriangulationScheduler } from './triangulation.js';
 
 /**
- * The default style of a dataset, per geometry channel.
+ * The default style of a dataset, per geometry channel: the same type as the base style of a layer.
  *
  * It holds a subset of FeatureStyle per channel (the same vocabulary as the rule colors). The
  * features of a dataset often have no individual style, so this is the mechanism
@@ -40,7 +46,7 @@ import type { TriangulationScheduler } from './triangulation.js';
  * The precedence is "the individual style of a feature > the rule color (color only) >
  * baseStyle > the core default".
  */
-export type DatasetBaseStyle = Partial<Record<StyleRuleChannel, Feature['style']>>;
+export type DatasetBaseStyle = LayerBaseStyle;
 
 /**
  * A row passed to a dataset: a GeoJSON feature.

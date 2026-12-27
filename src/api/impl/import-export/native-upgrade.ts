@@ -153,11 +153,11 @@ function upgradeFeature(feature: Json): Json {
 }
 
 /**
- * 3.x to 4.0.0: a feature may have the geometry `null` (a feature without a geometry); data of 3.x
- * has none, so only its version changes
+ * 3.x to the 4.x this library writes: a feature may have the geometry `null` (a feature without a
+ * geometry), and a layer a base style; data of 3.x has none, so only its version changes
  */
 function upgradeFrom3(data: Json): Json {
-  return { ...data, version: '4.0.0' };
+  return { ...data, version: NATIVE_VERSION };
 }
 
 /** A major version of the data this library reads */

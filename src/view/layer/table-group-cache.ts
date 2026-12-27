@@ -9,7 +9,6 @@
 import type { BBox } from '../../geometry/types.js';
 import type { DeltaPart, RowGroup, RowGroupHandle } from '../../store/built-in/drawn-rows.js';
 import type { Layer } from '../../store/types.js';
-import type { RetainedRendererSet } from '../renderers/retained.js';
 import type { RowStateTexture } from '../renderers/row-state.js';
 import type { ViewRange } from '../viewport.js';
 import type { TableLayerSurface } from './row-chunk-cuts.js';
@@ -60,13 +59,17 @@ export interface LayerCache {
   readonly groups: Map<RowGroupHandle, GroupCache>;
   /** The parts of the delta of the layer, by their groups */
   readonly extras: Map<RowGroup, GroupCache>;
+  /** The styles of the rows, made again with a new resolution of the styles or a new rule */
   slots: RowStyleSlots | null;
-  resolver: RetainedRendererSet['styles'] | null;
-  rule: Layer['styleRule'];
+  /** The base style of the layer the slots were made with */
+  base: Layer['baseStyle'];
   companionsGeneration: number;
   /** Advances whenever the rows are to be classified, or their styles resolved, again */
   generation: number;
-  /** The styles of the drawing in one draw (made again with a new resolution of the styles) */
+  /**
+   * The styles of the drawing in one draw (made again with a new resolution of the styles or a new
+   * base style)
+   */
   rowsStyles: RowsStyles | null;
   layer: Layer | null;
   deps: TableDrawDeps | null;

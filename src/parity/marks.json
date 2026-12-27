@@ -17,6 +17,10 @@
       "doc": "docs/reference/data-format.md#version",
       "summary": "The native format is written as version 4.0.0, whatever the document holds, because a feature without a geometry has the geometry null, which a reader of 3.x (the library 2.x) refuses with the whole document; data of 3.x is still read."
     },
+    "layer-base-style": {
+      "doc": "docs/reference/data-format.md#version",
+      "summary": "A layer may have a base style (Layer.baseStyle), under the styles of its features and its style rule. The native format is written as version 4.1.0, which adds baseStyle to the layers; data of 4.0.0 is read as it is."
+    },
     "transform-drags-are-feature-drags": {
       "doc": "docs/reference/events.md#drags",
       "summary": "A drag of the select mode that rotates or resizes the selection is told with kind feature, as a move is, instead of handle: they move the features by an operation alike, and handle names the handles that give a patch."
@@ -34,8 +38,8 @@
     "reads": {
       "document.toJSON | value": {
         "changes": [57],
-        "decisions": ["native-format-version-4"],
-        "after": "57: The layers and groups of toJSON are DocumentLayer and DocumentGroup: the same fields and values. native-format-version-4: The version of the document is 4.0.0."
+        "decisions": ["native-format-version-4", "layer-base-style"],
+        "after": "57: The layers and groups of toJSON are DocumentLayer and DocumentGroup: the same fields and values. native-format-version-4: The version of the document is 4.0.0. layer-base-style: The version of the document is 4.1.0."
       },
       "features.list of 10,001 features | value": {
         "changes": [17],

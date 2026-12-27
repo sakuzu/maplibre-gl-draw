@@ -307,11 +307,12 @@ it as well.
 
 The candidates must be searched as far as the largest marker reaches,
 before any feature is read. The layer keeps the largest `pointRadius` and
-`pointStrokeWidth` the styles of the points name
-(`largestPointMarker`): it reads them from the rows when it is made, raises
-them by the rows each change creates or whose type or style it writes (the
-writes of the instance and those from elsewhere), never lowers them, and
-reads them again after the whole document is replaced. `pointMarker`'s
+`pointStrokeWidth` that the styles of the points and the base styles of
+the layers name (`largestPointMarker`): it reads them from the rows and
+the layers when it is made, raises them by the layers each change creates
+or updates and by the rows it creates or whose type or style it writes
+(the writes of the instance and those from elsewhere), never lowers them,
+and reads them again after the whole document is replaced. `pointMarker`'s
 `maxReachPx` adds the larger of each and of the point style of the
 instance, which can change at any time. A reach larger than the largest
 only adds candidates. `hitTestFeature()`, the path of

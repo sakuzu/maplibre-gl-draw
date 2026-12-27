@@ -234,6 +234,7 @@ export function parseNativeInput(input: unknown, options?: unknown): Promise<Par
           locked: layer.locked,
           opacity: layer.opacity,
           ...(layer.styleRule !== undefined && { styleRule: layer.styleRule }),
+          ...(layer.baseStyle !== undefined && { baseStyle: layer.baseStyle }),
           ...(layer.metadata !== undefined && { metadata: layer.metadata }),
         });
       }

@@ -17,7 +17,7 @@
 
 import { isColor } from '../../../shared/color.js';
 import { deepFreeze } from '../../../shared/utils/deep-freeze.js';
-import type { FeatureStyle } from '../../../store/types.js';
+import type { FeatureStyle, LayerBaseStyle } from '../../../store/types.js';
 import { setOwnProperty } from './own-property.js';
 
 type Check = (value: unknown) => boolean;
@@ -76,6 +76,26 @@ export function sanitizeFeatureStyle(value: unknown): FeatureStyle | undefined {
     kept++;
   }
   return kept > 0 ? (style as FeatureStyle) : undefined;
+}
+
+/** The parts of a base style */
+export const BASE_STYLE_KEYS = ['point', 'stroke', 'fill'] as const;
+
+/**
+ * Returns the usable part of a base style that came from outside (see `sanitizeBaseStyle` of the
+ * public entry)
+ *
+ * @param value The base style as it came
+ * @returns The base style, or undefined when the value is not an object or nothing is left
+ */
+export function sanitizeLayerBaseStyle(value: unknown): LayerBaseStyle | undefined {
+  if (!isRecord(value)) return undefined;
+  const base: LayerBaseStyle = {};
+  for (const key of BASE_STYLE_KEYS) {
+    const style = sanitizeFeatureStyle(value[key]);
+    if (style) base[key] = style;
+  }
+  return Object.keys(base).length > 0 ? base : undefined;
 }
 
 /**

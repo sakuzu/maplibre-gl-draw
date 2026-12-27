@@ -61,10 +61,11 @@ happen between two parts.
 
 ### Saved files
 
-`document.toJSON()` writes the native format `4.0.0`, where 2.x wrote
-`3.0.0`. 3.0 reads the files of 2.x as they are, but 2.x refuses every
-file 3.0 writes. Where several applications, or a server that checks the
-version, read the same files, update all of them before the first save.
+`document.toJSON()` writes the native format `4.0.0` (`4.1.0` from 3.1),
+where 2.x wrote `3.0.0`. 3.0 reads the files of 2.x as they are, but 2.x
+refuses every file 3.0 writes. Where several applications, or a server that
+checks the version, read the same files, update all of them before the
+first save.
 
 ### Lists
 
@@ -450,7 +451,7 @@ npm install @sakuzu/maplibre-gl-draw@^3.0.0
 ```
 
 A file saved by 1.0 (native format 2.x) loads as it is: it is upgraded
-to the format 4.0.0 on load.
+to the format 4.x on load.
 
 ### Create the instance
 

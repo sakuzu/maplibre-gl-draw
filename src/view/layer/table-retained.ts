@@ -79,7 +79,6 @@ import {
 } from '../renderers/rows/rows-renderer.js';
 import { type ChunkBuildBudget, createChunkBuildBudget } from '../retained/chunk-scheduler.js';
 import type { DrawnShapes } from '../sketch/drawn-shapes.js';
-import { applyRuleColor } from '../style-rule.js';
 import { getAnchorElevationGeneration } from '../terrain/anchor.js';
 import type { TerrainContext } from '../terrain/context.js';
 import { getTerrainDrapeDebug } from '../terrain/state.js';
@@ -105,6 +104,7 @@ import {
   RowsStyles,
   type RowsSurface,
   resolveRowStyle,
+  styleDecisionOf,
 } from './table-collect.js';
 import { companionsCutRows, TableCompanions } from './table-companions.js';
 import type {
@@ -832,8 +832,7 @@ export class TableLayerRenderer {
         groups: new Map(),
         extras: new Map(),
         slots: null,
-        resolver: null,
-        rule: undefined,
+        base: undefined,
         companionsGeneration: -1,
         generation: 0,
         rowsStyles: null,
@@ -851,20 +850,21 @@ export class TableLayerRenderer {
     cache.deps = deps;
     const resolver = deps.renderers.styles;
     // What the classification reads: the resolution of the styles, the providers of companions
-    // (where the chunks are cut at their rows); a new style rule changes the colors (and the shapes
-    // it gives the points)
+    // (where the chunks are cut at their rows); a new style rule changes the colors, and a new base
+    // style any of the look (the shapes of the points included)
     const companions = companionsCutRows(drawing)
       ? deps.companions.generation()
       : cache.companionsGeneration;
+    const rebased = cache.base !== layer.baseStyle;
     if (
-      cache.slots === null ||
-      cache.resolver !== resolver ||
-      cache.rule !== layer.styleRule ||
+      cache.slots?.resolver !== resolver ||
+      cache.slots.rule !== layer.styleRule ||
+      rebased ||
       cache.companionsGeneration !== companions
     ) {
-      cache.slots = new RowStyleSlots(resolver, this.packedRows, layer.styleRule, applyRuleColor);
-      cache.resolver = resolver;
-      cache.rule = layer.styleRule;
+      const decide = styleDecisionOf(layer);
+      cache.slots = new RowStyleSlots(resolver, this.packedRows, layer.styleRule, decide);
+      cache.base = layer.baseStyle;
       cache.companionsGeneration = companions;
       cache.generation++;
       this.deltaStale.add(layerId);
@@ -881,9 +881,11 @@ export class TableLayerRenderer {
       cache.generation++;
       this.deltaStale.add(layerId);
     }
-    // The styles of the drawing in one draw: made again with a new resolution of the styles
+    // The styles of the drawing in one draw: made again with a new resolution of the styles, and
+    // with a new base style, as they are kept by the number of the style, the type and the color
+    // of the rule alone
     const rowsStyles = cache.rowsStyles;
-    if (!rowsStyles || rowsStyles.slots.resolver !== resolver) {
+    if (!rowsStyles || rebased || rowsStyles.slots.resolver !== resolver) {
       if (rowsStyles) deps.rows.retirePalette(rowsStyles.palette);
       cache.rowsStyles = new RowsStyles(
         cache.slots,

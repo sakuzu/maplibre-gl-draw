@@ -704,7 +704,7 @@ describe('the examples', () => {
         features: unknown[];
       };
       expect(json.features).toHaveLength(4);
-      if (label === 'Download') expect(json.version).toBe('4.0.0');
+      if (label === 'Download') expect(json.version).toBe('4.1.0');
       else expect(json.type).toBe('FeatureCollection');
     }
 

@@ -1500,6 +1500,18 @@ export const SCENES: readonly Scene[] = [
     (color) => ({ styleRule: { kind: 'single', color } }),
     { styleRule: { kind: 'single', color: '#0f62fe' } },
   ),
+  restyleScene(
+    'setBaseStyle',
+    'Change the base style of the layer (draw.layers.update)',
+    (color) => ({
+      baseStyle: {
+        point: { pointColor: color },
+        stroke: { strokeColor: color },
+        fill: { fillColor: color, strokeColor: '#ffffff' },
+      },
+    }),
+    { styleRule: undefined, baseStyle: { fill: { strokeColor: '#ffffff' } } },
+  ),
   scene({
     name: 'addHigh',
     label: 'Add one line with heights to the document',

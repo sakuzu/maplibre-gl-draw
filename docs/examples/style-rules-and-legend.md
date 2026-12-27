@@ -54,7 +54,7 @@ call to draw a legend itself.
 
 - [Style rules](../guides/styles.md#style-rules) and
   [legends](../guides/styles.md#legends) in the guide to styles, and
-  [which color wins](../guides/styles.md#which-color-wins) between a rule
+  [which style wins](../guides/styles.md#which-style-wins) between a rule
   and the style of a feature
 - [`StyleRule`](../api/maplibre-gl-draw/type-aliases/StyleRule.md) and
   [`deriveLegend`](../api/maplibre-gl-draw/functions/deriveLegend.md)

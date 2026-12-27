@@ -13,6 +13,7 @@ import type { BoundingBox, Feature, Group, Layer, SelectionType } from '../../st
 import { DrawError } from '../errors.js';
 import type { RuntimeOptions } from '../options.js';
 import type { AcceptedIds } from './accepted-ids.js';
+import { BASE_STYLE_KEYS, describeStyleProblem } from './import-export/style-validation.js';
 
 /**
  * The dependencies of the resources. A bare Store and plain functions are enough, so that a
@@ -108,6 +109,18 @@ export function optionalString(value: Record<string, unknown>, key: string): voi
 export function onlyKeys(value: Record<string, unknown>, allowed: readonly string[], what: string) {
   for (const key of Object.keys(value)) {
     if (!allowed.includes(key)) throw invalidInput(`${what} cannot have the key ${key}`);
+  }
+}
+
+/** Throws unless the base style of a layer or a dataset is absent or valid */
+export function checkBaseStyle(value: unknown): void {
+  if (value === undefined) return;
+  if (!isRecord(value)) throw invalidInput('baseStyle must be an object');
+  onlyKeys(value, BASE_STYLE_KEYS, 'baseStyle');
+  for (const [key, style] of Object.entries(value)) {
+    if (style === undefined) continue;
+    const problem = describeStyleProblem(style);
+    if (problem) throw invalidInput(`baseStyle.${key} is ${problem}`);
   }
 }
 

@@ -22,7 +22,7 @@ import { isEmbeddedFileProblem, normalizeEmbeddedFile } from './embedded-file.js
 import { axesToCheck, nameAxes, type ReadCoordinates, readNativeCoordinates } from './file-axes.js';
 import { describeGeometryProblem } from './geometry-validation.js';
 import { NATIVE_MAJORS_READ } from './native-upgrade.js';
-import { sanitizeFeatureStyle } from './style-validation.js';
+import { sanitizeFeatureStyle, sanitizeLayerBaseStyle } from './style-validation.js';
 
 function fail(message: string): never {
   throw new DrawError('invalidInput', `Invalid native data: ${message}`);
@@ -55,7 +55,15 @@ function validateLayer(layer: unknown, index: number): DocumentLayer {
   if (layer.styleRule !== undefined && !isRecord(layer.styleRule)) {
     fail(`${where} has a styleRule that is not an object`);
   }
-  return layer as unknown as DocumentLayer;
+  if (layer.baseStyle !== undefined && !isRecord(layer.baseStyle)) {
+    fail(`${where} has a baseStyle that is not an object`);
+  }
+  if (!('baseStyle' in layer)) return layer as unknown as DocumentLayer;
+  // A key of the wrong type or form is dropped rather than rejecting the file, as in the style of
+  // a feature
+  const { baseStyle: given, ...known } = layer;
+  const baseStyle = sanitizeLayerBaseStyle(given);
+  return { ...known, ...(baseStyle && { baseStyle }) } as unknown as DocumentLayer;
 }
 
 function validateGroup(group: unknown, index: number): DocumentGroup {

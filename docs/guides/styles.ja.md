@@ -1,8 +1,8 @@
 # スタイル
 
-地物の見た目は 3 つのところから決まります。地物自身の
-`style`、そのレイヤーのスタイル規則、インスタンスの既定値です。この
-手引きでは、それぞれの設定、それらが適用される順番、規則から得られる
+地物の見た目は 4 つのところから決まります。地物自身の
+`style`、そのレイヤーのスタイル規則、そのレイヤーの基のスタイル、
+インスタンスの既定値です。この手引きでは、それぞれの設定、それらが適用される順番、規則から得られる
 凡例、ライブラリーが返す文字列 (ホストが自分の言語に差し替えられます) を
 説明します。
 
@@ -29,7 +29,7 @@ draw.features.update(featureId, { style: { fillColor: '#ff9800' } });
 ## 地物自身のスタイル
 
 `Feature.style` は `FeatureStyle` です。どのキーも省略でき、省略した
-キーには規則の色か既定値が使われます。
+キーには、規則の色、レイヤーの基のスタイル、既定値のどれかが使われます。
 
 | 型 | キー |
 | --- | --- |
@@ -60,7 +60,7 @@ draw.features.create({
 
 `features.update` は、スタイルをキーごとに併合します。渡したキーだけが
 変わり、ほかのキーはそのまま残ります。`undefined` を渡したキーは消え、
-その地物には規則の色か既定値がまた使われます。
+その下にある規則の色、基のスタイル、既定値がまた使われます。
 
 ```ts
 // 太くし、色は規則の色に戻す
@@ -144,6 +144,50 @@ draw.options.update({ scaleWithZoom: false });
 ([イベントのリファレンス](../reference/events.md#optionschanged) (英語)
 を参照してください)。
 
+## レイヤーの基のスタイル
+
+レイヤーの `baseStyle` は、そのレイヤーの地物が共有する見た目です。点
+(`point`)、線 (`stroke`)、面 (`fill`。輪郭も含みます) ごとに、
+`FeatureStyle` の一部を 1 つずつ渡します。
+
+```ts
+// 面の輪郭を白く、塗りを薄くし、線を太くする
+draw.layers.update(layerId, {
+  baseStyle: {
+    stroke: { strokeWidth: 4 },
+    fill: { fillOpacity: 0.2, strokeColor: '#ffffff', strokeWidth: 1 },
+  },
+});
+
+// 外す
+draw.layers.update(layerId, { baseStyle: undefined });
+```
+
+- 地物には何も書き込みません。地物がいくつあっても 1 回の書き込みで
+  変わり、後から描いた地物にも効きます。自分のキーを持つ地物は、その
+  キーを保ちます
+- `layers.update` は基のスタイルを丸ごと置き換えます。1 つのキーだけを
+  変えるときは、今の値のそのキーを変えたものを渡してください
+- `Image` と独自の型の地物には効きません
+- 文書と一緒に保存され、変更は `layer.updated` で届きます。GeoJSON への
+  書き出しには、規則の色と同じく、入りません
+- 手描きの線は、自分の `strokeWidth` に 3 を持って作られます。ただし、
+  レイヤーの基のスタイルに `strokeWidth` があるときは持ちません
+- `FeatureStyle` が定めていないキーは、地物のスタイルと同じく、そのまま
+  保ちます
+
+`layers.create` と `layers.update` は、正しくない基のスタイルを
+`invalidInput` で断ります。`sanitizeBaseStyle(value)` は、外から来た値の
+使える部分を返します。地物のそばに何かを描いたり、地物の大きさを測ったり
+する拡張は、基のスタイルに重ねたスタイルを `resolveLayerStyle` で
+読みます。
+
+```ts
+import { resolveLayerStyle } from '@sakuzu/maplibre-gl-draw';
+
+const style = resolveLayerStyle(feature.style, draw.layers.get(layerId), feature.type);
+```
+
 ## スタイル規則
 
 レイヤーの `styleRule` は、各地物のプロパティーから色を決めます。
@@ -202,16 +246,21 @@ draw.layers.update(layerId, { styleRule: undefined });
 データセットでも同じ型の規則を使えます。
 [大量のデータを表示する](large-data.ja.md) を参照してください。
 
-## どの色が使われるか
+## どのスタイルが使われるか
 
-1. 地物自身の、そのチャンネルの色。点は `pointColor`、線は
-   `strokeColor`、面とそれ以外の型は `fillColor`
-2. レイヤーの規則
-3. インスタンスの既定値
+見た目はキーごとに決まります。次の上のものから順に見て、そのキーを持つ
+最初のものが使われます。値が `undefined` のキーは、無いものとして扱い
+ます。
+
+1. 地物自身の `style`
+2. レイヤーの規則。1 つのチャンネルの色だけを決めます。点は
+   `pointColor`、線は `strokeColor`、面とそれ以外の型は `fillColor`
+   です
+3. レイヤーの `baseStyle`
+4. インスタンスの既定値
 
 - 規則が色を決めるのは 1 つのチャンネルだけです。面の塗りは規則から
-  決まり、輪郭は、スタイルで `strokeColor` を指定しない限り既定のまま
-  です
+  決まり、輪郭は、自分のスタイル、基のスタイル、既定値から決まります
 - 色以外のスタイルのキー (幅、不透明度、線の種類) は、規則の色と一緒に
   適用されます
 - そのプロパティーを持たない地物や、値が規則に当てはまらない
@@ -359,6 +408,9 @@ deriveLegend(rule, { legendOther: 'Autres' });
 - [`evaluateStyleRule`](../api/maplibre-gl-draw/functions/evaluateStyleRule.md)
   と
   [`getStyleRuleChannel`](../api/maplibre-gl-draw/functions/getStyleRuleChannel.md)
+- [`LayerBaseStyle`](../api/maplibre-gl-draw/type-aliases/LayerBaseStyle.md)、
+  [`resolveLayerStyle`](../api/maplibre-gl-draw/functions/resolveLayerStyle.md)、
+  [`sanitizeBaseStyle`](../api/maplibre-gl-draw/functions/sanitizeBaseStyle.md)
 - [`RuntimeOptions`](../api/maplibre-gl-draw/interfaces/RuntimeOptions.md)
   (`style`、`previewStyle`、`selectionStyle`、`scaleWithZoom`、
   `messages`) と

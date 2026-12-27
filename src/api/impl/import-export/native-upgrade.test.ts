@@ -115,8 +115,8 @@ describe('upgradeNativeData', () => {
   it('brings data of version 2 to the version this library writes', () => {
     const data = upgrade(document2());
 
-    expect(data.version).toBe('4.0.0');
-    expect(NATIVE_VERSION).toBe('4.0.0');
+    expect(data.version).toBe('4.1.0');
+    expect(NATIVE_VERSION).toBe('4.1.0');
     expect(data.metadata).toEqual({ title: 'Old' });
     expect(data.layerOrder).toEqual(['l1', 'l2']);
   });

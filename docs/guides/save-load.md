@@ -60,7 +60,7 @@ link.click();
 URL.revokeObjectURL(link.href);
 ```
 
-- The native document carries the version of its format, `4.0.0`
+- The native document carries the version of its format, `4.1.0`
 - The GeoJSON follows RFC 7946: rings follow the right-hand rule,
   positions are rounded to 7 decimal places, and the `FeatureCollection`
   carries a `bbox`

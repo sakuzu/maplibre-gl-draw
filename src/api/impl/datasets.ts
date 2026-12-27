@@ -35,9 +35,9 @@ import { DrawError } from '../errors.js';
 import type { ScreenPoint } from '../events.js';
 import type { StyleRule } from '../model.js';
 import type { EventHub } from './events.js';
-import { describeStyleProblem } from './import-export/style-validation.js';
 import { toBBox, toBoundingBox, toDatasetRow } from './rows.js';
 import {
+  checkBaseStyle,
   invalidInput,
   isRecord,
   notFound,
@@ -88,17 +88,6 @@ const EVENT_NAMES = {
 // ============================================================================
 // Checks
 // ============================================================================
-
-function checkBaseStyle(value: unknown): void {
-  if (value === undefined) return;
-  if (!isRecord(value)) throw invalidInput('baseStyle must be an object');
-  onlyKeys(value, ['point', 'stroke', 'fill'], 'baseStyle');
-  for (const [key, style] of Object.entries(value)) {
-    if (style === undefined) continue;
-    const problem = describeStyleProblem(style);
-    if (problem) throw invalidInput(`baseStyle.${key} is ${problem}`);
-  }
-}
 
 function checkThinning(value: unknown): void {
   if (value === undefined || value === null) return;

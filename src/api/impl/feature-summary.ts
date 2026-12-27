@@ -20,6 +20,7 @@ import {
   evaluateStyleRuleValue,
   getStyleRuleChannel,
   getStyleRuleColorKey,
+  layeredStyle,
   type StyleRuleChannel,
 } from '../../view/style-rule.js';
 import type { FeatureTarget } from '../features.js';
@@ -28,6 +29,7 @@ import type {
   FeatureStyleResolved,
   FeatureSummary,
   FeatureType,
+  LayerBaseStyle,
   StyleRule,
 } from '../model.js';
 import { mergeAppliedStyle } from './applied-style.js';
@@ -53,6 +55,9 @@ interface LookGroup {
   /** The key of the style the color of the layer rule goes to */
   readonly colorKey: StyleKey;
   readonly rule: StyleRule | undefined;
+  /** The base style of the layer */
+  readonly base: LayerBaseStyle | undefined;
+  readonly type: string;
   /** The styles read so far, each with whether the layer rule gives its color */
   readonly styles: Map<unknown, boolean>;
   /** The rows whose color is that of the rule for their attribute, in the order of the target */
@@ -185,7 +190,8 @@ export function createFeatureSummary(
       const channel = getStyleRuleChannel(type);
       const colorKey = getStyleRuleColorKey(channel);
       const rule = layer?.styleRule;
-      return { defaults, channel, colorKey, rule, styles: new Map(), ruled: [] };
+      const base = layer?.baseStyle;
+      return { defaults, channel, colorKey, rule, base, type, styles: new Map(), ruled: [] };
     };
 
     /** Takes in a style seen for the first time in its group; whether the rule colors it */
@@ -193,14 +199,16 @@ export function createFeatureSummary(
       for (const [key, value] of Object.entries(style ?? {})) {
         if (value !== undefined) ownKeys.add(key);
       }
-      const { rule, channel, colorKey, defaults } = group;
+      const { rule, channel, colorKey, defaults, base, type } = group;
       // A rule of one color, or that names no attribute yet, reads none: its color is known here
       const byValue = rule !== undefined && readsAttribute(rule);
       const color = rule && !byValue ? evaluateStyleRuleValue(rule, undefined) : '';
       const colored = rule ? applyRuleColor(style, color, channel) : style;
+      // Whether the rule gives the color is told before the base style goes under it
       const ruled = byValue && colored !== style;
+      const look = layeredStyle(colored, null, base, type);
       countWork(counts, 'objectsCreated');
-      shared.add(mergeAppliedStyle(defaults, colored), styleKeys, ruled ? colorKey : null);
+      shared.add(mergeAppliedStyle(defaults, look), styleKeys, ruled ? colorKey : null);
       return ruled;
     };
 

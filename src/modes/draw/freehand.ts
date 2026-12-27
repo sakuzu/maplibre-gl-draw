@@ -5,13 +5,15 @@
  * The freehand drawing mode: a drag draws a line, which is created when the drag ends. The mode
  * stays, so several strokes can be drawn one after another.
  *
- * It is written to the extension contract, through the `ModeContext` alone.
+ * It is written to the extension contract, through the `ModeContext` alone, but for the style it
+ * gives a line whose layer has none (`DrawnInput`).
  */
 
 import type { Position } from 'geojson';
 import type { ModeFactory } from '../../api/extension/mode.js';
 import type { SnapPreference } from '../../api/state.js';
 import { deepFreeze } from '../../shared/utils/deep-freeze.js';
+import type { DrawnInput } from './drawn-input.js';
 
 /** Minimum distance for adding a position (in degrees) */
 const MIN_DISTANCE_DEGREES = 0.00001;
@@ -118,12 +120,13 @@ export const drawFreehandMode: ModeFactory = (ctx) => {
       if (farEnough(stroke[stroke.length - 1], next)) stroke.push(next);
       if (stroke.length >= 2) {
         // The line is not selected, so that drawing can go on
-        ctx.commitFeature({
+        const input: DrawnInput = {
           type: 'Freehand',
           geometry: { type: 'LineString', coordinates: stroke },
-          // The same default color as a line
-          style: { strokeWidth: 3 },
-        });
+          // The same default color as a line, and wider, unless its layer has a width
+          defaultStyle: { strokeWidth: 3 },
+        };
+        ctx.commitFeature(input);
       }
       dropStroke();
       releasePan();

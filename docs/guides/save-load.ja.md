@@ -60,7 +60,7 @@ link.click();
 URL.revokeObjectURL(link.href);
 ```
 
-- 独自の形式の文書には、形式の版 `4.0.0` が入ります
+- 独自の形式の文書には、形式の版 `4.1.0` が入ります
 - GeoJSON は RFC 7946 に従います。リングは右手の法則に従い、位置は
   小数 7 桁に丸め、`FeatureCollection` には `bbox` が付きます
 - GeoJSON に置き場所のある高さは、WGS 84 の楕円体からの高さ (`axes.z` が

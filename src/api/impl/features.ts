@@ -36,7 +36,7 @@ import type {
   Feature as StoredFeature,
   FeatureStyle as StoredFeatureStyle,
 } from '../../store/types.js';
-import { getStyleRuleChannel, resolveFeatureStyle } from '../../view/style-rule.js';
+import { layeredStyle, resolveRuleColor } from '../../view/style-rule.js';
 import { DrawError } from '../errors.js';
 import type { ExtensionsCollections } from '../extensions.js';
 import type {
@@ -855,9 +855,9 @@ function withoutUndefined(value: object): Record<string, unknown> {
 // ============================================================================
 
 /**
- * The look a feature is drawn with: the defaults of the options, the color of the layer rule
- * and the style of the feature, in that order. The colors of the options and of the feature
- * are the strings given, never rounded
+ * The look a feature is drawn with: the defaults of the options, the base style of the layer, the
+ * color of its rule and the style of the feature, in that order. The colors of the options and of
+ * the feature are the strings given, never rounded
  */
 function appliedStyle(
   store: DocumentAccess,
@@ -866,6 +866,7 @@ function appliedStyle(
 ): FeatureStyleResolved {
   const defaults = toAppliedDefaults(style, feature.type);
   const layer = store.getLayer(feature.layerId);
-  const own = resolveFeatureStyle(feature, layer?.styleRule, getStyleRuleChannel(feature.type));
+  const ruleColor = resolveRuleColor(feature, layer?.styleRule);
+  const own = layeredStyle(feature.style, ruleColor, layer?.baseStyle, feature.type);
   return mergeAppliedStyle(defaults, own);
 }

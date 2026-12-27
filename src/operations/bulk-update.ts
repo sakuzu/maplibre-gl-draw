@@ -10,7 +10,8 @@
  *   thousand rows of a few kinds ask for a few of them. The attributes are merged with those of
  *   each feature when it is written, as `update` merges them.
  * - A patch given as a function of how the features look is asked once per look: the kind of row
- *   with the zoom the feature was created at, read with the type and the style as a column. It is
+ *   with the zoom the feature was created at, read with the type and the style as a column, and the
+ *   layer the feature is in. It is
  *   asked before the part that first reaches a feature of that look, outside the transaction of the
  *   part, and what it returns is checked as a patch given whole is, its geometry against the axes
  *   of each feature it is written to. `null` leaves the features of the look as they are. A
@@ -31,7 +32,7 @@ import {
   kindOfAxes,
 } from '../shared/utils/position-axes.js';
 import type { FeatureRowField } from '../store/built-in/types.js';
-import type { InstanceDocument } from '../store/document-access.js';
+import type { FeatureValuesRead, InstanceDocument } from '../store/document-access.js';
 import type { Feature, FeatureStyle, PositionAxes } from '../store/types.js';
 import type { BulkBatchWork } from './bulk-work.js';
 
@@ -168,8 +169,8 @@ function onlyLockOrVisibility(patch: SamePatch): boolean {
  *
  * - The function of the looks is asked before each part, outside its transaction (`beforePart`),
  *   for the looks of the features the part may write that it was not asked for yet. A feature of
- *   a look it was not asked for when the part writes it (its type, its style or its zoom of
- *   creation changed since) ends the part before it, and is asked for before the next part. An
+ *   a look it was not asked for when the part writes it (its type, its style, its zoom of creation
+ *   or its layer changed since) ends the part before it, and is asked for before the next part. An
  *   error the function meets stops the work where the part reaches the first feature of that
  *   look: the features before it are written.
  * - For a patch of a look, it decides the locks (`BulkStartOptions.decidesLocks`): a locked
@@ -240,26 +241,43 @@ export function createUpdateAllWork(
 
   /**
    * The values of each kind of row: by its style as the rows hold it, its type, and for a patch
-   * of a look the zoom it was created at (undefined for none)
+   * of a look the zoom it was created at and its layer (undefined for none, as for the same patch)
    */
-  const kinds = new Map<unknown, Map<string, Map<number | undefined, KindWrite>>>();
+  const kinds = new Map<
+    unknown,
+    Map<string, Map<number | undefined, Map<string | undefined, KindWrite>>>
+  >();
 
   /** The zoom of creation a kind of row is told by (none for the same patch) */
   const zoomOf = (createdZoom: unknown): number | undefined =>
     ofLook && typeof createdZoom === 'number' ? createdZoom : undefined;
 
-  /** The kind of a type, a style and a zoom of creation, when it was made */
-  const madeKind = (type: string, style: unknown, zoom: number | undefined) =>
-    kinds.get(style)?.get(type)?.get(zoom);
+  /** The layer a kind of row is told by (none for the same patch) */
+  const layerOf = (read: FeatureValuesRead): string | undefined =>
+    ofLook ? read.layerId : undefined;
 
-  /** Makes the kind of a type, a style and a zoom of creation: the function asked for a look */
-  const makeKind = (type: string, style: unknown, zoom: number | undefined): KindWrite => {
+  /** The kind of a type, a style, a zoom of creation and a layer, when it was made */
+  const madeKind = (
+    type: string,
+    style: unknown,
+    zoom: number | undefined,
+    layerId: string | undefined,
+  ) => kinds.get(style)?.get(type)?.get(zoom)?.get(layerId);
+
+  /** Makes the kind of a type, a style, a zoom and a layer: the function asked for a look */
+  const makeKind = (
+    type: string,
+    style: unknown,
+    zoom: number | undefined,
+    layerId: string | undefined,
+  ): KindWrite => {
     let patch: SamePatch | null = given as SamePatch;
     if (ofLook) {
       const sample: FeatureStyleSample = {
         type,
         style: (style ?? NO_STYLE) as Readonly<FeatureStyle>,
         ...(zoom !== undefined && { createdZoom: zoom }),
+        ...(layerId !== undefined && { layerId }),
       };
       const asked = ofLook.ask(sample);
       patch = asked === null ? null : ofLook.check(asked);
@@ -275,7 +293,12 @@ export function createUpdateAllWork(
       byZoom = new Map();
       byType.set(type, byZoom);
     }
-    byZoom.set(zoom, kind);
+    let byLayer = byZoom.get(zoom);
+    if (!byLayer) {
+      byLayer = new Map();
+      byZoom.set(zoom, byLayer);
+    }
+    byLayer.set(layerId, kind);
     return kind;
   };
 
@@ -300,11 +323,12 @@ export function createUpdateAllWork(
     type: string,
     style: unknown,
     createdZoom: unknown,
+    layerId: string | undefined,
     id: string,
   ): boolean => {
     try {
       const zoom = zoomOf(createdZoom);
-      const kind = madeKind(type, style, zoom) ?? makeKind(type, style, zoom);
+      const kind = madeKind(type, style, zoom, layerId) ?? makeKind(type, style, zoom, layerId);
       if (kind.patch !== null && !isChecked(kind, id)) {
         const axes = layer.getFeature(id)?.axes;
         look.checkGeometry(type, axes, kind.patch);
@@ -326,11 +350,12 @@ export function createUpdateAllWork(
     type: string,
     style: unknown,
     createdZoom: unknown,
+    layerId: string | undefined,
     id: string,
   ): KindWrite | undefined => {
     const zoom = zoomOf(createdZoom);
-    if (!ofLook) return madeKind(type, style, zoom) ?? makeKind(type, style, zoom);
-    const kind = madeKind(type, style, zoom);
+    const kind = madeKind(type, style, zoom, layerId);
+    if (!ofLook) return kind ?? makeKind(type, style, zoom, layerId);
     return kind && isChecked(kind, id) ? kind : undefined;
   };
 
@@ -355,8 +380,10 @@ export function createUpdateAllWork(
       const types = fields.get('type') ?? [];
       const styles = fields.get('style') ?? [];
       const zooms = fields.get(CREATED_ZOOM_FIELD);
+      const layerId = layerOf(read);
       for (let k = 0; k < read.indices.length; k++) {
-        if (!askLook(look, String(types[k]), styles[k], zooms?.[k], ids[read.indices[k]])) return;
+        const id = ids[read.indices[k]];
+        if (!askLook(look, String(types[k]), styles[k], zooms?.[k], layerId, id)) return;
       }
       // An ID that is no feature any more ends a run without being read: it is passed over
       start = read.end > start ? read.end : start + 1;
@@ -374,10 +401,11 @@ export function createUpdateAllWork(
         const visibles = fields.get('visible') ?? [];
         const lockeds = fields.get('locked') ?? [];
         const zooms = fields.get(CREATED_ZOOM_FIELD);
+        const layerId = layerOf(read);
         for (let k = 0; k < read.indices.length; k++) {
           const at = read.indices[k];
           const id = ids[at];
-          const kind = kindToWrite(String(types[k]), styles[k], zooms?.[k], id);
+          const kind = kindToWrite(String(types[k]), styles[k], zooms?.[k], layerId, id);
           // A feature of a look the function was not asked for ends the part before it: the work
           // stops there when the function met an error
           if (!kind) {

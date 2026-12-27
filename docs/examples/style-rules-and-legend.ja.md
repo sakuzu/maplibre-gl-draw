@@ -52,7 +52,7 @@ style-rules-and-legend
 
 - スタイルのガイドの[スタイル規則](../guides/styles.ja.md#スタイル規則)と
   [凡例](../guides/styles.ja.md#凡例)。規則と地物のスタイルの
-  [どの色が使われるか](../guides/styles.ja.md#どの色が使われるか)も
+  [どのスタイルが使われるか](../guides/styles.ja.md#どのスタイルが使われるか)も
   説明します
 - [`StyleRule`](../api/maplibre-gl-draw/type-aliases/StyleRule.md) と
   [`deriveLegend`](../api/maplibre-gl-draw/functions/deriveLegend.md)

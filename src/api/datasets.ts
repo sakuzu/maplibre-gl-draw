@@ -9,7 +9,7 @@ import type { Feature as GeoJSONFeature, Geometry, Position } from 'geojson';
 import type { BBox } from '../geometry/types.js';
 import type { PreparedTable, Table } from '../table/index.js';
 import type { ScreenPoint } from './events.js';
-import type { FeatureStyle, FeatureType, StyleRule } from './model.js';
+import type { FeatureStyle, FeatureType, LayerBaseStyle, StyleRule } from './model.js';
 
 /**
  * A row of a dataset, given and read as a GeoJSON feature. Its geometry may be `null`, as
@@ -42,7 +42,7 @@ export interface DatasetPlacement {
  * The default look of the rows of a dataset for each part a style rule colors (`point`,
  * `stroke` and `fill`). A row without a look of its own takes it.
  */
-export type DatasetBaseStyle = Partial<Record<'point' | 'stroke' | 'fill', FeatureStyle>>;
+export type DatasetBaseStyle = LayerBaseStyle;
 
 /** The scale factor and the opacity the rows of a dataset are drawn with at a zoom. */
 export type DatasetZoomScale = (zoom: number) => { scale: number; opacity: number };

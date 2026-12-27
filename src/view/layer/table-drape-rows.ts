@@ -20,14 +20,13 @@ import type { DeltaInsert, DrawnRows, RowGroup } from '../../store/built-in/draw
 import type { DocumentAccess } from '../../store/document-access.js';
 import { hasRowBit } from '../../store/memory/row-filters.js';
 import type { RetainedStyleResolver } from '../renderers/retained.js';
-import { applyRuleColor } from '../style-rule.js';
 import {
   type DrapeStoreRow,
   type DrapeStoreRows,
   isCollectedForDrape,
 } from '../terrain/drape/pass.js';
 import { rowsToDrawOf } from './rows-to-draw.js';
-import { RowStyleSlots, rowCreatedZoom, rowGeometryOf } from './table-collect.js';
+import { RowStyleSlots, rowCreatedZoom, rowGeometryOf, styleDecisionOf } from './table-collect.js';
 
 /**
  * The rows of the layers of a Store as the drape collects them
@@ -53,7 +52,7 @@ export function drapeRowsOf(
       const table = reader.table(layerId);
       if (!table) return;
       const filtered = filteredRows.get(layerId);
-      const slots = new RowStyleSlots(resolver, rows, layer.styleRule, applyRuleColor);
+      const slots = new RowStyleSlots(resolver, rows, layer.styleRule, styleDecisionOf(layer));
       const inserts = new Map<number, DeltaInsert[]>();
       for (const insert of reader.deltaInserts(table)) {
         let list = inserts.get(insert.group);

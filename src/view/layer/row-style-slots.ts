@@ -6,7 +6,7 @@
  * of the style rule (`RowStyleSlots`), through the same resolver the features use
  */
 
-import type { FeatureStyle, FeatureType, StyleRule } from '../../shared/types/model.js';
+import type { FeatureStyle, FeatureType, Layer, StyleRule } from '../../shared/types/model.js';
 import type { Color } from '../../shared/types/style.js';
 import type { RowGroup } from '../../store/built-in/drawn-rows.js';
 import type { Feature } from '../../store/types.js';
@@ -15,7 +15,7 @@ import { toLineInstanceColor } from '../renderers/line/line-geometry.js';
 import type { SDFStrokeStyle } from '../renderers/line/line-types.js';
 import { type PointShape, toInstancedPointShape } from '../renderers/point/point-instance.js';
 import type { RetainedStyleResolver } from '../renderers/retained.js';
-import { evaluateStyleRuleValue, type StyleRuleChannel } from '../style-rule.js';
+import { evaluateStyleRuleValue, layeredStyle } from '../style-rule.js';
 import type { RowsToDraw } from './rows-to-draw.js';
 
 /** The style of a point for one style, type and rule color */
@@ -96,15 +96,25 @@ export class ByTypeAndColor<V> {
 
 /**
  * Decides the style a row is drawn with, from its own style (undefined for none) and the color the
- * style rule gives it (null without a rule) on the channel its type is colored on
+ * style rule gives it (null without a rule), for its type
  *
  * @internal
  */
 export type RowStyleDecision = (
   own: Readonly<FeatureStyle> | undefined,
   ruleColor: string | null,
-  channel: StyleRuleChannel,
+  type: FeatureType,
 ) => Readonly<FeatureStyle> | undefined;
+
+/**
+ * How the styles of the rows of a layer are decided: their own over the color of its rule over its
+ * base style
+ *
+ * @internal
+ */
+export function styleDecisionOf({ baseStyle }: Pick<Layer, 'baseStyle'>): RowStyleDecision {
+  return (own, ruleColor, type) => layeredStyle(own, ruleColor, baseStyle, type);
+}
 
 /**
  * The styles of the rows of a layer, resolved once per number of style, type of feature and
@@ -153,7 +163,7 @@ export class RowStyleSlots<G extends object = RowGroup> {
     const slots = this.slotsOf(style).points;
     let slot = slots.get(type, ruleColor);
     if (!slot) {
-      const resolved = this.resolver.getPointStyle(this.probe(style, type, ruleColor, 'point'));
+      const resolved = this.resolver.getPointStyle(this.probe(style, type, ruleColor));
       slot = { shape: toInstancedPointShape(resolved.shape), packed: toPackedPointStyle(resolved) };
       slots.set(type, ruleColor, slot);
     }
@@ -164,9 +174,7 @@ export class RowStyleSlots<G extends object = RowGroup> {
     const slots = this.slotsOf(style).lines;
     let slot = slots.get(type, ruleColor);
     if (!slot) {
-      const stroke = this.resolver.getLineStringStrokeStyle(
-        this.probe(style, type, ruleColor, 'stroke'),
-      );
+      const stroke = this.resolver.getLineStringStrokeStyle(this.probe(style, type, ruleColor));
       slot = { stroke, color: toLineInstanceColor(stroke.color, stroke.opacity) };
       slots.set(type, ruleColor, slot);
     }
@@ -177,7 +185,7 @@ export class RowStyleSlots<G extends object = RowGroup> {
     const slots = this.slotsOf(style).polygons;
     let slot = slots.get(type, ruleColor);
     if (!slot) {
-      const resolved = this.resolver.getPolygonStyles(this.probe(style, type, ruleColor, 'fill'));
+      const resolved = this.resolver.getPolygonStyles(this.probe(style, type, ruleColor));
       const { fillColor, strokeStyle } = resolved;
       const hasStroke = strokeStyle.opacity > 0 && strokeStyle.width > 0;
       slot = {
@@ -221,15 +229,9 @@ export class RowStyleSlots<G extends object = RowGroup> {
 
   /**
    * A feature that carries the style a row gets: the one decided from its own and the color of the
-   * rule on the channel the resolution reads (the resolver is given no layer, so it applies no rule
-   * of its own)
+   * rule (the resolver is given no layer, so it applies no rule and no base style of its own)
    */
-  private probe(
-    style: number,
-    type: string,
-    ruleColor: string | null,
-    channel: StyleRuleChannel,
-  ): Feature {
+  private probe(style: number, type: string, ruleColor: string | null): Feature {
     return {
       id: '',
       type: type as FeatureType,
@@ -237,7 +239,7 @@ export class RowStyleSlots<G extends object = RowGroup> {
       layerId: '',
       groupId: undefined,
       properties: {},
-      style: this.decide(this.rows.styleOf(style), ruleColor, channel) ?? {},
+      style: this.decide(this.rows.styleOf(style), ruleColor, type) ?? {},
       locked: false,
       visible: true,
     };

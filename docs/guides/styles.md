@@ -1,9 +1,10 @@
 # Styles
 
-A feature's look comes from three places: its own `style`, the style rule
-of its layer, and the defaults of the instance. This guide covers each of
-them, the order in which they apply, the legend a rule gives, and the
-strings the library returns, which a host can replace for its language.
+A feature's look comes from four places: its own `style`, the style rule
+of its layer, the base style of its layer, and the defaults of the
+instance. This guide covers each of them, the order in which they apply,
+the legend a rule gives, and the strings the library returns, which a host
+can replace for its language.
 
 ## Minimal code
 
@@ -28,7 +29,7 @@ The rule is evaluated when the layer is drawn, so a feature whose
 ## A feature's own style
 
 `Feature.style` is a `FeatureStyle`. Every key is optional; a key left out
-takes the rule color or the default.
+takes the rule color, the base style of the layer or the default.
 
 | Types | Keys |
 | --- | --- |
@@ -60,7 +61,7 @@ draw.features.create({
 
 `features.update` merges the style key by key: the keys you give change,
 the others stay, and a key given as `undefined` is removed, so the
-feature takes the rule color or the default again.
+feature takes what is under it again.
 
 ```ts
 // Thicker, and back to the color of the rule
@@ -144,6 +145,51 @@ An update that changed a value fires `options.changed` with the options
 after and before it, so a control that shows an option can follow it (see
 [the event reference](../reference/events.md#optionschanged)).
 
+## The base style of a layer
+
+A layer's `baseStyle` is the look its features share: one partial
+`FeatureStyle` for the points (`point`), one for the lines (`stroke`) and
+one for the areas (`fill`, their outline included).
+
+```ts
+// White outlines and a light fill for the areas, thicker lines
+draw.layers.update(layerId, {
+  baseStyle: {
+    stroke: { strokeWidth: 4 },
+    fill: { fillOpacity: 0.2, strokeColor: '#ffffff', strokeWidth: 1 },
+  },
+});
+
+// Remove it
+draw.layers.update(layerId, { baseStyle: undefined });
+```
+
+- The features are not written: a layer of any size changes in one write,
+  a feature drawn later takes it too, and a feature with a key of its own
+  keeps that key
+- `layers.update` replaces the whole base style. To change one key, give
+  what the layer has with that key changed
+- An `Image` and a feature of a custom type do not take it
+- It is saved with the document, and a change of it arrives as
+  `layer.updated`. An export to GeoJSON does not write it, as it does not
+  write the color of a rule
+- A freehand stroke is created with a `strokeWidth` of 3 of its own,
+  unless the base style of its layer has one
+- A key that `FeatureStyle` does not define is kept unchanged, as in the
+  style of a feature
+
+`layers.create` and `layers.update` refuse a base style that is not valid
+with `invalidInput`. `sanitizeBaseStyle(value)` gives the usable part of a
+value that comes from elsewhere. An extension that draws beside a feature,
+or measures it, reads the style over the base style with
+`resolveLayerStyle`:
+
+```ts
+import { resolveLayerStyle } from '@sakuzu/maplibre-gl-draw';
+
+const style = resolveLayerStyle(feature.style, draw.layers.get(layerId), feature.type);
+```
+
 ## Style rules
 
 A layer's `styleRule` derives a color from the properties of each feature.
@@ -203,15 +249,19 @@ draw.layers.update(layerId, { styleRule: undefined });
 A dataset takes the same rule type; see
 [Showing large data](large-data.md).
 
-## Which color wins
+## Which style wins
 
-1. The feature's own color for its channel: `pointColor` for points,
-   `strokeColor` for lines, `fillColor` for areas and other types
-2. The layer's rule
-3. The default of the instance
+The look is put together key by key. The first of these that has the key
+gives it; a key whose value is `undefined` counts as left out.
 
-- The rule colors one channel only. An area gets its fill from the rule
-  and keeps the default outline unless its style sets `strokeColor`
+1. The feature's own `style`
+2. The layer's rule, for the color of one channel: `pointColor` for
+   points, `strokeColor` for lines, `fillColor` for areas and other types
+3. The layer's `baseStyle`
+4. The default of the instance
+
+- The rule colors one channel only. An area gets its fill from the rule;
+  its outline comes from its own style, the base style or the default
 - Style keys other than the color (width, opacity, line style) apply
   together with the rule color
 - A feature that lacks the property, or whose value does not fit the rule,
@@ -359,6 +409,10 @@ The words of the names the library gives new features, layers and groups
 - [`evaluateStyleRule`](../api/maplibre-gl-draw/functions/evaluateStyleRule.md)
   and
   [`getStyleRuleChannel`](../api/maplibre-gl-draw/functions/getStyleRuleChannel.md)
+- [`LayerBaseStyle`](../api/maplibre-gl-draw/type-aliases/LayerBaseStyle.md),
+  [`resolveLayerStyle`](../api/maplibre-gl-draw/functions/resolveLayerStyle.md)
+  and
+  [`sanitizeBaseStyle`](../api/maplibre-gl-draw/functions/sanitizeBaseStyle.md)
 - [`RuntimeOptions`](../api/maplibre-gl-draw/interfaces/RuntimeOptions.md)
   (`style`, `previewStyle`, `selectionStyle`, `scaleWithZoom`,
   `messages`) and

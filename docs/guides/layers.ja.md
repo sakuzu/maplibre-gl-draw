@@ -26,10 +26,11 @@ if (notes) {
 
 ## レイヤー
 
-`Layer` は、`name`、`visible`、`locked`、`opacity`、省略できる
-`styleRule` ([スタイル](styles.ja.md))、省略できる独自の `metadata` を
-持ちます。中にある物は、`layers.countItems` と `layers.listItemIds`
-(地物とグループの ID を奥から並べたもの) で読みます。
+`Layer` は、`name`、`visible`、`locked`、`opacity` と、省略できる
+`styleRule`、地物が共有する見た目の `baseStyle`
+([スタイル](styles.ja.md))、独自の `metadata` を持ちます。中にある物は、
+`layers.countItems` と `layers.listItemIds` (地物とグループの ID を奥から
+並べたもの) で読みます。
 
 | メソッド | すること |
 | --- | --- |

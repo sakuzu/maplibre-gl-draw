@@ -458,8 +458,8 @@ export class DatasetRowsDrawing {
         frame.rows.retirePalette(before.palette);
         this.cut.generation++;
       }
-      const slots = new RowStyleSlots(resolver, rows, styler.rule, (own, ruleColor, channel) =>
-        styler.effectiveStyle(own, ruleColor, channel),
+      const slots = new RowStyleSlots(resolver, rows, styler.rule, (own, ruleColor, type) =>
+        styler.effectiveStyle(own, ruleColor, type),
       );
       this.styles = new RowsStyles(slots, new RowsPalette(), pixelRatio, rows);
     } else if (before.setPixelRatio(pixelRatio)) {

@@ -2592,6 +2592,7 @@ const readLayer = (l: Layer, draw?: Draw) => ({
   opacity: l.opacity,
   items: itemsOfLayer(l, draw),
   styleRule: l.styleRule,
+  baseStyle: l.baseStyle,
   metadata: l.metadata,
 });
 const readGroup = (g: Group, draw?: Draw) => ({

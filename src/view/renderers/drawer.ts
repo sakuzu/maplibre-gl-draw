@@ -18,7 +18,7 @@ import type { Coordinate, Feature, FeatureStyle, Layer } from '../../store/types
 import { StyleRuleCache } from '../cache/style-rule.js';
 import type { GpuLedger } from '../gpu-ledger.js';
 import type { OffsetUniforms, ShaderData } from '../shaders/helpers.js';
-import { applyRuleColor, type StyleRuleChannel } from '../style-rule.js';
+import { layeredStyle } from '../style-rule.js';
 import type { TerrainContext } from '../terrain/context.js';
 import { layerDrawFactors } from './draw-factors.js';
 import type { ImageRenderer } from './image.js';
@@ -90,8 +90,8 @@ export class FeatureDrawer {
   /**
    * Draw a feature
    *
-   * @param layer The layer it belongs to (used to evaluate style rules, and its opacity is
-   *   multiplied into the drawing; no rules and no factor when omitted)
+   * @param layer The layer it belongs to (its style rule, its base style, and its opacity,
+   *   which is multiplied into the drawing; none of them when omitted)
    */
   drawFeature(feature: Feature, projectionData: ProjectionData, zoom: number, layer?: Layer): void {
     const opacity = layerDrawFactors(layer).opacity;
@@ -180,7 +180,8 @@ export class FeatureDrawer {
   /**
    * Resolve the effective style
    *
-   * The precedence is "per-feature color > the layer's style rule > the default color".
+   * The precedence is "per-feature style > the color of the layer's style rule > the layer's base
+   * style > the default" (`layeredStyle`).
    * The result of evaluating the rules is cached by feature ID and invalidated when the
    * feature is updated and when the layer rules change (done by CustomLayer, which
    * subscribes to the Store).
@@ -188,41 +189,38 @@ export class FeatureDrawer {
   private resolveStyle(
     feature: Feature | undefined,
     layer: Layer | undefined,
-    channel: StyleRuleChannel,
   ): FeatureStyle | undefined {
     if (!feature) return undefined;
 
     const style = feature.style as FeatureStyle | undefined;
     const ruleColor = this.styleRules.resolve(feature, layer?.styleRule);
-    return applyRuleColor(style, ruleColor, channel);
+    return layeredStyle(style, ruleColor, layer?.baseStyle, feature.type);
   }
 
   /**
-   * Get the style of a Point (merges feature.style, the layer rules and the defaults)
+   * Get the style of a Point (merges feature.style, the layer rule, the base style and the
+   * defaults)
    *
    * Every built-in path reads the style of a point here (instanced and immediate drawing, the
    * classification of the retained runs, the datasets), so the shape a feature
    * names (`pointShape`) wins over the default of the instance on all of them.
    *
    * @param feature The target feature
-   * @param layer The layer it belongs to (used to evaluate style rules; no rules when omitted)
+   * @param layer The layer it belongs to (its style rule and its base style; none when omitted)
    */
   getPointStyle(feature: Feature | undefined, layer?: Layer): PointStyle {
-    return resolvePointStyle(
-      this.resolveStyle(feature, layer, 'point'),
-      this.featureStyle.point.point,
-    );
+    return resolvePointStyle(this.resolveStyle(feature, layer), this.featureStyle.point.point);
   }
 
   /**
    * Get the stroke style of a LineString
    *
    * @param feature The target feature
-   * @param layer The layer it belongs to (used to evaluate style rules; no rules when omitted)
+   * @param layer The layer it belongs to (its style rule and its base style; none when omitted)
    */
   getLineStringStrokeStyle(feature: Feature | undefined, layer?: Layer): SDFStrokeStyle {
     const defaultStyle = this.featureStyle.lineString.stroke;
-    const style = this.resolveStyle(feature, layer, 'stroke');
+    const style = this.resolveStyle(feature, layer);
 
     if (!style) return defaultStyle;
 
@@ -251,7 +249,7 @@ export class FeatureDrawer {
    * determined by the per-feature style and the default color.
    *
    * @param feature The target feature
-   * @param layer The layer it belongs to (used to evaluate style rules; no rules when omitted)
+   * @param layer The layer it belongs to (its style rule and its base style; none when omitted)
    */
   getPolygonStyles(
     feature: Feature | undefined,
@@ -266,7 +264,7 @@ export class FeatureDrawer {
         : this.featureStyle.polygon;
     const defaultFillColor = look.fill.color;
     const defaultStrokeStyle = look.stroke;
-    const style = this.resolveStyle(feature, layer, 'fill');
+    const style = this.resolveStyle(feature, layer);
 
     if (!style) {
       return { fillColor: defaultFillColor, strokeStyle: defaultStrokeStyle };

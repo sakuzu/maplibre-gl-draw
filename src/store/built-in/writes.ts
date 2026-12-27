@@ -42,7 +42,7 @@
  */
 
 import { KasaneError } from '@sakuzu/kasane';
-import type { FileData, Layer, Metadata } from '../../api/model.js';
+import type { FileData, Metadata } from '../../api/model.js';
 import { DrawError } from '../../shared/errors.js';
 import { countWork, type WorkCounts } from '../../shared/work-counts.js';
 import {
@@ -71,6 +71,7 @@ import {
 } from './changes.js';
 import type { StoreDocument } from './document.js';
 import { readRowValues } from './feature-tables.js';
+import { frozenLayer } from './frozen-layer.js';
 import {
   forgetKept,
   isKept,
@@ -325,14 +326,6 @@ function idColumnOf(ids: readonly string[]): { offsets: Int32Array; bytes: Uint8
     offsets[i + 1] = at;
   }
   return { offsets, bytes: bytes.subarray(0, at) };
-}
-
-/** A copy of a layer, frozen, with `null` of its optional fields read as `undefined` */
-function frozenLayer(layer: Layer): Layer {
-  const copy: Layer = { ...layer };
-  if ((copy.metadata as unknown) === null) copy.metadata = undefined;
-  if ((copy.styleRule as unknown) === null) copy.styleRule = undefined;
-  return Object.freeze(copy);
 }
 
 /**

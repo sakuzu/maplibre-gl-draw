@@ -100,6 +100,7 @@ export type {
   FileData,
   Group,
   Layer,
+  LayerBaseStyle,
   LegendEntry,
   LineStyle,
   Metadata,
@@ -253,8 +254,14 @@ export type {
   TransformProvider,
 } from './shared/types/model.js';
 
-// Style rule functions
-export { deriveLegend, evaluateStyleRule, getStyleRuleChannel } from './api/model.js';
+// Style functions
+export {
+  deriveLegend,
+  evaluateStyleRule,
+  getStyleRuleChannel,
+  resolveLayerStyle,
+  sanitizeBaseStyle,
+} from './api/model.js';
 
 // GeoJSON functions
 export type { ToGeoJSONOptions } from './api/model.js';

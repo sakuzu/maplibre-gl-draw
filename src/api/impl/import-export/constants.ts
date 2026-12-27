@@ -16,10 +16,10 @@
  * `maplibre-gl-draw:` prefix, the items of a layer in `items` and the layer of a group in
  * `layerId`. 4.0.0 holds a feature without a geometry with the geometry `null`, which a reader of
  * 3.x refuses with the whole document: the major version tells that reader it cannot read the
- * data. Every document is written as 4.0.0, whatever its features, and data of 3.x is read as it
- * is.
+ * data. 4.1.0 adds the `baseStyle` of a layer. Every document is written as 4.1.0, whatever it
+ * holds, and data of 3.x and of 4.0.0 is read as it is.
  */
-export const NATIVE_VERSION = '4.0.0';
+export const NATIVE_VERSION = '4.1.0';
 
 /**
  * The number of decimal places the GeoJSON export keeps in a coordinate

@@ -41,7 +41,7 @@ dash the outline of the middle area.
 ## Related
 
 - [Styles](../guides/styles.md): the keys of a style, the defaults, the
-  style rules of a layer and which color wins
+  style rules of a layer and which style wins
 - [`FeatureStyle`](../api/maplibre-gl-draw/interfaces/FeatureStyle.md):
   the keys and their values
 - [`features.update`](../api/maplibre-gl-draw/interfaces/FeaturesCollection.md#update),

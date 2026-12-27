@@ -2142,6 +2142,18 @@ export interface FileData {
 }
 
 /**
+ * The look the features of a layer share, for each part a style rule colors: `point` for a Point
+ * and a MultiPoint, `stroke` for a LineString, a MultiLineString and a Freehand, `fill` for a
+ * Polygon, a MultiPolygon and a Circle (its outline included). An Image and a feature of a custom
+ * type do not take it.
+ *
+ * The look of a feature is put together key by key, the strongest first: the style of the
+ * feature, the color of the layer rule, the base style of the layer, the default. A key given as
+ * `undefined` counts as left out.
+ */
+export type LayerBaseStyle = Partial<Record<'point' | 'stroke' | 'fill', FeatureStyle>>;
+
+/**
  * A unit of the stacking order that holds features and groups. The IDs of what it holds are read
  * with `layers.countItems` and `layers.listItemIds`.
  */
@@ -2158,6 +2170,8 @@ export interface Layer {
     opacity: number;
     /** The rule that colors its features from their attributes */
     styleRule: StyleRule | undefined;
+    /** The look its features share; the key is not there for a layer without one */
+    baseStyle?: LayerBaseStyle | undefined;
     /** Values of the user */
     metadata: Record<string, unknown> | undefined;
 }
@@ -2322,8 +2336,8 @@ export interface FeatureSummary {
 
 /**
  * What the function given to `features.updateAll` reads of the features it returns one patch
- * for: the features of the target that have the same type, the same style and the same zoom of
- * creation.
+ * for: the features of the target that are in the same layer and have the same type, the same
+ * style and the same zoom of creation.
  */
 export interface FeatureStyleSample {
     /** The type of the features */
@@ -2335,6 +2349,11 @@ export interface FeatureStyleSample {
      * when they hold none
      */
     readonly createdZoom?: number;
+    /**
+     * The layer the features are in, whose base style they take: `features.updateAll` always gives
+     * it
+     */
+    readonly layerId?: string;
 }
 
 /** What `features.list`, `features.count` and `features.getBBox` keep: every key given must match. */
@@ -2380,6 +2399,8 @@ export interface LayerInput {
     opacity?: number;
     /** The rule that colors its features */
     styleRule?: StyleRule;
+    /** The look its features share */
+    baseStyle?: LayerBaseStyle | undefined;
     /** Values of the user */
     metadata?: Record<string, unknown>;
     /** The position in the stacking order, 0 at the back; the front when it is left out */
@@ -2398,6 +2419,8 @@ export interface LayerPatch {
     opacity?: number;
     /** The rule that colors its features; `undefined` removes it */
     styleRule?: StyleRule;
+    /** The look its features share, replaced as a whole; `undefined` removes it */
+    baseStyle?: LayerBaseStyle | undefined;
     /** Values of the user */
     metadata?: Record<string, unknown>;
 }
@@ -4640,7 +4663,7 @@ export interface DatasetEvents {
  * The default look of the rows of a dataset for each part a style rule colors (`point`,
  * `stroke` and `fill`). A row without a look of its own takes it.
  */
-export type DatasetBaseStyle = Partial<Record<'point' | 'stroke' | 'fill', FeatureStyle>>;
+export type DatasetBaseStyle = LayerBaseStyle;
 
 /** Where a dataset goes in the stacking order. */
 export interface DatasetPlacement {
@@ -6334,6 +6357,33 @@ export declare function evaluateStyleRule(rule: StyleRule, properties: Record<st
  * @returns `point` for points, `stroke` for lines and `fill` for areas
  */
 export declare function getStyleRuleChannel(type: FeatureType): 'point' | 'stroke' | 'fill';
+
+/**
+ * The style of a feature over the base style of its layer: what an extension that draws beside a
+ * feature, or measures it, reads instead of `feature.style`. The color of the layer rule is not
+ * put in ({@link evaluateStyleRule} gives it), nor the defaults
+ * (`features.getAppliedStyle` gives the whole look).
+ *
+ * @param style - The style of the feature
+ * @param layer - The layer the feature is in
+ * @param type - The type of the feature
+ * @returns The style, not to be changed: the one given when the layer has no base style for the
+ *   type, or that of the layer when the feature has none
+ */
+export declare function resolveLayerStyle(style: FeatureStyle | undefined, layer: Pick<Layer, 'baseStyle'> | undefined, type: FeatureType): FeatureStyle | undefined;
+
+/**
+ * The usable part of a base style that came from outside, for a value written to the Store
+ * without `layers.create` or `layers.update`, which refuse what is not valid.
+ *
+ * A key other than `point`, `stroke` and `fill` is left out, and so is a key of
+ * {@link FeatureStyle} whose value is not valid. A key `FeatureStyle` does not define is kept as
+ * it is.
+ *
+ * @param value - The value
+ * @returns The base style, or `undefined` when the value is not an object or nothing of it is left
+ */
+export declare function sanitizeBaseStyle(value: unknown): LayerBaseStyle | undefined;
 
 /**
  * The legend entries of a style rule, in the order to show them.

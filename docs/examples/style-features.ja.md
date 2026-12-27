@@ -39,7 +39,7 @@ style-features
 ## 関連
 
 - [スタイル](../guides/styles.ja.md)。スタイルのキー、既定値、レイヤーの
-  スタイル規則、どの色が使われるかを説明します
+  スタイル規則、どのスタイルが使われるかを説明します
 - [`FeatureStyle`](../api/maplibre-gl-draw/interfaces/FeatureStyle.md)。
   キーとその値です
 - [`features.update`](../api/maplibre-gl-draw/interfaces/FeaturesCollection.md#update)。
