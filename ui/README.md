@@ -21,7 +21,7 @@ The documentation of core, its guides and its API reference, is at
 npm install @sakuzu/maplibre-gl-draw @sakuzu/maplibre-gl-draw-ui maplibre-gl
 ```
 
-`@sakuzu/maplibre-gl-draw` (2.x) and `maplibre-gl` are peer
+`@sakuzu/maplibre-gl-draw` (3.x) and `maplibre-gl` are peer
 dependencies: the application installs them, and the interface uses the
 same copies as the application.
 
@@ -137,14 +137,14 @@ A plain HTML page loads every module from a CDN through an import map.
     <meta charset="utf-8">
     <title>Draw</title>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@6.11.1/dist/maplibre-gl.css">
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@sakuzu/maplibre-gl-draw-ui@1/dist/style.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@sakuzu/maplibre-gl-draw-ui@2/dist/style.css">
     <script type="importmap">
       {
         "imports": {
           "maplibre-gl": "https://cdn.jsdelivr.net/npm/maplibre-gl@6.11.1/dist/maplibre-gl.mjs",
-          "@sakuzu/maplibre-gl-draw": "https://esm.sh/@sakuzu/maplibre-gl-draw@2?external=maplibre-gl",
-          "@sakuzu/maplibre-gl-draw/geometry": "https://esm.sh/@sakuzu/maplibre-gl-draw@2/geometry",
-          "@sakuzu/maplibre-gl-draw-ui": "https://cdn.jsdelivr.net/npm/@sakuzu/maplibre-gl-draw-ui@1/dist/maplibre-gl-draw-ui.js"
+          "@sakuzu/maplibre-gl-draw": "https://esm.sh/@sakuzu/maplibre-gl-draw@3?external=maplibre-gl",
+          "@sakuzu/maplibre-gl-draw/geometry": "https://esm.sh/@sakuzu/maplibre-gl-draw@3/geometry",
+          "@sakuzu/maplibre-gl-draw-ui": "https://cdn.jsdelivr.net/npm/@sakuzu/maplibre-gl-draw-ui@2/dist/maplibre-gl-draw-ui.js"
         }
       }
     </script>

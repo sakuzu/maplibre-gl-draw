@@ -205,7 +205,7 @@ The standard UI, `@sakuzu/maplibre-gl-draw-ui` in `ui/`, is a package of
 its own. It follows the same rules of semantic versioning as core, with
 its own version in `ui/package.json`; its public API is what
 `ui/src/index.ts` exports, its options and `style.css` with the tokens it
-reads. Core is a peer dependency (`^2.0.0`): a release of core that the
+reads. Core is a peer dependency (`^3.0.0`): a release of core that the
 UI keeps working with needs no release of the UI, and a major release of
 core is followed by a release of the UI that moves its peer.
 

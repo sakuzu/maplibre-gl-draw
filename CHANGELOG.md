@@ -6,7 +6,11 @@ the project follows semantic versioning.
 
 ## [Unreleased]
 
-These changes will be released as 3.0.0. The
+## [3.0.0] - 2026-12-27
+
+A map holds hundreds of thousands of features: a layer keeps its features
+as rows, and a selection, a load and a bulk edit of any size work on them
+in parts. The names of the API follow one set of rules. The
 [migration guide](docs/guides/migrating.md#from-2x-to-30) tells what an
 application and an extension of 2.x change.
 
@@ -1740,7 +1744,8 @@ available from Kasika, Inc.
 - A read-only mode and an interaction lock.
 - Plugins, custom modes and custom feature types.
 
-[Unreleased]: https://github.com/sakuzu/maplibre-gl-draw/compare/v2.2.0...HEAD
+[Unreleased]: https://github.com/sakuzu/maplibre-gl-draw/compare/v3.0.0...HEAD
+[3.0.0]: https://github.com/sakuzu/maplibre-gl-draw/compare/v2.2.0...v3.0.0
 [2.2.0]: https://github.com/sakuzu/maplibre-gl-draw/compare/v2.1.4...v2.2.0
 [2.1.4]: https://github.com/sakuzu/maplibre-gl-draw/compare/v2.1.3...v2.1.4
 [2.1.3]: https://github.com/sakuzu/maplibre-gl-draw/compare/v2.1.2...v2.1.3

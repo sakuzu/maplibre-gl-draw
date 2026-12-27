@@ -7,10 +7,12 @@ follows semantic versioning.
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-27
+
 Any number of features selected: the inspector, the layer panel and the
 legend read what the features have in common from core instead of
 making every one of them, and a style is written into many features in
-parts. These changes will be released as 2.0.0, for core 3.0.0.
+parts. It works with core 3.0.0.
 
 ### Added in 2.0.0
 
