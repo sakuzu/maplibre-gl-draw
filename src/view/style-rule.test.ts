@@ -96,6 +96,13 @@ describe('evaluateStyleRule categorical', () => {
     }
   });
 
+  it('a color that is missing from the map of a rule not checked becomes other', () => {
+    const map = { park: null, road: undefined } as unknown as Record<string, string>;
+    const unchecked: StyleRule = { kind: 'categorical', property: 'type', map, other: '#888888' };
+    expect(evaluateStyleRule(unchecked, { type: 'park' })).toBe('#888888');
+    expect(evaluateStyleRule(unchecked, { type: 'road' })).toBe('#888888');
+  });
+
   it('types that cannot be matched (objects, null) become other', () => {
     expect(evaluateStyleRule(rule, { type: { a: 1 } })).toBe('#888888');
     expect(evaluateStyleRule(rule, { type: null })).toBe('#888888');

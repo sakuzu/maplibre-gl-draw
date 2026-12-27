@@ -4446,11 +4446,16 @@ export interface Dataset {
     setRows(rows: readonly DatasetRow[]): void;
     /** Replaces every row with a table. */
     setTable(table: Table | PreparedTable): void;
-    /** Replaces the style rule; `undefined` removes it. */
+    /**
+     * Replaces the style rule; `undefined` removes it. Of a rule with a part missing, the usable part
+     * is taken.
+     *
+     * @throws `DrawError` with the code `invalidInput` when the rule is not usable
+     */
     setStyleRule(rule: StyleRule | undefined): void;
     /**
-     * The style rule, or `undefined` when none is set: the rule last given to `setStyleRule`, or
-     * the one given to `datasets.add` when it was not replaced.
+     * The style rule, or `undefined` when none is set: the usable part of the rule last given to
+     * `setStyleRule`, or of the one given to `datasets.add` when it was not replaced.
      */
     getStyleRule(): StyleRule | undefined;
     /** Replaces the scale factor and the opacity by zoom; `null` removes them. */

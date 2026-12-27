@@ -21,7 +21,7 @@ import type {
 } from '../../dataset/types.js';
 import type { BBox } from '../../geometry/types.js';
 import type { EventEmitter } from '../../shared/utils/event-emitter.js';
-import { sanitizeStyleRule } from '../../store/style-validation.js';
+import { sanitizeDatasetStyleRule } from '../../store/style-validation.js';
 import type {
   Dataset,
   DatasetBaseStyle,
@@ -137,7 +137,7 @@ function checkTable(value: unknown): void {
  * part is drawn, as it was before the rule was checked
  */
 function checkStyleRule(rule: unknown): void {
-  if (rule !== undefined && !sanitizeStyleRule(rule)) {
+  if (rule !== undefined && !sanitizeDatasetStyleRule(rule)) {
     throw invalidInput('styleRule is not a valid style rule');
   }
 }
@@ -207,7 +207,8 @@ function toEngineOptions(options: DatasetOptions): EngineDatasetOptions {
     result.provider = async (bounds, zoom) =>
       (await provider(toBBox(bounds), zoom)) as EngineDatasetRow[];
   }
-  if (options.styleRule !== undefined) result.styleRule = sanitizeStyleRule(options.styleRule);
+  if (options.styleRule !== undefined)
+    result.styleRule = sanitizeDatasetStyleRule(options.styleRule);
   if (options.baseStyle !== undefined) result.baseStyle = options.baseStyle;
   if (options.interactive !== undefined) result.interactive = options.interactive;
   if (options.order !== undefined) result.order = options.order;
@@ -323,7 +324,7 @@ export function wrapDataset(dataset: EngineDataset): Dataset {
     },
     setStyleRule(rule: StyleRule | undefined) {
       checkStyleRule(rule);
-      dataset.setStyleRule(sanitizeStyleRule(rule));
+      dataset.setStyleRule(sanitizeDatasetStyleRule(rule));
     },
     getStyleRule: () => dataset.getStyleRule(),
     setZoomScale(zoomScale) {

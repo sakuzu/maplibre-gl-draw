@@ -109,8 +109,18 @@ const FALLBACK_OTHER = '#9aa0a6';
 
 const isString = (value: unknown): value is string => typeof value === 'string';
 
-/** Whether the value has the shape of a style rule */
+const isNumber = (value: unknown): value is number => typeof value === 'number';
+
+/** Whether the value has the shape of a style rule of a layer */
 export function isStyleRule(value: unknown): value is StyleRule {
+  return hasRuleShape(value, isFiniteNumber);
+}
+
+/** Whether the value has the shape of a style rule whose numbers pass `checkNumber` */
+function hasRuleShape(
+  value: unknown,
+  checkNumber: (value: unknown) => boolean,
+): value is StyleRule {
   if (!isRecord(value)) return false;
   if (value.kind === 'single') return isString(value.color);
   if (!isString(value.property) || !isString(value.other)) return false;
@@ -120,15 +130,15 @@ export function isStyleRule(value: unknown): value is StyleRule {
     case 'graduated':
       return (
         Array.isArray(value.breaks) &&
-        value.breaks.every(isFiniteNumber) &&
+        value.breaks.every(checkNumber) &&
         Array.isArray(value.colors) &&
         value.colors.every(isString) &&
         value.colors.length === value.breaks.length + 1
       );
     case 'continuous':
       return (
-        isFiniteNumber(value.min) &&
-        isFiniteNumber(value.max) &&
+        checkNumber(value.min) &&
+        checkNumber(value.max) &&
         Array.isArray(value.ramp) &&
         value.ramp.length === 2 &&
         value.ramp.every(isString)
@@ -153,7 +163,24 @@ export function isStyleRule(value: unknown): value is StyleRule {
  * not usable
  */
 export function sanitizeStyleRule(value: unknown): StyleRule | undefined {
-  if (isStyleRule(value)) return value;
+  return usableRule(value, isFiniteNumber);
+}
+
+/**
+ * The usable part of the style rule of a dataset. Unlike a layer, a dataset is not saved, so its
+ * rule may hold numbers JSON has no form for: a last class that ends at `Infinity`, or the `min`
+ * and `max` of no values at all
+ */
+export function sanitizeDatasetStyleRule(value: unknown): StyleRule | undefined {
+  return usableRule(value, isNumber);
+}
+
+/** The usable part of a style rule whose numbers have to pass `checkNumber` */
+function usableRule(
+  value: unknown,
+  checkNumber: (value: unknown) => boolean,
+): StyleRule | undefined {
+  if (hasRuleShape(value, checkNumber)) return value;
   if (!isRecord(value)) return undefined;
   const { map, breaks, colors, ramp } = value;
   const other = isString(value.other) ? value.other : FALLBACK_OTHER;
@@ -171,7 +198,7 @@ export function sanitizeStyleRule(value: unknown): StyleRule | undefined {
     );
   }
   if (Array.isArray(ramp)) rule.ramp = ramp.slice(0, 2);
-  return isStyleRule(rule) ? rule : undefined;
+  return hasRuleShape(rule, checkNumber) ? rule : undefined;
 }
 
 /**
