@@ -279,8 +279,8 @@ const look = draw.features.getAppliedStyle(featureId);
 if (look) console.log(look.fillColor, look.strokeWidth, look.lineStyle);
 ```
 
-`style` オプションと地物のスタイルの色は、渡した文字列のまま、アルファも
-含めて返ります。規則の色は `#rrggbb` で返ります。
+`style` オプション、レイヤーの `baseStyle`、地物のスタイルの色は、渡した
+文字列のまま、アルファも含めて返ります。規則の色は `#rrggbb` で返ります。
 
 地物が多いときは、`features.summarize(target)` を使うと、1 件ずつ読まずに
 共通の内容を読めます。返るのは、件数、種類、レイヤー、ロックされている

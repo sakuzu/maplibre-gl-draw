@@ -278,9 +278,9 @@ const look = draw.features.getAppliedStyle(featureId);
 if (look) console.log(look.fillColor, look.strokeWidth, look.lineStyle);
 ```
 
-The colors of the `style` option and of the style of the feature come
-back as the strings they were given, alpha included; the color of a rule
-comes back as `#rrggbb`.
+The colors of the `style` option, of the base style of the layer and of
+the style of the feature come back as the strings they were given, alpha
+included; the color of a rule comes back as `#rrggbb`.
 
 For many features, `features.summarize(target)` gives what they have in
 common without reading them one at a time: how many there are, their

@@ -132,9 +132,10 @@ export interface VertexSelection {
  * The style a feature carries in `Feature.style`, overriding the defaults key by key
  *
  * Every key is optional. A color key left unset takes the color of the layer's style rule
- * ({@link StyleRule}) when the layer has one, and any other key left unset takes the default
- * of the `style` option ({@link FeatureStyleConfig}). The precedence is "the feature's own key
- * > the layer's style rule > the default". Colors are CSS colors.
+ * ({@link StyleRule}) when the layer has one, and any other key left unset takes the value of the
+ * layer's base style ({@link LayerBaseStyle}) or the default of the `style` option
+ * ({@link FeatureStyleConfig}). The precedence is "the feature's own key > the layer's style rule
+ * > the layer's base style > the default". Colors are CSS colors.
  *
  * Each feature type reads its own keys:
  *
@@ -353,8 +354,8 @@ export interface Feature {
    */
   properties: Record<string, unknown>;
   /**
-   * The style of this feature, `{}` when it has none of its own (the defaults and the layer's
-   * style rule apply to the keys it leaves out)
+   * The style of this feature, `{}` when it has none of its own (the layer's style rule, its
+   * base style and the defaults apply to the keys it leaves out)
    */
   style: FeatureStyle;
   /**
@@ -424,8 +425,8 @@ export interface FeatureInput {
  *
  * The rule is evaluated when the features are drawn, so a feature follows the rule as soon
  * as an attribute changes, with nothing to rewrite in its style. The precedence is "the
- * feature's own color > the layer's rule > the default color". The color goes to
- * `pointColor` of a point, `strokeColor` of a line and `fillColor` of a polygon
+ * feature's own color > the layer's rule > the layer's base style > the default color". The color
+ * goes to `pointColor` of a point, `strokeColor` of a line and `fillColor` of a polygon
  * ({@link getStyleRuleChannel}). Colors are `#rrggbb`.
  *
  * There are four kinds:
