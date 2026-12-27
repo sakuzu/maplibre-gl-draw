@@ -273,8 +273,10 @@ interface Span {
  * A shape moved as a whole may put a corner exactly where another one was, on a grid or a snapped
  * point, which would let go of all the others. So in a ring that kept its length, and of which no
  * vertex is where it was, the positions are believed only when they find more vertices than they
- * lose. While something of the ring is still in its place, equal positions tell of the same vertex:
- * reading a vertex deleted and one added as moves would give the vertex of one to the other.
+ * lose. While something of the ring is still in its place, equal positions are taken for the same
+ * vertex. Two vertices moved so that the first lands exactly where the second was give the same two
+ * rings as the first deleted and another one added after the second: the second reading is taken,
+ * since it needs no exact landing.
  *
  * @param isWhole - Whether the span is the whole of a ring that kept its length
  * @returns Where the entries of the span start in `remap`, or -1 for none: each vertex keeps its

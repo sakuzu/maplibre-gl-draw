@@ -56,7 +56,7 @@ the project follows semantic versioning.
   drag and the vertex selection lost them, and `features.restore` took back
   what another user did to them. The vertices of a shape moved as a whole
   keep their indices when a corner lands exactly where another one was,
-  unless most of them land so.
+  unless more of them land so than do not.
 - A vertex deleted at the end of a line does not come back in another line
   of another length drawn in its place.
 - A document in the native format whose layer has a style rule of the wrong
