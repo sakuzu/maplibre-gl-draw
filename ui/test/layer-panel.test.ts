@@ -4,6 +4,7 @@
 import type { DocumentLayer, StyleRule } from '@sakuzu/maplibre-gl-draw';
 import { flushSync } from 'svelte';
 import { afterEach, describe, expect, it } from 'vitest';
+import { testTimeout } from '../e2e/timeout.js';
 import {
   createDrawUI,
   createLayerPanel,
@@ -353,7 +354,9 @@ describe('the limit of the features of the layer panel', () => {
   });
 
   // Listing 1,500 rows in jsdom takes seconds on a slow machine (16 s seen on CI)
-  it('takes the limit as a number, and lists none with false', { timeout: 60_000 }, () => {
+  it('takes the limit as a number, and lists none with false', {
+    timeout: testTimeout(60_000),
+  }, () => {
     const fake = crowded();
     handle = createLayerPanel(fake.asDraw, { target: fake.container, features: 2 });
     expect(rowNames(fake.container)).toEqual([

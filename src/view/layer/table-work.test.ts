@@ -9,7 +9,7 @@
  * follow its chunks, not the changes of kind.
  */
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createCountedInstance,
   expectNotProportional,
@@ -26,6 +26,7 @@ type Instance = ReturnType<typeof createCountedInstance>;
 const instances: Instance[] = [];
 
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const instance of instances.splice(0)) instance.draw.destroy();
 });
 
@@ -233,6 +234,8 @@ describe('the frame after rows are written', () => {
 
 describe('a frame that changes nothing', () => {
   it('makes no object with 100,000 features selected', { timeout: testTimeout(120_000) }, () => {
+    // The clock stopped: the frames that draw the rows first do not depend on the machine
+    vi.spyOn(performance, 'now').mockReturnValue(0);
     const instance = instanceOf();
     const ids = idsOf(instance.draw.features.createMany(gridPoints(100_000) as never));
     settle(instance);

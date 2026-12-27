@@ -17,7 +17,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createStore } from '../../store/built-in/create-store.js';
 import type { Store } from '../../store/built-in/types.js';
-import { createCountedInstance, createMapStub, gridPoints } from '../../test-utils.js';
+import { createCountedInstance, createMapStub, gridPoints, testTimeout } from '../../test-utils.js';
 import type { DocumentSubscribeOptions } from '../document.js';
 import type { Draw } from '../draw.js';
 import type { DocumentFeature, Feature, FeatureValues } from '../model.js';
@@ -370,7 +370,7 @@ describe('the work of writing back a move to another layer', () => {
           if (count === 1_000 && !listening)
             expect(asked).toEqual({ rows: 12_001, objects: 30_209 });
         },
-        count === 10_000 ? 120_000 : undefined,
+        count === 10_000 ? testTimeout(120_000) : undefined,
       );
     }
   }

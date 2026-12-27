@@ -28,7 +28,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { createStore } from '../../store/built-in/create-store.js';
-import { createMapStub } from '../../test-utils.js';
+import { createMapStub, testTimeout } from '../../test-utils.js';
 import type { Draw } from '../draw.js';
 import type { DocumentChange } from '../events.js';
 import type { Feature, FeatureValues } from '../model.js';
@@ -1068,6 +1068,6 @@ describe('the writing back against the model of its declaration', () => {
       expect(restores).toBeGreaterThan(SEED_TO - SEED_FROM);
       expect(findings.slice(0, 3)).toEqual([]);
     },
-    600_000,
+    testTimeout(600_000),
   );
 });
