@@ -379,7 +379,8 @@ async function loadInParts(doc: Doc, frames: boolean, step: number): Promise<Set
   await loading;
   stop();
   clock.mockRestore();
-  if (step > 0) expect(parts).toBeGreaterThan(2);
+  if (step === 0) expect(parts).toBe(2);
+  else expect(parts).toBeGreaterThan(doc.n < 20_000 ? 2 : 5);
   settle(instance);
   return settledOf(instance);
 }
