@@ -11,6 +11,7 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 import { testTimeout } from '../test-utils.js';
+import { ShardByTime } from './shards.js';
 
 export default defineConfig({
   root: fileURLToPath(new URL('../..', import.meta.url)),
@@ -18,6 +19,7 @@ export default defineConfig({
     globals: true,
     environment: 'node',
     include: ['src/e2e/**/*.test.ts'],
+    sequence: { sequencer: ShardByTime },
     testTimeout: testTimeout(30_000),
     hookTimeout: testTimeout(60_000),
   },

@@ -1,7 +1,9 @@
 # The gates of core, run on every pull request and on pushes to main.
 # They are the same commands as the local gates (see CONTRIBUTING.md).
-# Both jobs start headless Chromium on software WebGL (the shader compile test in check,
-# the end-to-end tests in e2e), so no GPU is needed.
+# The tests start headless Chromium on software WebGL (the shader compile test of the unit tests,
+# the end-to-end tests), so no GPU is needed. They are divided among machines that run at the same
+# time, and all of them run to the end: one run shows everything that fails, and only the machines
+# that failed need running again.
 name: CI
 on:
   pull_request:
@@ -22,9 +24,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The job names are the required status checks of the main branch ruleset
-  check:
-    name: check
+  static:
+    name: types, lint, packages, UI, site
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -46,7 +47,6 @@ jobs:
       - run: npx playwright-core install --with-deps chromium-headless-shell
       - run: npm run typecheck
       - run: npm run lint
-      - run: npm test
       - run: npm run build
       # The published code must not make the # members helpers over a WeakMap (target ES2022)
       - run: node scripts/gates/run.mjs private-helpers
@@ -64,9 +64,37 @@ jobs:
       - name: docs:check (e2e runs in its own job)
         run: npm run docs:check -- --skip-e2e --base origin/${{ github.base_ref || 'main' }}
 
-  e2e:
-    name: e2e
+  unit:
+    name: unit ${{ matrix.shard }}/4
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: playwright-core version
+        id: pw
+        run: echo "version=$(node -p "require('playwright-core/package.json').version")" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}
+      - run: npx playwright-core install --with-deps chromium-headless-shell
+      - run: npm test -- --shard=${{ matrix.shard }}/4
+
+  e2e-shard:
+    name: e2e ${{ matrix.shard }}/10
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -85,4 +113,25 @@ jobs:
       # Some examples take the standard UI from its build, which takes core from its build
       - run: npm run build
       - run: npm run ui:build
-      - run: npm run test:e2e
+      # The files are divided by the time they take (src/e2e/shards.ts)
+      - run: npm run test:e2e -- --shard=${{ matrix.shard }}/10
+
+  # The names of the two jobs below are the required status checks of the main branch ruleset. They
+  # run whatever came before, since a job that is skipped counts as one that passed
+  check:
+    name: check
+    needs: [static, unit]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job before passed
+        run: test "${{ needs.static.result }} ${{ needs.unit.result }}" = "success success"
+
+  e2e:
+    name: e2e
+    needs: e2e-shard
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every machine passed
+        run: test "${{ needs.e2e-shard.result }}" = "success"
