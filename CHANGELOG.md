@@ -28,6 +28,8 @@ the project follows semantic versioning.
 - `RestoreOptions.exceptIds`, the features and the groups `features.restore`
   writes nothing of, for an extension that takes a step back of which a
   part was already taken back another way.
+- `features.canRestore(values, { exceptIds })` tells whether the values
+  hold anything `features.restore` would take back.
 
 ### Changed in 3.1.0
 

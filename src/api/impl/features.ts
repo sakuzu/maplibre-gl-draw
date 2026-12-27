@@ -83,7 +83,7 @@ import { describeStyleProblem } from './import-export/style-validation.js';
 import { containerPositionOf, requireItemFilter } from './layers.js';
 import { toAppliedDefaults } from './options.js';
 import { moveFeatures, resolveMoveTarget } from './placement.js';
-import { startRestore } from './restore.js';
+import { holdsToRestore, startRestore } from './restore.js';
 import type { ResourceDeps } from './shared.js';
 import {
   featureLocked,
@@ -514,6 +514,11 @@ export function createFeatures(deps: ResourceDeps, bulk?: FeatureBulkDeps): Feat
         }
         throw error;
       }
+    },
+
+    canRestore(values, options) {
+      const keeper = requireBulk().values;
+      return keeper !== undefined && holdsToRestore(keeper, values, options);
     },
 
     releaseValues(values) {

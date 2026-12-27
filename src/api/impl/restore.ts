@@ -183,22 +183,9 @@ function layerOfParent(
   return rows.placesBefore?.get(parent);
 }
 
-/**
- * Starts `features.restore`: checks the values, holds them until it ends, and writes them back
- * as one bulk edit
- *
- * @internal
- */
-export function startRestore(
-  deps: RestoreDeps,
-  values: unknown,
-  options: RestoreOptions | undefined,
-): Promise<EditCounts | null> {
-  const { layer, edits, keeper } = { ...deps, keeper: deps.values };
+/** The values given, each once, in the order given; throws for one that is not of this instance */
+function readGiven(keeper: ValuesKeeper, values: unknown): Given[] {
   if (!Array.isArray(values)) throw invalidInput('restore: the values must be an array');
-  // Read once: those of this call, whatever the caller does with its arrays meanwhile
-  const except: Excepted = { fields: exceptedFields(options), ids: exceptedIds(options) };
-  // Each value once, in the order given
   const given: Given[] = [];
   const seen = new Set<object>();
   for (const value of values as unknown[]) {
@@ -211,6 +198,48 @@ export function startRestore(
     seen.add(value as object);
     given.push({ value: value as object, shared, marks });
   }
+  return given;
+}
+
+/**
+ * Whether values hold anything a `restore` with these options would take back
+ * (`features.canRestore`). It ends at the first feature or group they hold
+ *
+ * @internal
+ */
+export function holdsToRestore(
+  keeper: ValuesKeeper,
+  values: unknown,
+  options: Pick<RestoreOptions, 'exceptIds'> | undefined,
+): boolean {
+  const except = exceptedIds(options);
+  return readGiven(keeper, values).some(({ value, shared, marks }) => {
+    if (marks.usedUp || keeper.isReleased(value)) return false;
+    const { created, deleted, moved, updated } = shared.groups;
+    if (created.some((id) => !except.has(id))) return true;
+    if (!marks.groupsWritten) {
+      if (deleted.some(({ group }) => !except.has(group.id))) return true;
+      if ([...moved, ...updated].some(({ id }) => !except.has(id))) return true;
+    }
+    return shared.ids.some((id, slot) => marks.written?.[slot] !== 1 && !except.has(id));
+  });
+}
+
+/**
+ * Starts `features.restore`: checks the values, holds them until it ends, and writes them back
+ * as one bulk edit
+ *
+ * @internal
+ */
+export function startRestore(
+  deps: RestoreDeps,
+  values: unknown,
+  options: RestoreOptions | undefined,
+): Promise<EditCounts | null> {
+  const { layer, edits, keeper } = { ...deps, keeper: deps.values };
+  // Read once: those of this call, whatever the caller does with its arrays meanwhile
+  const except: Excepted = { fields: exceptedFields(options), ids: exceptedIds(options) };
+  const given = readGiven(keeper, values);
   checkValues(deps, given, { released: true });
   const tables = layer.getTables();
   // The rows of the values from the last to the first, while their references name them

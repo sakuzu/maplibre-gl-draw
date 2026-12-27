@@ -247,3 +247,50 @@ describe('the IDs of the wrong shape', () => {
     expect(nameOf('a')).toBe('one');
   });
 });
+
+describe('whether anything is left to take back', () => {
+  it('tells it of the features, whatever the change did to them', async () => {
+    for (const id of ['a', 'b']) draw.features.create(point(id, { name: 'one' }));
+    const mine = record();
+    draw.features.update('a', { properties: { name: 'two' } });
+    draw.features.delete('b');
+    draw.features.create(point('c'));
+    const values = mine.all();
+    expect(draw.features.canRestore(values)).toBe(true);
+    for (const left of ['a', 'b', 'c']) {
+      const exceptIds = ['a', 'b', 'c'].filter((id) => id !== left);
+      expect(draw.features.canRestore(values, { exceptIds })).toBe(true);
+    }
+    expect(draw.features.canRestore(values, { exceptIds: ['a', 'b', 'c'] })).toBe(false);
+    expect(draw.features.canRestore([])).toBe(false);
+    await draw.features.restore(values, { exceptIds: ['a'] });
+    expect(draw.features.canRestore(values)).toBe(false);
+  });
+
+  it('tells it of the groups', () => {
+    for (const id of ['a', 'b', 'c']) draw.features.create(point(id));
+    draw.groups.create({ id: 'g', featureIds: ['a'] });
+    draw.groups.create({ id: 'h', featureIds: ['b'] });
+    const mine = record();
+    draw.groups.update('g', { name: 'two' });
+    draw.groups.delete('h');
+    draw.groups.create({ id: 'i', featureIds: ['c'] });
+    const values = mine.all();
+    const all = ['a', 'b', 'c', 'g', 'h', 'i'];
+    for (const left of ['g', 'h', 'i']) {
+      const exceptIds = all.filter((id) => id !== left);
+      expect(draw.features.canRestore(values, { exceptIds })).toBe(true);
+    }
+    expect(draw.features.canRestore(values, { exceptIds: all })).toBe(false);
+  });
+
+  it('counts values let go of as holding nothing, and refuses what is no value', () => {
+    draw.features.create(point('a'));
+    const mine = record();
+    draw.features.delete('a');
+    const values = mine.all();
+    draw.features.releaseValues(values);
+    expect(draw.features.canRestore(values)).toBe(false);
+    expect(() => draw.features.canRestore([{} as FeatureValues])).toThrow(/not one this instance/);
+  });
+});
