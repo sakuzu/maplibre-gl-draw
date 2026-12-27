@@ -179,10 +179,12 @@ draw.layers.update(layerId, { baseStyle: undefined });
   style of a feature
 
 `layers.create` and `layers.update` refuse a base style that is not valid
-with `invalidInput`. `sanitizeBaseStyle(value)` gives the usable part of a
-value that comes from elsewhere. An extension that draws beside a feature,
-or measures it, reads the style over the base style with
-`resolveLayerStyle`:
+with `invalidInput`. The Store takes what it is given: for a layer you
+write to it, `sanitizeBaseStyle(value)` of
+`@sakuzu/maplibre-gl-draw/store` gives the usable part of a value that
+comes from elsewhere, and `sanitizeStyleRule(value)` that of a style
+rule. An extension that draws beside a feature, or
+measures it, reads the style over the base style with `resolveLayerStyle`:
 
 ```ts
 import { resolveLayerStyle } from '@sakuzu/maplibre-gl-draw';
@@ -410,9 +412,10 @@ The words of the names the library gives new features, layers and groups
   and
   [`getStyleRuleChannel`](../api/maplibre-gl-draw/functions/getStyleRuleChannel.md)
 - [`LayerBaseStyle`](../api/maplibre-gl-draw/type-aliases/LayerBaseStyle.md),
-  [`resolveLayerStyle`](../api/maplibre-gl-draw/functions/resolveLayerStyle.md)
+  [`resolveLayerStyle`](../api/maplibre-gl-draw/functions/resolveLayerStyle.md),
+  [`sanitizeBaseStyle`](../api/maplibre-gl-draw/store/functions/sanitizeBaseStyle.md)
   and
-  [`sanitizeBaseStyle`](../api/maplibre-gl-draw/functions/sanitizeBaseStyle.md)
+  [`sanitizeStyleRule`](../api/maplibre-gl-draw/store/functions/sanitizeStyleRule.md)
 - [`RuntimeOptions`](../api/maplibre-gl-draw/interfaces/RuntimeOptions.md)
   (`style`, `previewStyle`, `selectionStyle`, `scaleWithZoom`,
   `messages`) and

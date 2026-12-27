@@ -20,8 +20,9 @@ the project follows semantic versioning.
 - `resolveLayerStyle(style, layer, type)` gives the style of a feature over
   the base style of its layer, for an extension that draws beside a feature
   or measures it.
-- `sanitizeBaseStyle(value)` gives the usable part of a base style that
-  came from outside.
+- `sanitizeBaseStyle(value)` of the entry `/store` gives the usable part of
+  a base style that came from outside, for a layer written to the Store, and
+  `sanitizeStyleRule(value)` that of a style rule.
 - `FeatureStyleSample.layerId`: the function given to `features.updateAll`
   is told the layer of the features, and is called for each layer of
   features that look the same.
@@ -56,6 +57,14 @@ the project follows semantic versioning.
   what another user did to them.
 - A vertex deleted at the end of a line does not come back in another line
   of another length drawn in its place.
+- A document in the native format whose layer has a style rule of the wrong
+  form loads with the usable part of it, or without it. The drawing could
+  throw on such a rule.
+- `datasets.add` and `setStyleRule` of a dataset refuse with `invalidInput`
+  a style rule that is not usable, and take the usable part of one with a
+  part missing. The drawing could throw on such a rule.
+- A `categorical` rule gives `other` for an attribute such as
+  `constructor`, which is not a key of its `map`.
 
 ## [3.0.0] - 2026-12-27
 

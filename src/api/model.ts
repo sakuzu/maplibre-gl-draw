@@ -34,7 +34,6 @@ import {
   convertFeatureToGeoJSON,
 } from './impl/import-export/geojson-export.js';
 import { parseGeoJSONInput, parseNativeInput } from './impl/import-export/parse.js';
-import { sanitizeLayerBaseStyle } from './impl/import-export/style-validation.js';
 import { invalidInput } from './impl/shared.js';
 
 // ============================================================================
@@ -815,21 +814,6 @@ export function resolveLayerStyle(
   type: FeatureType,
 ): FeatureStyle | undefined {
   return resolveStyleInLayer(style, layer, type);
-}
-
-/**
- * The usable part of a base style that came from outside, for a value written to the Store
- * without `layers.create` or `layers.update`, which refuse what is not valid.
- *
- * A key other than `point`, `stroke` and `fill` is left out, and so is a key of
- * {@link FeatureStyle} whose value is not valid. A key `FeatureStyle` does not define is kept as
- * it is.
- *
- * @param value - The value
- * @returns The base style, or `undefined` when the value is not an object or nothing of it is left
- */
-export function sanitizeBaseStyle(value: unknown): LayerBaseStyle | undefined {
-  return sanitizeLayerBaseStyle(value);
 }
 
 // ============================================================================

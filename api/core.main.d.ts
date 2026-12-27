@@ -4475,11 +4475,16 @@ export interface Dataset {
     setRows(rows: readonly DatasetRow[]): void;
     /** Replaces every row with a table. */
     setTable(table: Table | PreparedTable): void;
-    /** Replaces the style rule; `undefined` removes it. */
+    /**
+     * Replaces the style rule; `undefined` removes it. Of a rule with a part missing, the usable part
+     * is taken.
+     *
+     * @throws `DrawError` with the code `invalidInput` when the rule is not usable
+     */
     setStyleRule(rule: StyleRule | undefined): void;
     /**
-     * The style rule, or `undefined` when none is set: the rule last given to `setStyleRule`, or
-     * the one given to `datasets.add` when it was not replaced.
+     * The style rule, or `undefined` when none is set: the usable part of the rule last given to
+     * `setStyleRule`, or of the one given to `datasets.add` when it was not replaced.
      */
     getStyleRule(): StyleRule | undefined;
     /** Replaces the scale factor and the opacity by zoom; `null` removes them. */
@@ -6401,19 +6406,6 @@ export declare function getStyleRuleChannel(type: FeatureType): 'point' | 'strok
  *   type, or that of the layer when the feature has none
  */
 export declare function resolveLayerStyle(style: FeatureStyle | undefined, layer: Pick<Layer, 'baseStyle'> | undefined, type: FeatureType): FeatureStyle | undefined;
-
-/**
- * The usable part of a base style that came from outside, for a value written to the Store
- * without `layers.create` or `layers.update`, which refuse what is not valid.
- *
- * A key other than `point`, `stroke` and `fill` is left out, and so is a key of
- * {@link FeatureStyle} whose value is not valid. A key `FeatureStyle` does not define is kept as
- * it is.
- *
- * @param value - The value
- * @returns The base style, or `undefined` when the value is not an object or nothing of it is left
- */
-export declare function sanitizeBaseStyle(value: unknown): LayerBaseStyle | undefined;
 
 /**
  * The legend entries of a style rule, in the order to show them.

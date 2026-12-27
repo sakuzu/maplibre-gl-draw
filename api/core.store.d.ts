@@ -12,8 +12,10 @@ import type {
   FileData,
   Group,
   Layer,
+  LayerBaseStyle,
   Metadata,
   PositionAxes,
+  StyleRule,
   UpdateSource,
 } from '@sakuzu/maplibre-gl-draw';
 
@@ -1215,3 +1217,33 @@ export interface RowPageWorker {
   /** Builds rows into pages ({@link createRowPageBuilder} in the Worker): many new rows written at once */
   build(rows: readonly RowInput[], options: RowPageBuilderOptions): Promise<RowPage[]>;
 }
+
+/**
+ * The usable part of a base style that came from outside, for a layer written to the Store:
+ * `layers.create` and `layers.update` refuse a base style that is not valid, and the Store takes
+ * what it is given.
+ *
+ * A key other than `point`, `stroke` and `fill` is left out, and so is a key of
+ * `FeatureStyle` whose value is not valid. A key `FeatureStyle` does not define is kept as
+ * it is.
+ *
+ * @param value - The value
+ * @returns The base style, or `undefined` when the value is not an object or nothing of it is left
+ */
+export declare function sanitizeBaseStyle(value: unknown): LayerBaseStyle | undefined;
+
+/**
+ * The usable part of a style rule that came from outside, for a layer written to the Store:
+ * `layers.create` and `layers.update` refuse a rule that is not valid, and the Store takes what
+ * it is given, which the drawing then evaluates as it is.
+ *
+ * An `other` that is not a string becomes the gray `#9aa0a6`. A value of `map` that is not a string
+ * is left out. The `colors` of a `graduated` rule are brought to one more than its `breaks`: those
+ * past it are left out, and `other` stands for one that is missing or is not a string. Of a longer
+ * `ramp`, the first two colors are taken. A rule wrong in another way is not usable.
+ *
+ * @param value - The value
+ * @returns The style rule (the value itself when it is valid as it is), or `undefined` when it is
+ * not usable
+ */
+export declare function sanitizeStyleRule(value: unknown): StyleRule | undefined;

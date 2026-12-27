@@ -260,7 +260,6 @@ export {
   evaluateStyleRule,
   getStyleRuleChannel,
   resolveLayerStyle,
-  sanitizeBaseStyle,
 } from './api/model.js';
 
 // GeoJSON functions

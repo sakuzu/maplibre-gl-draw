@@ -31,6 +31,7 @@ import { axesField, geometryWithNaN, heldAxes } from '../../shared/utils/positio
 import { countWork, type WorkCounts } from '../../shared/work-counts.js';
 import type { DocumentAccess, FeatureMatch } from '../../store/document-access.js';
 import { isFeatureLocked } from '../../store/lock.js';
+import { describeStyleProblem } from '../../store/style-validation.js';
 import type {
   MadeFeature,
   Feature as StoredFeature,
@@ -79,7 +80,6 @@ import {
 } from './geometry/targets.js';
 import type { GeometryDeps } from './geometry/types.js';
 import { describeGeometryProblem } from './import-export/geometry-validation.js';
-import { describeStyleProblem } from './import-export/style-validation.js';
 import { containerPositionOf, requireItemFilter } from './layers.js';
 import { toAppliedDefaults } from './options.js';
 import { moveFeatures, resolveMoveTarget } from './placement.js';

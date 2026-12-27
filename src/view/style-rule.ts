@@ -183,8 +183,8 @@ function ruleColorOf(rule: StyleRule, value: unknown): string {
   if (rule.kind === 'categorical') {
     const key = toCategoricalKey(value);
     if (key === null) return rule.other;
-    const color = rule.map[key];
-    return color ?? rule.other;
+    // Own keys only: an attribute may hold the name of a member every object has
+    return (Object.hasOwn(rule.map, key) ? rule.map[key] : undefined) ?? rule.other;
   }
 
   const numeric = toFiniteNumber(value);

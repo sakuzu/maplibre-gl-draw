@@ -21,7 +21,9 @@ import {
   setDrawProperty,
 } from '../../../shared/properties.js';
 import type { AutoNameGenerator } from '../../../shared/utils/name-generator.js';
+import { setOwnProperty } from '../../../shared/utils/own-property.js';
 import type { DocumentAccess, InstanceDocument } from '../../../store/document-access.js';
+import { isCssColor, sanitizeFeatureStyle } from '../../../store/style-validation.js';
 import type { Coordinate, Feature, FeatureStyle, FileData } from '../../../store/types.js';
 import { DrawError, type DrawErrorCode } from '../../errors.js';
 import { atOnce, type CheckSlices, describeValuesProblem } from './check-slices.js';
@@ -36,8 +38,6 @@ import {
 } from './file-axes.js';
 import { COORDINATE_DEPTH, describeCoordinateProblem } from './geometry-validation.js';
 import { foldLegacyImageStyle } from './legacy-image-style.js';
-import { setOwnProperty } from './own-property.js';
-import { isCssColor, sanitizeFeatureStyle } from './style-validation.js';
 import {
   type ConvertedFeatureResult,
   type GeoJSONImportOptions,

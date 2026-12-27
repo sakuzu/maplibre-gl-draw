@@ -213,7 +213,8 @@ input?.addEventListener('change', async () => {
   not closed and so on) is left out and listed in `skipped` with its index
   and reason; the rest are loaded
 - A style value of the wrong type or form (a color that is not a CSS
-  color, an opacity outside 0 to 1) is dropped, and the feature is kept
+  color, an opacity outside 0 to 1) is dropped, and the feature is kept.
+  Of the style rule of a layer, the usable part is kept
 - An embedded image that is not a PNG, JPEG, WebP or GIF data URL of its
   declared type, or whose pixels cannot be decoded, rejects the load with
   `invalidInput`. An image that has to be scaled down and that the

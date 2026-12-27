@@ -69,6 +69,9 @@ export type {
   TableScanOptions,
 } from './built-in/types.js';
 
+// The layers
+export { sanitizeBaseStyle, sanitizeStyleRule } from './style-validation.js';
+
 // The pages of rows built in a Worker
 export {
   createRowPageBuilder,

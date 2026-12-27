@@ -369,7 +369,8 @@ draw.datasets.add({
 `graduated`、`continuous`。[スタイル](styles.ja.md) を参照) を
 受け取ります。規則が決めるのは色だけです。線の幅、線の種類、
 不透明度、点の大きさは、`baseStyle` で決めます。規則が塗る部分
-ごとに、`FeatureStyle` の一部を 1 つずつ渡します。
+ごとに、`FeatureStyle` の一部を 1 つずつ渡します。使えない規則を
+渡すと、`datasets.add` と `setStyleRule` は `invalidInput` を投げます。
 
 <!-- docs-check: with datasets -->
 

@@ -309,6 +309,34 @@ describe('a dataset', () => {
     expect(dataset.getStyleRule()).toBeUndefined();
   });
 
+  it('refuses a style rule that is not usable, and takes the usable part of another', () => {
+    const invalid = expect.objectContaining({ code: 'invalidInput' });
+    const unusable = { kind: 'graduated', property: 'area' } as unknown as StyleRule;
+    expect(() => datasets.add({ id: 'd', rows: ROWS, styleRule: unusable })).toThrow(invalid);
+    const dataset = datasets.add({ id: 'd', rows: ROWS });
+    expect(() => dataset.setStyleRule(unusable)).toThrow(invalid);
+    const rule = { kind: 'graduated', property: 'area', breaks: [200], other: 'blue' } as const;
+    const short: StyleRule = { ...rule, breaks: [200], colors: ['red'] };
+    dataset.setStyleRule(short);
+    expect(dataset.getStyleRule()).toEqual({ ...short, colors: ['red', 'blue'] });
+    const added = datasets.add({ id: 'e', rows: ROWS, styleRule: short });
+    expect(added.getStyleRule()).toEqual({ ...short, colors: ['red', 'blue'] });
+  });
+
+  it('takes a style rule whose numbers are not finite', () => {
+    const dataset = datasets.add({ id: 'd', rows: ROWS });
+    const base = { property: 'area', other: 'gray' };
+    const rules: StyleRule[] = [
+      { kind: 'graduated', ...base, breaks: [10, Infinity], colors: ['red', 'green', 'blue'] },
+      { kind: 'continuous', ...base, min: Infinity, max: -Infinity, ramp: ['red', 'blue'] },
+      { kind: 'continuous', ...base, min: NaN, max: NaN, ramp: ['red', 'blue'] },
+    ];
+    for (const rule of rules) {
+      dataset.setStyleRule(rule);
+      expect(dataset.getStyleRule()).toEqual(rule);
+    }
+  });
+
   it('thins out overlapping points', () => {
     const dataset = datasets.add({ id: 'd', rows: ROWS });
     expect(dataset.getCollisionThinning()).toBeNull();

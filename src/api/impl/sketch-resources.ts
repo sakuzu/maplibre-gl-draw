@@ -19,6 +19,7 @@ import type { DragLeave } from '../../modes/select/drag/operation.js';
 import { DRAW_PROPERTY_PREFIX } from '../../shared/properties.js';
 import { idSetOfIds } from '../../shared/utils/id-set-view.js';
 import type { InstanceDocument } from '../../store/document-access.js';
+import { describeStyleProblem } from '../../store/style-validation.js';
 import type { DrawnShapes } from '../../view/sketch/drawn-shapes.js';
 import type { Sketches } from '../../view/sketch/sketches.js';
 import type { Feature, FeaturePatch, IdSet } from '../model.js';
@@ -33,7 +34,6 @@ import type {
 } from '../sketches.js';
 import { isIdSet } from './bulk-target.js';
 import { checkPatch, checkPatchOfNoFeature } from './feature-patches.js';
-import { describeStyleProblem } from './import-export/style-validation.js';
 import { isVertexRef } from './selection.js';
 import {
   invalidInput,

@@ -9,11 +9,11 @@
 import type { AutoNameGenerator } from '../../shared/utils/name-generator.js';
 import type { DocumentAccess, InstanceDocument } from '../../store/document-access.js';
 import { isFeatureLocked, isGroupLocked } from '../../store/lock.js';
+import { BASE_STYLE_KEYS, describeStyleProblem } from '../../store/style-validation.js';
 import type { BoundingBox, Feature, Group, Layer, SelectionType } from '../../store/types.js';
 import { DrawError } from '../errors.js';
 import type { RuntimeOptions } from '../options.js';
 import type { AcceptedIds } from './accepted-ids.js';
-import { BASE_STYLE_KEYS, describeStyleProblem } from './import-export/style-validation.js';
 
 /**
  * The dependencies of the resources. A bare Store and plain functions are enough, so that a

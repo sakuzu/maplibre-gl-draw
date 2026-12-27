@@ -33,6 +33,7 @@ import {
 } from '../../../geometry/simplify.js';
 import { DRAW_PROPERTY_PREFIX, getDrawProperty } from '../../../shared/properties.js';
 import { documentFeatureOf } from '../../../shared/utils/no-geometry.js';
+import { setOwnProperty } from '../../../shared/utils/own-property.js';
 import type { DocumentAccess } from '../../../store/document-access.js';
 import { listShownFeatures } from '../../../store/local-visibility.js';
 import type { Coordinate, DocumentFeature, ExportOptions, FileData } from '../../../store/types.js';
@@ -43,7 +44,6 @@ import {
   coordinatesWithAxes,
   geoJSONCoordinates,
 } from './file-axes.js';
-import { setOwnProperty } from './own-property.js';
 
 /** A position: a longitude, a latitude, and the height and the measure its axes name */
 type Position = number[];

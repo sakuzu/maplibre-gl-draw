@@ -14,6 +14,7 @@
 
 import { readDrawProperty } from '../../../shared/properties.js';
 import { createId } from '../../../shared/utils/id.js';
+import { setOwnProperty } from '../../../shared/utils/own-property.js';
 import type { DocumentFeature, FileData } from '../../../store/types.js';
 import { DrawError } from '../../errors.js';
 import type { DocumentGroup, GroupInput, LayerInput, ParsedDocument } from '../../model.js';
@@ -23,7 +24,6 @@ import { convertGeoJSONFeatures, decodeEmbeddedImages } from './geojson-import.j
 import { renameNativeIds } from './native-renames.js';
 import { upgradeNativeData } from './native-upgrade.js';
 import { validateNativeData } from './native-validation.js';
-import { setOwnProperty } from './own-property.js';
 
 type Skipped = ParsedDocument['skipped'];
 type IdMap = ParsedDocument['idMap'];
