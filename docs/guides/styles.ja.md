@@ -180,9 +180,9 @@ draw.layers.update(layerId, { baseStyle: undefined });
 `invalidInput` で断ります。Store は渡された値をそのまま受け取ります。
 Store に直接レイヤーを書くときは、`@sakuzu/maplibre-gl-draw/store` の
 `sanitizeBaseStyle(value)` で、外から来た値の使える部分を取り出して
-ください。規則には `sanitizeStyleRule(value)` を使います。地物のそばに何かを描いたり、地物の大きさを測ったり
-する拡張は、基のスタイルに重ねたスタイルを `resolveLayerStyle` で
-読みます。
+ください。規則には `sanitizeStyleRule(value)` を使います。地物のそばに
+何かを描いたり、地物の大きさを測ったりする拡張は、基のスタイルに重ねた
+スタイルを `resolveLayerStyle` で読みます。
 
 ```ts
 import { resolveLayerStyle } from '@sakuzu/maplibre-gl-draw';

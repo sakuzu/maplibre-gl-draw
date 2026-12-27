@@ -90,6 +90,12 @@ describe('evaluateStyleRule categorical', () => {
     expect(evaluateStyleRule(rule, { type: 'industrial' })).toBe('#888888');
   });
 
+  it('a value named like a member of every object becomes other', () => {
+    for (const type of ['constructor', 'toString', '__proto__']) {
+      expect(evaluateStyleRule(rule, { type })).toBe('#888888');
+    }
+  });
+
   it('types that cannot be matched (objects, null) become other', () => {
     expect(evaluateStyleRule(rule, { type: { a: 1 } })).toBe('#888888');
     expect(evaluateStyleRule(rule, { type: null })).toBe('#888888');

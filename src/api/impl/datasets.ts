@@ -21,6 +21,7 @@ import type {
 } from '../../dataset/types.js';
 import type { BBox } from '../../geometry/types.js';
 import type { EventEmitter } from '../../shared/utils/event-emitter.js';
+import { sanitizeStyleRule } from '../../store/style-validation.js';
 import type {
   Dataset,
   DatasetBaseStyle,
@@ -131,6 +132,16 @@ function checkTable(value: unknown): void {
   if (!isRecord(value)) throw invalidInput('The table must be a table or a prepared table');
 }
 
+/**
+ * Refuses a rule nothing of which can be drawn. Of a rule with a part that is missing, the usable
+ * part is drawn, as it was before the rule was checked
+ */
+function checkStyleRule(rule: unknown): void {
+  if (rule !== undefined && !sanitizeStyleRule(rule)) {
+    throw invalidInput('styleRule is not a valid style rule');
+  }
+}
+
 /** Checks what `datasets.add` takes */
 function checkOptions(options: unknown): asserts options is DatasetOptions {
   if (!isRecord(options)) throw invalidInput('The options of a dataset must be an object');
@@ -145,9 +156,7 @@ function checkOptions(options: unknown): asserts options is DatasetOptions {
   if (options.rows !== undefined) checkRows(options.rows);
   if (options.table !== undefined) checkTable(options.table);
   checkFunction(options.provider, 'provider');
-  if (options.styleRule !== undefined && !isRecord(options.styleRule)) {
-    throw invalidInput('styleRule must be an object');
-  }
+  checkStyleRule(options.styleRule);
   checkBaseStyle(options.baseStyle);
   if (options.interactive !== undefined && typeof options.interactive !== 'boolean') {
     throw invalidInput('interactive must be a boolean');
@@ -198,7 +207,7 @@ function toEngineOptions(options: DatasetOptions): EngineDatasetOptions {
     result.provider = async (bounds, zoom) =>
       (await provider(toBBox(bounds), zoom)) as EngineDatasetRow[];
   }
-  if (options.styleRule !== undefined) result.styleRule = options.styleRule;
+  if (options.styleRule !== undefined) result.styleRule = sanitizeStyleRule(options.styleRule);
   if (options.baseStyle !== undefined) result.baseStyle = options.baseStyle;
   if (options.interactive !== undefined) result.interactive = options.interactive;
   if (options.order !== undefined) result.order = options.order;
@@ -313,8 +322,8 @@ export function wrapDataset(dataset: EngineDataset): Dataset {
       dataset.setTable(table);
     },
     setStyleRule(rule: StyleRule | undefined) {
-      if (rule !== undefined && !isRecord(rule)) throw invalidInput('The rule must be an object');
-      dataset.setStyleRule(rule);
+      checkStyleRule(rule);
+      dataset.setStyleRule(sanitizeStyleRule(rule));
     },
     getStyleRule: () => dataset.getStyleRule(),
     setZoomScale(zoomScale) {

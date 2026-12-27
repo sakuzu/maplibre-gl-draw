@@ -42,8 +42,13 @@ the project follows semantic versioning.
 ### Fixed in 3.1.0
 
 - A document in the native format whose layer has a style rule of the wrong
-  form loads with the usable part of it, or without it. The drawing used to
+  form loads with the usable part of it, or without it. The drawing could
   throw on such a rule.
+- `datasets.add` and `setStyleRule` of a dataset refuse with `invalidInput`
+  a style rule that is not usable, and take the usable part of one with a
+  part missing. The drawing could throw on such a rule.
+- A `categorical` rule gives `other` for an attribute such as
+  `constructor`, which is not a key of its `map`.
 
 ## [3.0.0] - 2026-12-27
 

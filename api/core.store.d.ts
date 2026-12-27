@@ -1237,12 +1237,13 @@ export declare function sanitizeBaseStyle(value: unknown): LayerBaseStyle | unde
  * `layers.create` and `layers.update` refuse a rule that is not valid, and the Store takes what
  * it is given, which the drawing then evaluates as it is.
  *
- * A value of `map` that is not a string is left out. The `colors` of a `graduated` rule are
- * brought to one more than its `breaks`: those past it are left out, and `other` stands for one
- * that is missing or is not a string.
+ * An `other` that is not a string becomes the gray `#9aa0a6`. A value of `map` that is not a string
+ * is left out. The `colors` of a `graduated` rule are brought to one more than its `breaks`: those
+ * past it are left out, and `other` stands for one that is missing or is not a string. Of a longer
+ * `ramp`, the first two colors are taken. A rule wrong in another way is not usable.
  *
  * @param value - The value
- * @returns The style rule (the value itself when it is valid as it is), or `undefined` when it
- * cannot be evaluated
+ * @returns The style rule (the value itself when it is valid as it is), or `undefined` when it is
+ * not usable
  */
 export declare function sanitizeStyleRule(value: unknown): StyleRule | undefined;

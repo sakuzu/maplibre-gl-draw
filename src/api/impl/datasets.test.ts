@@ -309,6 +309,18 @@ describe('a dataset', () => {
     expect(dataset.getStyleRule()).toBeUndefined();
   });
 
+  it('refuses a style rule that is not usable, and takes the usable part of another', () => {
+    const invalid = expect.objectContaining({ code: 'invalidInput' });
+    const unusable = { kind: 'graduated', property: 'area' } as unknown as StyleRule;
+    expect(() => datasets.add({ id: 'd', rows: ROWS, styleRule: unusable })).toThrow(invalid);
+    const dataset = datasets.add({ id: 'd', rows: ROWS });
+    expect(() => dataset.setStyleRule(unusable)).toThrow(invalid);
+    const rule = { kind: 'graduated', property: 'area', breaks: [200], other: 'blue' } as const;
+    const short: StyleRule = { ...rule, breaks: [200], colors: ['red'] };
+    dataset.setStyleRule(short);
+    expect(dataset.getStyleRule()).toEqual({ ...short, colors: ['red', 'blue'] });
+  });
+
   it('thins out overlapping points', () => {
     const dataset = datasets.add({ id: 'd', rows: ROWS });
     expect(dataset.getCollisionThinning()).toBeNull();

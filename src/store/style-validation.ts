@@ -104,6 +104,9 @@ export function sanitizeBaseStyle(value: unknown): LayerBaseStyle | undefined {
   return Object.keys(base).length > 0 ? base : undefined;
 }
 
+/** The color `other` of a rule from outside that has none */
+const FALLBACK_OTHER = '#9aa0a6';
+
 const isString = (value: unknown): value is string => typeof value === 'string';
 
 /** Whether the value has the shape of a style rule */
@@ -140,19 +143,21 @@ export function isStyleRule(value: unknown): value is StyleRule {
  * `layers.create` and `layers.update` refuse a rule that is not valid, and the Store takes what
  * it is given, which the drawing then evaluates as it is.
  *
- * A value of `map` that is not a string is left out. The `colors` of a `graduated` rule are
- * brought to one more than its `breaks`: those past it are left out, and `other` stands for one
- * that is missing or is not a string.
+ * An `other` that is not a string becomes the gray `#9aa0a6`. A value of `map` that is not a string
+ * is left out. The `colors` of a `graduated` rule are brought to one more than its `breaks`: those
+ * past it are left out, and `other` stands for one that is missing or is not a string. Of a longer
+ * `ramp`, the first two colors are taken. A rule wrong in another way is not usable.
  *
  * @param value - The value
- * @returns The style rule (the value itself when it is valid as it is), or `undefined` when it
- * cannot be evaluated
+ * @returns The style rule (the value itself when it is valid as it is), or `undefined` when it is
+ * not usable
  */
 export function sanitizeStyleRule(value: unknown): StyleRule | undefined {
   if (isStyleRule(value)) return value;
   if (!isRecord(value)) return undefined;
-  const rule: Record<string, unknown> = { ...value };
-  const { map, breaks, colors, other } = value;
+  const { map, breaks, colors, ramp } = value;
+  const other = isString(value.other) ? value.other : FALLBACK_OTHER;
+  const rule: Record<string, unknown> = { ...value, other };
   if (isRecord(map)) {
     const kept: Record<string, unknown> = {};
     for (const [key, color] of Object.entries(map)) {
@@ -165,6 +170,7 @@ export function sanitizeStyleRule(value: unknown): StyleRule | undefined {
       isString(colors[i]) ? colors[i] : other,
     );
   }
+  if (Array.isArray(ramp)) rule.ramp = ramp.slice(0, 2);
   return isStyleRule(rule) ? rule : undefined;
 }
 

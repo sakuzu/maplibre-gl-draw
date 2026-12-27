@@ -833,6 +833,13 @@ by key. A key that fails is dropped; the rest of the style and the feature
 are kept. Each part of the `baseStyle` of a layer is checked the same way,
 and a key of `baseStyle` other than `point`, `stroke` and `fill` is dropped.
 
+Of the `styleRule` of a layer, the usable part is kept: an `other` that is
+not a string becomes `#9aa0a6`, a value of `map` that is not a string is
+dropped, `colors` are brought to one more than `breaks` with `other` for a
+missing one, and the first two colors of a longer `ramp` are taken. A rule
+wrong in another way, such as one without its `property` or its `breaks`, is
+dropped and the layer is kept.
+
 | Key | Accepted value |
 | --- | --- |
 | `fillColor`, `strokeColor`, `pointColor` | A CSS color |

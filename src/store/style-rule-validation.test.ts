@@ -35,7 +35,7 @@ const UNUSABLE: unknown[] = [
   CLASSES,
   { ...CLASSES, breaks: [1] },
   { ...CLASSES, breaks: ['1'], colors: ['#111111', '#222222'] },
-  { ...CLASSES, breaks: [1], colors: ['#111111'], other: undefined },
+  { ...CLASSES, breaks: [1, null], colors: ['#111111', '#222222'] },
   { ...VALUES },
   { ...VALUES, map: {}, property: 3 },
   { kind: 'continuous', property: 'n', min: 0, max: 1, ramp: ['#111111'], other: 'red' },
@@ -63,6 +63,17 @@ describe('sanitizeStyleRule', () => {
   it('leaves out a value whose color is not a string', () => {
     const map = { a: '#111111', b: 2, c: null };
     expect(sanitizeStyleRule({ ...VALUES, map })).toEqual({ ...VALUES, map: { a: '#111111' } });
+  });
+
+  it('gives a gray for an other that is missing, and takes the first two colors of a ramp', () => {
+    const { other: _, ...rest } = VALUES;
+    expect(sanitizeStyleRule({ ...rest, map: {} })).toEqual({ ...rest, map: {}, other: '#9aa0a6' });
+    const ramp = ['#111111', '#222222', '#333333'];
+    const continuous = { kind: 'continuous', property: 'n', min: 0, max: 1, other: 'red' };
+    expect(sanitizeStyleRule({ ...continuous, ramp })).toEqual({
+      ...continuous,
+      ramp: ['#111111', '#222222'],
+    });
   });
 
   it('brings the colors to one more than the breaks', () => {
