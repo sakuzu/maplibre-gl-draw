@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * Validation of a style and of a base style that come from outside
+ * Validation of a style, of a base style and of a style rule that come from outside
  *
  * A style arrives from a file (the maplibre-gl-draw:style property of GeoJSON, the style of a
  * native feature, the simplestyle-spec keys) and reaches the renderer, which parses the
@@ -15,7 +15,7 @@
  * passing here).
  */
 
-import type { LayerBaseStyle } from '../api/model.js';
+import type { LayerBaseStyle, StyleRule } from '../api/model.js';
 import { isColor } from '../shared/color.js';
 import { deepFreeze } from '../shared/utils/deep-freeze.js';
 import { setOwnProperty } from '../shared/utils/own-property.js';
@@ -102,6 +102,70 @@ export function sanitizeBaseStyle(value: unknown): LayerBaseStyle | undefined {
     if (style) base[key] = style;
   }
   return Object.keys(base).length > 0 ? base : undefined;
+}
+
+const isString = (value: unknown): value is string => typeof value === 'string';
+
+/** Whether the value has the shape of a style rule */
+export function isStyleRule(value: unknown): value is StyleRule {
+  if (!isRecord(value)) return false;
+  if (value.kind === 'single') return isString(value.color);
+  if (!isString(value.property) || !isString(value.other)) return false;
+  switch (value.kind) {
+    case 'categorical':
+      return isRecord(value.map) && Object.values(value.map).every(isString);
+    case 'graduated':
+      return (
+        Array.isArray(value.breaks) &&
+        value.breaks.every(isFiniteNumber) &&
+        Array.isArray(value.colors) &&
+        value.colors.every(isString) &&
+        value.colors.length === value.breaks.length + 1
+      );
+    case 'continuous':
+      return (
+        isFiniteNumber(value.min) &&
+        isFiniteNumber(value.max) &&
+        Array.isArray(value.ramp) &&
+        value.ramp.length === 2 &&
+        value.ramp.every(isString)
+      );
+    default:
+      return false;
+  }
+}
+
+/**
+ * The usable part of a style rule that came from outside, for a layer written to the Store:
+ * `layers.create` and `layers.update` refuse a rule that is not valid, and the Store takes what
+ * it is given, which the drawing then evaluates as it is.
+ *
+ * A value of `map` that is not a string is left out. The `colors` of a `graduated` rule are
+ * brought to one more than its `breaks`: those past it are left out, and `other` stands for one
+ * that is missing or is not a string.
+ *
+ * @param value - The value
+ * @returns The style rule (the value itself when it is valid as it is), or `undefined` when it
+ * cannot be evaluated
+ */
+export function sanitizeStyleRule(value: unknown): StyleRule | undefined {
+  if (isStyleRule(value)) return value;
+  if (!isRecord(value)) return undefined;
+  const rule: Record<string, unknown> = { ...value };
+  const { map, breaks, colors, other } = value;
+  if (isRecord(map)) {
+    const kept: Record<string, unknown> = {};
+    for (const [key, color] of Object.entries(map)) {
+      if (isString(color)) setOwnProperty(kept, key, color);
+    }
+    rule.map = kept;
+  }
+  if (Array.isArray(breaks) && Array.isArray(colors)) {
+    rule.colors = Array.from({ length: breaks.length + 1 }, (_, i) =>
+      isString(colors[i]) ? colors[i] : other,
+    );
+  }
+  return isStyleRule(rule) ? rule : undefined;
 }
 
 /**

@@ -8,6 +8,7 @@
 import { startLayerDeletion } from '../../operations/bulk-deletion.js';
 import type { BulkEditStarter } from '../../operations/bulk-work.js';
 import type { DocumentAccess, DocumentPlaces } from '../../store/document-access.js';
+import { isStyleRule } from '../../store/style-validation.js';
 import type { Layer as StoredLayer, StyleRule } from '../../store/types.js';
 import { DrawError } from '../errors.js';
 import type { EditOptions } from '../features.js';
@@ -414,45 +415,5 @@ function checkLayerFields(record: Record<string, unknown>): void {
   checkBaseStyle(record.baseStyle);
   if (metadata !== undefined && !isRecord(metadata)) {
     throw invalidInput('metadata must be an object');
-  }
-}
-
-/** Whether the value has the shape of a style rule */
-function isStyleRule(value: unknown): value is StyleRule {
-  if (!isRecord(value)) return false;
-  const isString = (v: unknown) => typeof v === 'string';
-  const isNumber = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
-  switch (value.kind) {
-    case 'single':
-      return isString(value.color);
-    case 'categorical':
-      return (
-        isString(value.property) &&
-        isRecord(value.map) &&
-        Object.values(value.map).every(isString) &&
-        isString(value.other)
-      );
-    case 'graduated':
-      return (
-        isString(value.property) &&
-        Array.isArray(value.breaks) &&
-        value.breaks.every(isNumber) &&
-        Array.isArray(value.colors) &&
-        value.colors.every(isString) &&
-        value.colors.length === value.breaks.length + 1 &&
-        isString(value.other)
-      );
-    case 'continuous':
-      return (
-        isString(value.property) &&
-        isNumber(value.min) &&
-        isNumber(value.max) &&
-        Array.isArray(value.ramp) &&
-        value.ramp.length === 2 &&
-        value.ramp.every(isString) &&
-        isString(value.other)
-      );
-    default:
-      return false;
   }
 }

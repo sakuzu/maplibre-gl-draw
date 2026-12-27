@@ -287,6 +287,7 @@ const STORE = [
   'RowSpatialIndexing',
   'RowValues',
   'sanitizeBaseStyle',
+  'sanitizeStyleRule',
   'Store',
   'StoreChange',
   'StoreGroup',

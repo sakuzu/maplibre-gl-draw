@@ -182,7 +182,8 @@ draw.layers.update(layerId, { baseStyle: undefined });
 with `invalidInput`. The Store takes what it is given: for a layer you
 write to it, `sanitizeBaseStyle(value)` of
 `@sakuzu/maplibre-gl-draw/store` gives the usable part of a value that
-comes from elsewhere. An extension that draws beside a feature, or
+comes from elsewhere, and `sanitizeStyleRule(value)` that of a style
+rule. An extension that draws beside a feature, or
 measures it, reads the style over the base style with `resolveLayerStyle`:
 
 ```ts
@@ -411,9 +412,10 @@ The words of the names the library gives new features, layers and groups
   and
   [`getStyleRuleChannel`](../api/maplibre-gl-draw/functions/getStyleRuleChannel.md)
 - [`LayerBaseStyle`](../api/maplibre-gl-draw/type-aliases/LayerBaseStyle.md),
-  [`resolveLayerStyle`](../api/maplibre-gl-draw/functions/resolveLayerStyle.md)
-  and
+  [`resolveLayerStyle`](../api/maplibre-gl-draw/functions/resolveLayerStyle.md),
   [`sanitizeBaseStyle`](../api/maplibre-gl-draw/store/functions/sanitizeBaseStyle.md)
+  and
+  [`sanitizeStyleRule`](../api/maplibre-gl-draw/store/functions/sanitizeStyleRule.md)
 - [`RuntimeOptions`](../api/maplibre-gl-draw/interfaces/RuntimeOptions.md)
   (`style`, `previewStyle`, `selectionStyle`, `scaleWithZoom`,
   `messages`) and

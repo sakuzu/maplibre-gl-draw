@@ -70,7 +70,7 @@ export type {
 } from './built-in/types.js';
 
 // The layers
-export { sanitizeBaseStyle } from './style-validation.js';
+export { sanitizeBaseStyle, sanitizeStyleRule } from './style-validation.js';
 
 // The pages of rows built in a Worker
 export {

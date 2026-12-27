@@ -21,7 +21,8 @@ the project follows semantic versioning.
   the base style of its layer, for an extension that draws beside a feature
   or measures it.
 - `sanitizeBaseStyle(value)` of the entry `/store` gives the usable part of
-  a base style that came from outside, for a layer written to the Store.
+  a base style that came from outside, for a layer written to the Store, and
+  `sanitizeStyleRule(value)` that of a style rule.
 - `FeatureStyleSample.layerId`: the function given to `features.updateAll`
   is told the layer of the features, and is called for each layer of
   features that look the same.
@@ -37,6 +38,12 @@ the project follows semantic versioning.
 - A key given as `undefined` in the `style` of a row of a dataset, or in
   its `baseStyle`, counts as left out: the value under it shows. It used to
   give the default.
+
+### Fixed in 3.1.0
+
+- A document in the native format whose layer has a style rule of the wrong
+  form loads with the usable part of it, or without it. The drawing used to
+  throw on such a rule.
 
 ## [3.0.0] - 2026-12-27
 

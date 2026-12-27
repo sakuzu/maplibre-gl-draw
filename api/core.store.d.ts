@@ -15,6 +15,7 @@ import type {
   LayerBaseStyle,
   Metadata,
   PositionAxes,
+  StyleRule,
   UpdateSource,
 } from '@sakuzu/maplibre-gl-draw';
 
@@ -1230,3 +1231,18 @@ export interface RowPageWorker {
  * @returns The base style, or `undefined` when the value is not an object or nothing of it is left
  */
 export declare function sanitizeBaseStyle(value: unknown): LayerBaseStyle | undefined;
+
+/**
+ * The usable part of a style rule that came from outside, for a layer written to the Store:
+ * `layers.create` and `layers.update` refuse a rule that is not valid, and the Store takes what
+ * it is given, which the drawing then evaluates as it is.
+ *
+ * A value of `map` that is not a string is left out. The `colors` of a `graduated` rule are
+ * brought to one more than its `breaks`: those past it are left out, and `other` stands for one
+ * that is missing or is not a string.
+ *
+ * @param value - The value
+ * @returns The style rule (the value itself when it is valid as it is), or `undefined` when it
+ * cannot be evaluated
+ */
+export declare function sanitizeStyleRule(value: unknown): StyleRule | undefined;
