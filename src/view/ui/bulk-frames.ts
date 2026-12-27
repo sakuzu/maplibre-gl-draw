@@ -599,7 +599,7 @@ export class BulkFramesRenderer {
       this.frames.delete(entry.group);
     }
     const waited = waitedRows(entry.waiting, known);
-    const built = buildFrameInstances(entry.group, rows, (row) => entry.drawnAtOnce(row), waited);
+    const built = buildFrameInstances(entry, rows, waited);
     this.instancesBuilt += built.count;
     const gl = this.gl;
     let buffer: WebGLBuffer | null = null;
@@ -671,8 +671,7 @@ export function patchedFrames(
   written: readonly number[],
 ): GroupFrames | null {
   if (known.revision !== key.key || entry.waiting || known.waiting || !known.buffer) return null;
-  const drawnAtOnce = (row: number) => entry.drawnAtOnce(row);
-  const patched = patchFrameInstances(known, entry.group, rows, drawnAtOnce, written);
+  const patched = patchFrameInstances(known, entry, rows, written);
   if (!patched) return null;
   const { data } = known;
   gl.bindBuffer(gl.ARRAY_BUFFER, known.buffer);

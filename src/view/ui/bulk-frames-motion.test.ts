@@ -90,7 +90,7 @@ function framedPoints(instance: Instance, rows: BulkFrameRows): Map<string, [num
   });
   const out = new Map<string, [number, number]>();
   for (const entry of groups) {
-    const built = buildFrameInstances(entry.group, rows, (row) => entry.drawnAtOnce(row));
+    const built = buildFrameInstances(entry, rows);
     for (let i = 0; i < built.count; i++) {
       const values = built.data.subarray(i * FLOATS, (i + 1) * FLOATS);
       const ref = rows.reader.refOf(entry.group, values[4]);
@@ -470,7 +470,7 @@ describe('a row of a set covered by a later sketch, once that sketch is removed'
 function framedBoxes(instance: Instance, rows: BulkFrameRows): Map<string, number[]> {
   const out = new Map<string, number[]>();
   instance.engine.customLayer.getTableRenderer()?.forEachDrawnGroup((entry) => {
-    const built = buildFrameInstances(entry.group, rows, (row) => entry.drawnAtOnce(row));
+    const built = buildFrameInstances(entry, rows);
     for (let i = 0; i < built.count; i++) {
       const values = built.data.subarray(i * FLOATS, (i + 1) * FLOATS);
       const ref = rows.reader.refOf(entry.group, values[4]);

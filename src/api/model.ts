@@ -67,7 +67,7 @@ export type PointShape = 'circle' | 'square' | 'triangle' | 'star';
 
 /**
  * How a feature looks; every key is optional, and a key left out takes the value of the
- * layer rule or the default.
+ * layer rule, the base style of the layer or the default.
  *
  * Colors are CSS colors. Widths and radii are in CSS pixels at the reference zoom of the
  * feature.
@@ -110,8 +110,8 @@ export interface FeatureStyle {
 }
 
 /**
- * The look a feature is drawn with: the default, the layer rule and the style of the feature
- * put on top of each other.
+ * The look a feature is drawn with: the default, the base style of the layer, the color of the
+ * layer rule and the style of the feature put on top of each other.
  */
 export type FeatureStyleResolved = Required<FeatureStyle>;
 

@@ -262,6 +262,14 @@ describe('a point whose marker is as large as the base style says', () => {
     expect(clicked(east(75))).toEqual(['q']);
   });
 
+  it('is hit on the outline of its marker, as wide as the base style says', () => {
+    draw.layers.create({ id: 'a' });
+    add('p', 'Point', 'a');
+    expect(clicked(east(35))).toEqual([]);
+    draw.layers.update('a', { baseStyle: { point: { pointStrokeWidth: 40 } } });
+    expect(clicked(east(35))).toEqual(['p']);
+  });
+
   it('is hit on its marker after the whole document is replaced', async () => {
     draw.layers.create({ id: 'a' });
     add('p', 'Point', 'a');

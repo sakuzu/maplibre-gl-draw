@@ -119,7 +119,7 @@ function framesOf(instance: Instance, ids: string[]) {
 function framedRows({ rows, groups }: Pick<ReturnType<typeof framesOf>, 'rows' | 'groups'>) {
   const out = new Map<string, { values: Float32Array; from: [number, number] }>();
   for (const entry of groups) {
-    const built = buildFrameInstances(entry.group, rows, (row) => entry.drawnAtOnce(row));
+    const built = buildFrameInstances(entry, rows);
     for (let i = 0; i < built.count; i++) {
       const values = built.data.subarray(i * FLOATS, (i + 1) * FLOATS);
       const ref = rows.reader.refOf(entry.group, values[4]);

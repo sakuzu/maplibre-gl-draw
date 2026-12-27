@@ -259,7 +259,7 @@ describe('many features selected', () => {
     instance.map.render();
     const rows = ui.groups.mock.calls[0][1] as BulkFrameRows;
     const [entry] = drawnGroupsOf(instance);
-    const built = buildFrameInstances(entry.group, rows, (row) => entry.drawnAtOnce(row));
+    const built = buildFrameInstances(entry, rows);
     // Every point, line and area, and not the feature of the custom type
     expect(built.count).toBe(1_500);
     // The first row framed is at the origin
@@ -335,7 +335,7 @@ describe('many features selected', () => {
     instance.map.render();
     const rows = ui.groups.mock.calls[0][1] as BulkFrameRows;
     const [entry] = drawnGroupsOf(instance);
-    const built = buildFrameInstances(entry.group, rows, () => false);
+    const built = buildFrameInstances({ ...entry, drawnAtOnce: () => false }, rows);
     const extensions = instance.engine.context.selectionScope.extensions;
     const sizes = new Set<number>();
     for (let i = 0; i < built.count; i++) {
@@ -450,7 +450,7 @@ describe('many features selected', () => {
     expect(ui.many.mock.calls[0][0]).toEqual([]);
     const rows = ui.groups.mock.calls[0][1] as BulkFrameRows;
     const [entry] = drawnGroupsOf(instance);
-    const built = buildFrameInstances(entry.group, rows, (row) => entry.drawnAtOnce(row));
+    const built = buildFrameInstances(entry, rows);
     expect(built.count).toBe(1_500);
   });
 
@@ -474,7 +474,7 @@ describe('many features selected', () => {
     expect(new Set(framed.map((f) => f.type))).toEqual(new Set(['LineString']));
     const rows = ui.groups.mock.calls[0][1] as BulkFrameRows;
     const [entry] = drawnGroupsOf(instance);
-    const built = buildFrameInstances(entry.group, rows, (row) => entry.drawnAtOnce(row));
+    const built = buildFrameInstances(entry, rows);
     expect(built.count).toBe(1_000);
   });
 

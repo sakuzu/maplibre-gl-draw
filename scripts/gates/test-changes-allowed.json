@@ -1700,6 +1700,36 @@
       "path": "src/e2e/examples.e2e.test.ts",
       "change": "the native format written as version 4.1.0 (the version of the document the example downloads)",
       "unit": "the base style of a layer (3.1.0)"
+    },
+    {
+      "path": "src/view/ui/bulk-frames.test.ts",
+      "change": "the functions that make the instances of the frames take the row group as it is drawn, with its layer, in place of its rows and a function (the calls only; the assertions do not change)",
+      "unit": "the base style of a layer (3.1.0)"
+    },
+    {
+      "path": "src/view/ui/bulk-frames-boxes.test.ts",
+      "change": "the functions that make the instances of the frames take the row group as it is drawn, with its layer, in place of its rows and a function (the calls only; the assertions do not change)",
+      "unit": "the base style of a layer (3.1.0)"
+    },
+    {
+      "path": "src/view/ui/bulk-frames-motion.test.ts",
+      "change": "the functions that make the instances of the frames take the row group as it is drawn, with its layer, in place of its rows and a function (the calls only; the assertions do not change)",
+      "unit": "the base style of a layer (3.1.0)"
+    },
+    {
+      "path": "src/view/ui/bulk-frames-patch.test.ts",
+      "change": "the functions that make the instances of the frames take the row group as it is drawn, with its layer, in place of its rows and a function (the calls only; the assertions do not change)",
+      "unit": "the base style of a layer (3.1.0)"
+    },
+    {
+      "path": "src/view/ui/bulk-frames-unset.test.ts",
+      "change": "the functions that make the instances of the frames take the row group as it is drawn, with its layer, in place of its rows and a function (the calls only; the assertions do not change)",
+      "unit": "the base style of a layer (3.1.0)"
+    },
+    {
+      "path": "src/view/ui/bulk-frames-writes.test.ts",
+      "change": "the functions that make the instances of the frames take the row group as it is drawn, with its layer, in place of its rows and a function (the calls only; the assertions do not change)",
+      "unit": "the base style of a layer (3.1.0)"
     }
   ]
 }

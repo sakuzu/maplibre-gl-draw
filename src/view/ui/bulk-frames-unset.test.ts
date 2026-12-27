@@ -80,7 +80,7 @@ function drawnBox(instance: Instance, id: string): number[] {
 function framedBoxes(instance: Instance, rows: BulkFrameRows): Map<string, number[]> {
   const out = new Map<string, number[]>();
   instance.engine.customLayer.getTableRenderer()?.forEachDrawnGroup((entry) => {
-    const built = buildFrameInstances(entry.group, rows, (row) => entry.drawnAtOnce(row));
+    const built = buildFrameInstances(entry, rows);
     for (let i = 0; i < built.count; i++) {
       const values = built.data.subarray(i * FLOATS, (i + 1) * FLOATS);
       const ref = rows.reader.refOf(entry.group, values[4] as number);

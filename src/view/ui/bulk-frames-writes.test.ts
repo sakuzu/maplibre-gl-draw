@@ -212,7 +212,7 @@ function expectMadeAnew(instance: Instance, frame: ReturnType<typeof drawFrame>)
   for (const [group, held] of heldBy(renderer)) {
     const entry = entries.get(group);
     if (!entry) throw new Error('frames of a row group not drawn');
-    const built = buildFrameInstances(group, rows, (row) => entry.drawnAtOnce(row));
+    const built = buildFrameInstances(entry, rows);
     expect(held.count).toBe(built.count);
     // The longest side may stay that of a row written again in place since (more segments)
     expect(held.longest).toBeGreaterThanOrEqual(built.longest);

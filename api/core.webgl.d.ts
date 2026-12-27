@@ -951,7 +951,7 @@ type DrawProperties = Record<string, unknown> & {
 
 /**
  * How a feature looks; every key is optional, and a key left out takes the value of the
- * layer rule or the default.
+ * layer rule, the base style of the layer or the default.
  *
  * Colors are CSS colors. Widths and radii are in CSS pixels at the reference zoom of the
  * feature.

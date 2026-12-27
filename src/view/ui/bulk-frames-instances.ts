@@ -77,6 +77,18 @@ export interface BulkFrameRows {
   ): PointHalf;
 }
 
+/**
+ * A row group as its frames read it (`DrawnRowGroup`): the layer it is drawn in, and its rows drawn
+ * one at a time
+ *
+ * @internal
+ */
+export interface FramedGroup {
+  readonly group: RowGroup;
+  readonly layerId: string;
+  drawnAtOnce(row: number): boolean;
+}
+
 /** The half width and the half height of the marker of a point, in CSS px */
 export type PointHalf = readonly [number, number];
 
@@ -106,7 +118,7 @@ export function framedByFeature(
 
 /** What the instances of a group read of its rows while they are made */
 interface Framing {
-  /** The extents of the markers by type and style, made once per group (its rows in one layer) */
+  /** The extents of the markers by type and style, made once per group (drawn in one layer) */
   readonly extents: Map<string, PointHalf>;
   longest: number;
   readsStyles: boolean;
@@ -126,17 +138,17 @@ function newFraming(): Framing {
  */
 function frameBoxOf(
   rows: BulkFrameRows,
-  group: RowGroup,
+  entry: FramedGroup,
   row: number,
-  drawnAtOnce: (row: number) => boolean,
   moved: ((row: number, out: Float64Array) => boolean) | null,
   box: Float64Array,
   framing: Framing,
 ): string | null {
   const reader = rows.reader;
+  const { group } = entry;
   if (!reader.hasGeometry(group, row)) return null;
   const type = reader.typeOf(group, row);
-  if (framedByFeature(rows, type, () => drawnAtOnce(row))) {
+  if (framedByFeature(rows, type, () => entry.drawnAtOnce(row))) {
     framing.without.push(row);
     return null;
   }
@@ -152,7 +164,7 @@ function frameBoxOf(
 /** Writes the instance of a row at `at` of `values`, its box taken from an origin with a kind */
 function writeInstance(
   rows: BulkFrameRows,
-  group: RowGroup,
+  { group, layerId }: FramedGroup,
   row: number,
   type: string,
   box: Float64Array,
@@ -177,7 +189,8 @@ function writeInstance(
     const key = `${type}\u0000${style}`;
     let extent = framing.extents.get(key);
     if (!extent) {
-      const layerId = reader.placeOf(reader.refOf(group, row))?.layerId ?? '';
+      // The layer of the group, and not the one the row is in now: a row moved to another layer
+      // stays in its group until that is built again
       extent = rows.pointExtent(type, reader.styleOf(style), [box[0], box[1]], layerId);
       framing.extents.set(key, extent);
     }
@@ -221,12 +234,11 @@ export interface BuiltInstances {
  * @internal
  */
 export function buildFrameInstances(
-  group: RowGroup,
+  entry: FramedGroup,
   rows: BulkFrameRows,
-  drawnAtOnce: (row: number) => boolean,
   waiting?: WaitedRows,
 ): BuiltInstances {
-  return buildInstances(group, rows, null, drawnAtOnce, waiting);
+  return buildInstances(entry, rows, null, waiting);
 }
 
 /**
@@ -237,23 +249,22 @@ export function buildFrameInstances(
  * @internal
  */
 export function buildFrameInstancesOf(
-  group: RowGroup,
+  entry: FramedGroup,
   rows: BulkFrameRows,
   list: readonly number[],
-  drawnAtOnce: (row: number) => boolean,
   waiting?: WaitedRows,
 ): BuiltInstances {
-  return buildInstances(group, rows, list, drawnAtOnce, waiting);
+  return buildInstances(entry, rows, list, waiting);
 }
 
 /** The instance data of the rows of a group (null), or of those listed */
 function buildInstances(
-  group: RowGroup,
+  entry: FramedGroup,
   rows: BulkFrameRows,
   list: readonly number[] | null,
-  drawnAtOnce: (row: number) => boolean,
   waiting: WaitedRows | undefined,
 ): BuiltInstances {
+  const { group } = entry;
   const n = list ? list.length : group.data.length;
   const box = new Float64Array(4);
   const values = new Float32Array(n * FLOATS_PER_ROW);
@@ -264,7 +275,7 @@ function buildInstances(
   const moved = movedFrameBoxes(rows.reader, group, waiting, list ?? undefined);
   for (let i = 0; i < n; i++) {
     const row = list ? list[i] : i;
-    const type = frameBoxOf(rows, group, row, drawnAtOnce, moved, box, framing);
+    const type = frameBoxOf(rows, entry, row, moved, box, framing);
     if (type === null) continue;
     if (!origin) origin = [Math.fround(box[0]), Math.fround(box[1])];
     let from = origin;
@@ -274,7 +285,7 @@ function buildInstances(
       from = second;
       kind += 2;
     }
-    writeInstance(rows, group, row, type, box, from, kind, values, count * FLOATS_PER_ROW, framing);
+    writeInstance(rows, entry, row, type, box, from, kind, values, count * FLOATS_PER_ROW, framing);
     count++;
   }
   const { longest, readsStyles, readsValues, without } = framing;
@@ -322,9 +333,8 @@ export interface PatchedInstances {
  */
 export function patchFrameInstances(
   made: MadeInstances,
-  group: RowGroup,
+  entry: FramedGroup,
   rows: BulkFrameRows,
-  drawnAtOnce: (row: number) => boolean,
   written: readonly number[],
 ): PatchedInstances | null {
   if (written.length * 2 > made.count) return null;
@@ -333,11 +343,11 @@ export function patchFrameInstances(
   const box = new Float64Array(4);
   const framing = newFraming();
   framing.longest = made.longest;
-  const moved = movedFrameBoxes(rows.reader, group, undefined, written);
+  const moved = movedFrameBoxes(rows.reader, entry.group, undefined, written);
   const at = new Set<number>();
   for (const row of written) {
     const place = instanceOf(data, made.count, row);
-    const type = frameBoxOf(rows, group, row, drawnAtOnce, moved, box, framing);
+    const type = frameBoxOf(rows, entry, row, moved, box, framing);
     if (type === null && place < 0) {
       if (framing.without.at(-1) === row && made.without?.includes(row) === false) return null;
       continue;
@@ -350,7 +360,7 @@ export function patchFrameInstances(
       from = second;
       kind = 2;
     }
-    writeInstance(rows, group, row, type, box, from, kind, data, place * FLOATS_PER_ROW, framing);
+    writeInstance(rows, entry, row, type, box, from, kind, data, place * FLOATS_PER_ROW, framing);
     at.add(place);
   }
   const { longest, readsStyles, readsValues } = framing;

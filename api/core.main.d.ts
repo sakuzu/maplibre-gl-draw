@@ -1293,13 +1293,14 @@ export interface FeaturesCollection {
      * A function in place of the patch gives the features patches that depend on how they look
      * (a width given in pixels of the screen is another stored width for each zoom of creation).
      * It is not called once per feature: it is called once for the features of the target that
-     * have the same type, the same style and the same `maplibre-gl-draw:createdZoom`, when the
-     * edit first reaches one of them, and what it returns is written to all of them. `null`
-     * leaves them as they are, and they are not counted as changed. The function does not write
-     * to the document nor change the selection: such a call throws `DrawError` with the code
-     * `invalidState`. When it throws, or returns what is not a patch, the edit stops there
-     * (see {@link FeaturesCollection}): the parts written stay, and the promise rejects with
-     * what it threw, or with the code `invalidInput`.
+     * are in the same layer and have the same type, the same style and the same
+     * `maplibre-gl-draw:createdZoom`, when the edit first reaches one of them, and what it
+     * returns is written to all of them. `null` leaves them as they are, and they are not
+     * counted as changed. The function does not write to the document nor change the
+     * selection: such a call throws `DrawError` with the code `invalidState`. When it throws,
+     * or returns what is not a patch, the edit stops there (see {@link FeaturesCollection}):
+     * the parts written stay, and the promise rejects with what it threw, or with the code
+     * `invalidInput`.
      *
      * @param target - The features
      * @param patch - The keys to change, the same for every feature, or the function that
@@ -1540,8 +1541,8 @@ export interface FeaturesCollection {
      */
     releaseValues(values: readonly FeatureValues[]): void;
     /**
-     * The look a feature is drawn with: the default, the layer rule and the style of the
-     * feature put on top of each other.
+     * The look a feature is drawn with: the default, the base style of the layer, the color of
+     * the layer rule and the style of the feature put on top of each other.
      *
      * The colors of the `style` option and of the style of the feature are the strings they
      * were given, alpha included; the color of a layer rule is `#rrggbb`, as
@@ -6245,7 +6246,7 @@ export interface Hit {
 
 /**
  * How a feature looks; every key is optional, and a key left out takes the value of the
- * layer rule or the default.
+ * layer rule, the base style of the layer or the default.
  *
  * Colors are CSS colors. Widths and radii are in CSS pixels at the reference zoom of the
  * feature.
@@ -6288,8 +6289,8 @@ export interface FeatureStyle {
 }
 
 /**
- * The look a feature is drawn with: the default, the layer rule and the style of the feature
- * put on top of each other.
+ * The look a feature is drawn with: the default, the base style of the layer, the color of the
+ * layer rule and the style of the feature put on top of each other.
  */
 export type FeatureStyleResolved = Required<FeatureStyle>;
 

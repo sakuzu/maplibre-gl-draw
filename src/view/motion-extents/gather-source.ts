@@ -499,8 +499,7 @@ export class GatherSource {
     for (const [group, list] of lists) {
       const entry = entries.get(group) as DrawnRowGroup;
       const waiting = waitedRows(entry.waiting, this.instances.before(holder, group));
-      const drawnAtOnce = (row: number) => entry.drawnAtOnce(row);
-      const built = buildFrameInstancesOf(group, drawnGroups.rows, list, drawnAtOnce, waiting);
+      const built = buildFrameInstancesOf(entry, drawnGroups.rows, list, waiting);
       parts.push({ group, built });
     }
     return { parts, whole };

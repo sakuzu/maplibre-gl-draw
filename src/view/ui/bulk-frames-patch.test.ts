@@ -31,6 +31,7 @@ import {
   type BulkFrameRows,
   buildFrameInstances,
   FLOATS_PER_ROW,
+  type FramedGroup,
   patchFrameInstances,
 } from './bulk-frames-instances.js';
 import { FrameKeys } from './bulk-frames-motion.js';
@@ -85,7 +86,12 @@ function layerOf(features: unknown[]) {
     return place;
   };
   const group = placeOf(ids[0]).group;
-  const build = () => buildFrameInstances(placeOf(ids[0]).group, rows(), () => false);
+  const entryOf = (group: RowGroup): FramedGroup => ({
+    group,
+    layerId: placeOf(ids[0]).layerId,
+    drawnAtOnce: () => false,
+  });
+  const build = () => buildFrameInstances(entryOf(placeOf(ids[0]).group), rows());
   /** Writes a feature again in place, and gives its row (its group the same) */
   const write = (id: string, geometry: unknown): number => {
     draw.features.update(id, { geometry } as never);
@@ -94,7 +100,7 @@ function layerOf(features: unknown[]) {
     expect(place.group, 'written in place').toBe(group);
     return place.row;
   };
-  return { instance, ids, group, rows, build, write, placeOf };
+  return { instance, ids, group, entry: entryOf(group), rows, build, write, placeOf };
 }
 
 /** The instance of a row in the data of a group */
@@ -112,12 +118,12 @@ describe('the instances of the rows told written, written again in place', () =>
     const features = [];
     for (let i = 0; i < 6; i++) features.push(point(179.9 + i * 0.01, i * 0.01));
     for (let i = 0; i < 6; i++) features.push(point(-179.9 - i * 0.01, i * 0.01));
-    const { ids, group, rows, build, write } = layerOf(features);
+    const { ids, entry, rows, build, write } = layerOf(features);
     const made = build();
     expect(made.second, 'two origins').not.toEqual(made.origin);
     const east = write(ids[1], { type: 'Point', coordinates: [179.95, 0.5] });
     const west = write(ids[8], { type: 'Point', coordinates: [-179.7, 0.4] });
-    const patched = patchFrameInstances(made, group, rows(), () => false, [east, west]);
+    const patched = patchFrameInstances(made, entry, rows(), [east, west]);
     expect(patched, 'written in place').not.toBeNull();
     const fresh = build();
     for (const row of [east, west]) {
@@ -133,11 +139,11 @@ describe('the instances of the rows told written, written again in place', () =>
   it('asks for the group made again for a row taking an origin the group has not', () => {
     const features = [];
     for (let i = 0; i < 6; i++) features.push(point(-10 + i * 0.01, 0));
-    const { ids, group, rows, build, write } = layerOf(features);
+    const { ids, entry, rows, build, write } = layerOf(features);
     const made = build();
     expect(made.second).toEqual(made.origin);
     const row = write(ids[2], { type: 'Point', coordinates: [175, 0] });
-    expect(patchFrameInstances(made, group, rows(), () => false, [row])).toBeNull();
+    expect(patchFrameInstances(made, entry, rows(), [row])).toBeNull();
   });
 
   it('asks for the group made again for a row that comes into the frames or leaves them', () => {
@@ -159,7 +165,7 @@ describe('the instances of the rows told written, written again in place', () =>
           [i + 0.5, 0.5],
         ]),
       );
-    const { ids, group, rows, build, write } = layerOf(features);
+    const { ids, entry, rows, build, write } = layerOf(features);
     const made = build();
     expect(made.count, 'the line of zeros has no frame').toBe(features.length - 1);
     const comes = write(ids[0], {
@@ -169,24 +175,22 @@ describe('the instances of the rows told written, written again in place', () =>
         [4, 4],
       ],
     });
-    expect(patchFrameInstances(made, group, rows(), () => false, [comes])).toBeNull();
+    expect(patchFrameInstances(made, entry, rows(), [comes])).toBeNull();
     const again = build();
     const leaves = write(ids[1], { type: 'LineString', coordinates: zero });
-    expect(patchFrameInstances(again, group, rows(), () => false, [leaves])).toBeNull();
+    expect(patchFrameInstances(again, entry, rows(), [leaves])).toBeNull();
   });
 
   it('asks for the group made again when more than half of its instances were written', () => {
     const features = [];
     for (let i = 0; i < 6; i++) features.push(point(i * 0.1, 0));
-    const { ids, group, rows, build, write } = layerOf(features);
+    const { ids, entry, rows, build, write } = layerOf(features);
     const made = build();
     const written = ids
       .slice(0, 4)
       .map((id, i) => write(id, { type: 'Point', coordinates: [i * 0.1, 0.2] }));
-    expect(patchFrameInstances(made, group, rows(), () => false, written)).toBeNull();
-    expect(
-      patchFrameInstances(made, group, rows(), () => false, written.slice(0, 3)),
-    ).not.toBeNull();
+    expect(patchFrameInstances(made, entry, rows(), written)).toBeNull();
+    expect(patchFrameInstances(made, entry, rows(), written.slice(0, 3))).not.toBeNull();
   });
 });
 
