@@ -14,7 +14,7 @@
  * mouse sent to the canvas of the map, as a hand would make them.
  */
 
-import type { Draw, DrawDocument, FeatureValues } from '@sakuzu/maplibre-gl-draw';
+import type { Draw, DrawDocument, FeatureValues, LayerPatch } from '@sakuzu/maplibre-gl-draw';
 import {
   createStore,
   type FeatureRowField,
@@ -1179,6 +1179,54 @@ function deletionScenes(): Scene[] {
   ];
 }
 
+/** How many times a scene of the style of the layer changes it */
+const RESTYLES = 12;
+
+/**
+ * A scene that changes the style of the layer {@link RESTYLES} times, each drawn to its end before
+ * the next: the time from the write until the GPU has drawn the last frame it asks for, without
+ * the waits for the frames of the display
+ */
+function restyleScene(
+  name: string,
+  label: string,
+  patchOf: (color: string, step: number) => LayerPatch,
+  before: LayerPatch,
+): Scene {
+  return scene({
+    name,
+    label,
+    async prepare(ctx) {
+      await ctx.openDocument();
+      ctx.draw.selection.clear();
+      ctx.draw.layers.update(LAYER_ID, before);
+      await rest(ctx);
+    },
+    async run(ctx) {
+      ctx.markChanged();
+      const times: number[] = [];
+      for (let step = 0; step < RESTYLES && !ctx.expired(); step++) {
+        const patch = patchOf(step % 2 === 0 ? '#c2185b' : '#00796b', step);
+        const started = performance.now();
+        ctx.input(() => {
+          ctx.draw.layers.update(LAYER_ID, patch);
+          // Drawn at once, frame after frame (the page reads a pixel back after each of them)
+          do ctx.map.redraw();
+          while (ctx.draw.hasPendingWork() && !ctx.expired());
+        });
+        times.push(performance.now() - started);
+        await ctx.frame();
+      }
+      times.sort((a, b) => a - b);
+      ctx.note('changes', times.length);
+      ctx.note('fastestMs', Number((times[0] ?? 0).toFixed(1)));
+      ctx.note('medianMs', Number((times[Math.floor(times.length / 2)] ?? 0).toFixed(1)));
+      ctx.note('slowestMs', Number((times[times.length - 1] ?? 0).toFixed(1)));
+      await ctx.settle();
+    },
+  });
+}
+
 /** The scenes, in the order of the page */
 const LAYER_SCENES = layerScenes();
 
@@ -1446,6 +1494,12 @@ export const SCENES: readonly Scene[] = [
       await ctx.settle();
     },
   }),
+  restyleScene(
+    'setStyleRule',
+    'Change the color of the style rule of the layer (draw.layers.update)',
+    (color) => ({ styleRule: { kind: 'single', color } }),
+    { styleRule: { kind: 'single', color: '#0f62fe' } },
+  ),
   scene({
     name: 'addHigh',
     label: 'Add one line with heights to the document',

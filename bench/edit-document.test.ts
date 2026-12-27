@@ -57,6 +57,7 @@ describe('the scenes', () => {
       'clickOne',
       'boxSelect',
       'updateOne',
+      'setStyleRule',
       'addHigh',
       'updateAll',
       'drag',

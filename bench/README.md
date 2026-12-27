@@ -182,6 +182,7 @@ stopped before its first part.
 | `panInterleaved` | The same, over polygons, lines and points interleaved |
 | `panTerrain` | The same over the terrain (`terrain=1`), pitched |
 | `panAntimeridian` | `panInterleaved` across the antimeridian, at zoom 14 |
+| `setStyleRule` | Changes the color of the style rule of the layer, 12 times |
 | `addHigh` | Adds one line with heights |
 | `selectAll` | Selects every feature with `draw.selection.set` |
 | `boxSelect` | Draws a box over the view with Shift, a move a frame |
