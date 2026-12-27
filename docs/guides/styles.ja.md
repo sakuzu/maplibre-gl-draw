@@ -177,8 +177,10 @@ draw.layers.update(layerId, { baseStyle: undefined });
   保ちます
 
 `layers.create` と `layers.update` は、正しくない基のスタイルを
-`invalidInput` で断ります。`sanitizeBaseStyle(value)` は、外から来た値の
-使える部分を返します。地物のそばに何かを描いたり、地物の大きさを測ったり
+`invalidInput` で断ります。Store は渡された値をそのまま受け取ります。
+Store に直接レイヤーを書くときは、`@sakuzu/maplibre-gl-draw/store` の
+`sanitizeBaseStyle(value)` で、外から来た値の使える部分を取り出して
+ください。地物のそばに何かを描いたり、地物の大きさを測ったり
 する拡張は、基のスタイルに重ねたスタイルを `resolveLayerStyle` で
 読みます。
 
@@ -410,7 +412,7 @@ deriveLegend(rule, { legendOther: 'Autres' });
   [`getStyleRuleChannel`](../api/maplibre-gl-draw/functions/getStyleRuleChannel.md)
 - [`LayerBaseStyle`](../api/maplibre-gl-draw/type-aliases/LayerBaseStyle.md)、
   [`resolveLayerStyle`](../api/maplibre-gl-draw/functions/resolveLayerStyle.md)、
-  [`sanitizeBaseStyle`](../api/maplibre-gl-draw/functions/sanitizeBaseStyle.md)
+  [`sanitizeBaseStyle`](../api/maplibre-gl-draw/store/functions/sanitizeBaseStyle.md)
 - [`RuntimeOptions`](../api/maplibre-gl-draw/interfaces/RuntimeOptions.md)
   (`style`、`previewStyle`、`selectionStyle`、`scaleWithZoom`、
   `messages`) と

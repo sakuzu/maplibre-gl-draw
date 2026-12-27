@@ -12,10 +12,10 @@ import type { FeaturePatches } from '../../modes/handler.js';
 import { patchUpdates } from '../../shared/utils/feature-patch.js';
 import { axesProblem, UNKNOWN_AXIS } from '../../shared/utils/position-axes.js';
 import type { DocumentAccess, InstanceDocument } from '../../store/document-access.js';
+import { describeStyleProblem } from '../../store/style-validation.js';
 import type { PositionAxes, Feature as StoredFeature } from '../../store/types.js';
 import type { FeaturePatch } from '../model.js';
 import { describeGeometryProblem } from './import-export/geometry-validation.js';
-import { describeStyleProblem } from './import-export/style-validation.js';
 import {
   featureLocked,
   invalidInput,

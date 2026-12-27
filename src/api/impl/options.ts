@@ -22,6 +22,7 @@ import type { Color, PointStyle, StrokeStyle } from '../../shared/types/style.js
 import { deepFreeze } from '../../shared/utils/deep-freeze.js';
 import type { AutoNameConfig } from '../../shared/utils/name-generator.js';
 import type { Store } from '../../store/built-in/types.js';
+import { describeStyleProblem } from '../../store/style-validation.js';
 import type { DrawEvents } from '../events.js';
 import type { FeatureStyle, FeatureStyleResolved } from '../model.js';
 import type {
@@ -32,7 +33,6 @@ import type {
 } from '../options.js';
 import type { Engine } from './engine.js';
 import type { EngineOptions } from './engine-context.js';
-import { describeStyleProblem } from './import-export/style-validation.js';
 import { invalidInput, isRecord, onlyKeys } from './shared.js';
 
 /** The options that can only be given when the instance is created */

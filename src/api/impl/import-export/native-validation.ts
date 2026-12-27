@@ -12,6 +12,7 @@
 
 import type { Geometry } from 'geojson';
 import { geometryWithNaN } from '../../../shared/utils/position-axes.js';
+import { sanitizeBaseStyle, sanitizeFeatureStyle } from '../../../store/style-validation.js';
 import type { Data, DocumentFeature, FileData, Layer } from '../../../store/types.js';
 import { DrawError } from '../../errors.js';
 import type { DocumentGroup, DocumentLayer } from '../../model.js';
@@ -22,7 +23,6 @@ import { isEmbeddedFileProblem, normalizeEmbeddedFile } from './embedded-file.js
 import { axesToCheck, nameAxes, type ReadCoordinates, readNativeCoordinates } from './file-axes.js';
 import { describeGeometryProblem } from './geometry-validation.js';
 import { NATIVE_MAJORS_READ } from './native-upgrade.js';
-import { sanitizeFeatureStyle, sanitizeLayerBaseStyle } from './style-validation.js';
 
 function fail(message: string): never {
   throw new DrawError('invalidInput', `Invalid native data: ${message}`);
@@ -62,7 +62,7 @@ function validateLayer(layer: unknown, index: number): DocumentLayer {
   // A key of the wrong type or form is dropped rather than rejecting the file, as in the style of
   // a feature
   const { baseStyle: given, ...known } = layer;
-  const baseStyle = sanitizeLayerBaseStyle(given);
+  const baseStyle = sanitizeBaseStyle(given);
   return { ...known, ...(baseStyle && { baseStyle }) } as unknown as DocumentLayer;
 }
 

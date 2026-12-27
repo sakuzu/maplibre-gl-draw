@@ -12,6 +12,7 @@ import type {
   FileData,
   Group,
   Layer,
+  LayerBaseStyle,
   Metadata,
   PositionAxes,
   UpdateSource,
@@ -1215,3 +1216,17 @@ export interface RowPageWorker {
   /** Builds rows into pages ({@link createRowPageBuilder} in the Worker): many new rows written at once */
   build(rows: readonly RowInput[], options: RowPageBuilderOptions): Promise<RowPage[]>;
 }
+
+/**
+ * The usable part of a base style that came from outside, for a layer written to the Store:
+ * `layers.create` and `layers.update` refuse a base style that is not valid, and the Store takes
+ * what it is given.
+ *
+ * A key other than `point`, `stroke` and `fill` is left out, and so is a key of
+ * `FeatureStyle` whose value is not valid. A key `FeatureStyle` does not define is kept as
+ * it is.
+ *
+ * @param value - The value
+ * @returns The base style, or `undefined` when the value is not an object or nothing of it is left
+ */
+export declare function sanitizeBaseStyle(value: unknown): LayerBaseStyle | undefined;

@@ -20,8 +20,8 @@ the project follows semantic versioning.
 - `resolveLayerStyle(style, layer, type)` gives the style of a feature over
   the base style of its layer, for an extension that draws beside a feature
   or measures it.
-- `sanitizeBaseStyle(value)` gives the usable part of a base style that
-  came from outside.
+- `sanitizeBaseStyle(value)` of the entry `/store` gives the usable part of
+  a base style that came from outside, for a layer written to the Store.
 - `FeatureStyleSample.layerId`: the function given to `features.updateAll`
   is told the layer of the features, and is called for each layer of
   features that look the same.

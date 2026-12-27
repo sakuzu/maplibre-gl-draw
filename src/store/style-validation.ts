@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * Validation of an imported feature style
+ * Validation of a style and of a base style that come from outside
  *
  * A style arrives from a file (the maplibre-gl-draw:style property of GeoJSON, the style of a
  * native feature, the simplestyle-spec keys) and reaches the renderer, which parses the
@@ -15,10 +15,11 @@
  * passing here).
  */
 
-import { isColor } from '../../../shared/color.js';
-import { deepFreeze } from '../../../shared/utils/deep-freeze.js';
-import type { FeatureStyle, LayerBaseStyle } from '../../../store/types.js';
-import { setOwnProperty } from './own-property.js';
+import type { LayerBaseStyle } from '../api/model.js';
+import { isColor } from '../shared/color.js';
+import { deepFreeze } from '../shared/utils/deep-freeze.js';
+import { setOwnProperty } from '../shared/utils/own-property.js';
+import type { FeatureStyle } from './types.js';
 
 type Check = (value: unknown) => boolean;
 
@@ -82,13 +83,18 @@ export function sanitizeFeatureStyle(value: unknown): FeatureStyle | undefined {
 export const BASE_STYLE_KEYS = ['point', 'stroke', 'fill'] as const;
 
 /**
- * Returns the usable part of a base style that came from outside (see `sanitizeBaseStyle` of the
- * public entry)
+ * The usable part of a base style that came from outside, for a layer written to the Store:
+ * `layers.create` and `layers.update` refuse a base style that is not valid, and the Store takes
+ * what it is given.
  *
- * @param value The base style as it came
- * @returns The base style, or undefined when the value is not an object or nothing is left
+ * A key other than `point`, `stroke` and `fill` is left out, and so is a key of
+ * `FeatureStyle` whose value is not valid. A key `FeatureStyle` does not define is kept as
+ * it is.
+ *
+ * @param value - The value
+ * @returns The base style, or `undefined` when the value is not an object or nothing of it is left
  */
-export function sanitizeLayerBaseStyle(value: unknown): LayerBaseStyle | undefined {
+export function sanitizeBaseStyle(value: unknown): LayerBaseStyle | undefined {
   if (!isRecord(value)) return undefined;
   const base: LayerBaseStyle = {};
   for (const key of BASE_STYLE_KEYS) {

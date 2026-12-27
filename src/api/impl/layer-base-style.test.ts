@@ -28,8 +28,8 @@ import {
   type LayerBaseStyle,
   parseNative,
   resolveLayerStyle,
-  sanitizeBaseStyle,
 } from '../../index.js';
+import { sanitizeBaseStyle } from '../../store/index.js';
 import { createCountedInstance, createSyntheticDrag } from '../../test-utils.js';
 
 type Instance = ReturnType<typeof createCountedInstance>;

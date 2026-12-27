@@ -6374,19 +6374,6 @@ export declare function getStyleRuleChannel(type: FeatureType): 'point' | 'strok
 export declare function resolveLayerStyle(style: FeatureStyle | undefined, layer: Pick<Layer, 'baseStyle'> | undefined, type: FeatureType): FeatureStyle | undefined;
 
 /**
- * The usable part of a base style that came from outside, for a value written to the Store
- * without `layers.create` or `layers.update`, which refuse what is not valid.
- *
- * A key other than `point`, `stroke` and `fill` is left out, and so is a key of
- * {@link FeatureStyle} whose value is not valid. A key `FeatureStyle` does not define is kept as
- * it is.
- *
- * @param value - The value
- * @returns The base style, or `undefined` when the value is not an object or nothing of it is left
- */
-export declare function sanitizeBaseStyle(value: unknown): LayerBaseStyle | undefined;
-
-/**
  * The legend entries of a style rule, in the order to show them.
  *
  * @param rule - The rule

@@ -1683,7 +1683,7 @@
     },
     {
       "path": "src/index.test.ts",
-      "change": "LayerBaseStyle, resolveLayerStyle and sanitizeBaseStyle join the list of the public names",
+      "change": "LayerBaseStyle and resolveLayerStyle join the list of the public names, and sanitizeBaseStyle that of the entry of the Store",
       "unit": "the base style of a layer (3.1.0)"
     },
     {
