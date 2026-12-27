@@ -149,21 +149,12 @@ function span(a: readonly Pos[], b: readonly Pos[]): { p: number; s: number } {
   return { p, s };
 }
 
-/** Whether the vertices of `a` that are not where they were in `b` moved together */
-function movedTogether(a: readonly Pos[], b: readonly Pos[]): boolean {
-  const offsets = a.flatMap((q, i) => (eqPos(q, b[i]) ? [] : [[b[i][0] - q[0], b[i][1] - q[1]]]));
-  const near = (x: number[], y: number[]): boolean =>
-    Math.hypot(x[0] - y[0], x[1] - y[1]) <= Math.hypot(y[0], y[1]) / 100;
-  return offsets.length > 1 && offsets.every((x) => near(x, offsets[0]));
-}
-
 /**
- * Where each vertex of `a` is in `b`, as `VertexRef` follows it (null: it cannot be): at its index
- * when the vertices moved together; otherwise in the span by its position, and between two followed
- * so in their order, when there are as many
+ * Where each vertex of `a` is in `b`, as `VertexRef` follows it (null: it cannot be): in the span by
+ * its position, and between two followed so in their order, when there are as many; at its index when
+ * that changes no more vertices
  */
 function follows(a: readonly Pos[], b: readonly Pos[]): Array<number | null> {
-  if (a.length === b.length && movedTogether(a, b)) return a.map((_, i) => i);
   const { p, s } = span(a, b);
   const shift = b.length - a.length;
   const inSpan = (ring: readonly Pos[], q: Pos): number[] =>
@@ -193,7 +184,12 @@ function follows(a: readonly Pos[], b: readonly Pos[]): Array<number | null> {
       out[from + 1 + j] = i;
     });
   }
-  return out;
+  /** The vertices a reading changes: those moved, deleted and added */
+  const cost = (to: ReadonlyArray<number | null>): number =>
+    to.filter((i, k) => i === null || !eqPos(a[k], b[i])).length +
+    b.filter((_, i) => !to.includes(i)).length;
+  const kept = [...a.keys()];
+  return shift === 0 && cost(kept) <= cost(out) ? kept : out;
 }
 
 /**

@@ -52,16 +52,17 @@ export interface Selection {
  *
  * - A vertex before the span keeps its index.
  * - A vertex after the span moves its index by the difference of the lengths of the ring.
- * - When the ring has as many vertices as before, and every vertex of the span that is not where
- *   it was is off by the same longitude and latitude (within a hundredth), they were moved together,
- *   and every vertex keeps its index.
- * - Otherwise, a vertex inside the span goes to the index where its position is now, when the span
- *   holds that position once before and once after (several places changed at once, or the ring was
- *   turned around).
+ * - A vertex inside the span goes to the index where its position is now, when the span holds that
+ *   position once before and once after (several places changed at once, or the ring was turned
+ *   around).
  * - The other vertices inside the span are read between two vertices followed so (or an end of the
  *   span and one of them, or its two ends). When as many are between the two now as before, they
  *   were moved, and each goes to one of those, in their order. When there are more or fewer, or
  *   one of those was followed there from elsewhere, they cannot be followed.
+ * - When the ring has as many vertices as before, there is another reading: every vertex of the
+ *   span keeps its index, and those that are not where they were were moved (a shape moved so that a
+ *   corner lands where another one was). It is taken unless the positions tell of fewer vertices
+ *   changed, a vertex that cannot be followed counted as one deleted and one added.
  *
  * The rings are matched by their numbers only while there are as many of them as before: when
  * the geometry has another type or another number of parts, no vertex of the feature can be

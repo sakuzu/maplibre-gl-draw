@@ -7,9 +7,10 @@
  * The rule is the one `VertexRef` states: each ring is compared before and after, and the span
  * between the vertices equal from its start and those equal from its end is what changed. A
  * vertex before the span keeps its index, one after it moves by the difference of the lengths,
- * those of a span moved together keep theirs, one inside another span goes where its position is, the others between two of these go to as many between
- * the two in their order (and cannot be followed when there are more or fewer), and one whose ring
- * is gone cannot be followed.
+ * one inside the span goes where its position is, and the others between two of these go to as many
+ * between the two in their order (and cannot be followed when there are more or fewer). In a ring
+ * that kept its length, every vertex keeps its index unless that changes more of them. One whose
+ * ring is gone cannot be followed.
  *
  * The properties are checked on geometries changed at random, with a random generator of a fixed
  * seed written here.
@@ -312,6 +313,7 @@ describe('diffVertices', () => {
   const b = [1, 0];
   const c = [2, 0];
   const d = [3, 0];
+  const e = [4, 0];
   const x = [9, 9];
   const y = [8, 8];
 
@@ -378,14 +380,13 @@ describe('diffVertices', () => {
       ],
       added: [],
     });
-    // b deleted, and x added before d, at once
-    expect(entries(diffVertices(make(line([a, b, c, d])), make(line([a, c, x, d]))))).toMatchObject(
-      {
-        moved: [],
-        deleted: [{ index: 1, position: b }],
-        added: [{ index: 2 }],
-      },
-    );
+    // b deleted, and x added before e, at once
+    const both = diffVertices(make(line([a, b, c, d, e])), make(line([a, c, d, x, e])));
+    expect(entries(both)).toMatchObject({
+      moved: [],
+      deleted: [{ index: 1, position: b }],
+      added: [{ index: 3 }],
+    });
   });
 
   it('reads no vertex when the number of parts changes', () => {
@@ -825,10 +826,10 @@ describe('the rule of a change of rings, of parts and of the vertices of a span'
     expect([0, 1, 2, 3, 4].map((index) => followVertexIndex(fewer, 0, 0, index))).toEqual([
       0, -1, -1, 2, 3,
     ]);
-    // b deleted and x added at the other side of c, in a line that keeps its length
-    const same = compareRings(make(line([a, b, c, d])), make(line([a, c, x, d])));
-    expect([0, 1, 2, 3].map((index) => followVertexIndex(same, 0, 0, index))).toEqual([
-      0, -1, 1, 3,
+    // b deleted and x added past c and d, in a line that keeps its length
+    const same = compareRings(make(line([a, b, c, d, e])), make(line([a, c, d, x, e])));
+    expect([0, 1, 2, 3, 4].map((index) => followVertexIndex(same, 0, 0, index))).toEqual([
+      0, -1, 1, 2, 4,
     ]);
   });
 
@@ -863,9 +864,68 @@ describe('the rule of a change of rings, of parts and of the vertices of a span'
     ]);
   });
 
-  it('follows each vertex to itself when some of a ring move together on a grid', () => {
+  it('keeps the indices of a shape moved a long way, risen, or with a vertex moved more', () => {
+    const corner = [
+      [134, 38],
+      [136, 38],
+      [136, 39],
+      [135, 39],
+      [135, 40],
+      [134, 40],
+    ];
+    const all = [0, 1, 2, 3, 4, 5];
+    const expectKept = (before: Position[], after: Position[]) => {
+      const closed = { closed: true };
+      const spans = compareRings(make([[before]], closed), make([[after]], closed));
+      expect(all.map((index) => followVertexIndex(spans, 0, 0, index))).toEqual(all);
+    };
+    // To the north the longitudes spread: corner 0 lands on corner 5, the others are further apart
+    expectKept(
+      corner,
+      corner.map(([x, y]) => [134 + (x - 134) * 1.03, y + 2]),
+    );
+    // One vertex moved more in the same change
+    expectKept(
+      corner,
+      corner.map(([x, y], i) => [x + 2, y + (i === 3 ? 0.5 : 0)]),
+    );
+    // Across the antimeridian, the longitudes wrapped
+    const east = corner.map(([x, y]) => [x + 43, y]);
+    expectKept(
+      east,
+      east.map(([x, y]) => [x + 2 > 180 ? x - 358 : x + 2, y]),
+    );
+    // Only the heights change, and one is now that of another vertex at the same place
+    const tower = corner.map(([x, y], i) => (i < 2 ? [0, 0, i * 10] : [x, y, 0]));
+    expectKept(
+      tower,
+      tower.map(([x, y, z]) => [x, y, z + 10]),
+    );
+  });
+
+  it('reads a vertex deleted and one added on an even line by the positions', () => {
+    const even = [0, 1, 2, 3, 4].map((x) => [x, 0]);
+    const spans = compareRings(
+      make(line(even)),
+      make(
+        line([
+          [0, 0],
+          [2, 0],
+          [3, 0],
+          [4, 0],
+          [5, 0],
+        ]),
+      ),
+    );
+    expect([0, 1, 2, 3, 4].map((index) => followVertexIndex(spans, 0, 0, index))).toEqual([
+      0, -1, 1, 2, 3,
+    ]);
+  });
+
+  it('follows each vertex to itself on a grid, unless more are found by their positions than lost', () => {
     const next = random(29);
     const cell = () => Math.floor(next() * 6);
+    let others = 0;
     for (let round = 0; round < 500; round++) {
       const cells = new Map<string, Position>();
       while (cells.size < 8) {
@@ -877,10 +937,14 @@ describe('the rule of a change of rings, of parts and of the vertices of a span'
       const isMoved = ring.map(() => next() < 0.7);
       const after = ring.map(([px, py], i) => (isMoved[i] ? [px + dx, py + dy] : [px, py]));
       const spans = compareRings(make([[ring]]), make([[after]]));
-      ring.forEach((_, i) => {
-        expect(followVertexIndex(spans, 0, 0, i), JSON.stringify({ ring, after })).toBe(i);
-      });
+      const to = ring.map((_, i) => followVertexIndex(spans, 0, 0, i));
+      if (to.every((at, i) => at === i)) continue;
+      others++;
+      const found = to.filter((at, i) => at !== i && String(after[at]) === String(ring[i]));
+      const lost = to.filter((at) => at < 0);
+      expect(found.length, JSON.stringify({ ring, after })).toBeGreaterThan(lost.length);
     }
+    expect(others).toBeLessThan(25);
   });
 
   it('does not read as moved a vertex of the span whose position is the one it had', () => {
