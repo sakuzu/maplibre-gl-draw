@@ -188,6 +188,104 @@ describe('the changes of a geometry taken back one after the other', () => {
     expect(geometryOf()).toEqual(line(0, 1, 2, 3, 4, 5.5, 5.7, 6));
   });
 
+  it('gives back a vertex once the line was edited on both sides of it', async () => {
+    create(line(0, 1, 2, 3, 4, 5, 6));
+    write(line(0, 2, 3, 4, 5, 6));
+    const first = take();
+    write(line(0, 3, 4, 5, 6));
+    const second = take();
+    // Another user moves the first vertex, and adds one before the last
+    write(line(0.5, 3, 4, 5, 6));
+    write(line(0.5, 3, 4, 5, 5.5, 6));
+    take();
+    await restore(second);
+    await restore(first);
+    expect(geometryOf()).toEqual(line(0.5, 1, 2, 3, 4, 5, 5.5, 6));
+  });
+
+  it('does not put the last vertex of a line into another line drawn in its place', async () => {
+    const lines = (...parts: number[][]): Geometry => ({
+      type: 'MultiLineString',
+      coordinates: parts.map((xs) => xs.map((x) => [x, x])),
+    });
+    create(lines([0, 1, 2], [10, 11, 12]));
+    write(lines([0, 1, 2], [10, 11]));
+    const mine = take();
+    // Another user deletes the first line, and draws one
+    write(lines([10, 11]));
+    write(lines([10, 11], [70, 71, 72]));
+    take();
+    const counts = await draw.features.restore(mine);
+    expect(counts?.skippedVertexCount).toBe(1);
+    expect(geometryOf()).toEqual(lines([10, 11], [70, 71, 72]));
+  });
+
+  it('gives back the last vertex of a line once the line is back', async () => {
+    const two = (...xs: number[]): Geometry => ({
+      type: 'MultiLineString',
+      coordinates: [
+        [
+          [5, 5],
+          [6, 6],
+        ],
+        xs.map((x) => [x, x]),
+      ],
+    });
+    const one: Geometry = {
+      type: 'MultiLineString',
+      coordinates: [
+        [
+          [5, 5],
+          [6, 6],
+        ],
+      ],
+    };
+    await backAndForth([two(10, 11, 12), two(10, 11), one]);
+  });
+
+  it('takes a vertex moved to where a deleted one was for another one', async () => {
+    create(line(0, 1, 2, 3));
+    write(line(0, 1.5, 2, 3));
+    const moved = take();
+    write(line(0, 2, 3));
+    const deleted = take();
+    write(line(0, 1.5, 3));
+    const other = take();
+    await restore(other);
+    await restore(deleted);
+    await restore(moved);
+    expect(geometryOf()).toEqual(line(0, 1, 2, 3));
+  });
+
+  it('gives back the one left of two vertices moved onto one position', async () => {
+    create(line(0, 1, 2, 3, 4));
+    write(line(0, 9, 9, 3, 4));
+    const mine = take();
+    // Another user deletes one of the two, then the first vertex
+    write(line(0, 9, 3, 4));
+    write(line(9, 3, 4));
+    take();
+    const counts = await draw.features.restore(mine);
+    expect(counts?.skippedVertexCount).toBe(1);
+    expect(geometryOf()).toEqual(line(1, 3, 4));
+  });
+
+  it('takes back many changes given at once, whatever each did', async () => {
+    const geometries = [
+      line(0, 1, 2, 3),
+      line(0, 1.5, 2, 3),
+      line(0, 2, 3),
+      line(0, 2, 3, 9),
+      line(0, 2, 3, 9.5),
+    ];
+    create(geometries[0] as Geometry);
+    for (const geometry of geometries.slice(1)) write(geometry);
+    const back = await restore(take());
+    expect(geometryOf()).toEqual(geometries[0]);
+    await restore(back);
+    expect(geometryOf()).toEqual(geometries.at(-1));
+  });
+
   it('takes back two changes given at once', async () => {
     create(line(0, 1, 2, 3, 4));
     write(line(0, 2, 3, 4));

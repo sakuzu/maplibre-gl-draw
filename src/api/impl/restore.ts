@@ -41,8 +41,9 @@
 import type { BulkRowWork } from '../../operations/bulk-work.js';
 import { sameValue } from '../../shared/utils/same-value.js';
 import {
+  type FollowTarget,
   followTargetOf,
-  keepVertexDiff,
+  followVertexDiff,
   revertVertexDiff,
   type VertexGeometry,
 } from '../../shared/utils/vertex-changes.js';
@@ -776,6 +777,8 @@ function restoreWork(
           let current: VertexGeometry | null = null;
           const nowIndex = nowAt.get(k);
           if (now && nowIndex !== undefined) current = geometryOfRow(now, nowIndex);
+          // Each geometry the values taken back so far left, which the earlier ones are followed along
+          const path: FollowTarget[] = current ? [followTargetOf(current)] : [];
           for (let h = 0; h < holderCount[k]; h++) {
             const v = holders[k * valueCount + h];
             const slot = slots[k * valueCount + h];
@@ -796,13 +799,18 @@ function restoreWork(
                 const from = given[wholeFrom[k]].shared.rowsOf(wholeAt[k]);
                 const fromColumn = from.before?.geometry as GeometryColumn;
                 current = geometryOfRow(fromColumn, wholeAt[k] - from.start);
+                path.push(followTargetOf(current));
               }
               if (current === null) continue;
-              // The diff, followed to the geometry the later values left
-              const diff = keepVertexDiff(tracked.diff, tracked.last, followTargetOf(current));
+              let { diff, last } = tracked;
+              for (const target of path) {
+                diff = followVertexDiff(diff, last, target);
+                last = target.geometry;
+              }
               const reverted = revertVertexDiff(current, diff);
               skipped += reverted.skippedVertexCount;
               current = { ...reverted.geometry, type: current.type };
+              path.push(followTargetOf(current));
               wholeFrom[k] = NO_SOURCE;
             }
           }

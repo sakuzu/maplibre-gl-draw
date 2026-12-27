@@ -14,7 +14,7 @@
  * The keeper belongs to one instance; nothing is kept at the level of the module.
  */
 
-import { followTargetOf, keepVertexDiff } from '../../shared/utils/vertex-changes.js';
+import { followTargetOf, followVertexDiff } from '../../shared/utils/vertex-changes.js';
 import { NO_GEOMETRY_TYPE } from '../../store/built-in/geometry-column.js';
 import type { FeatureTables } from '../../store/built-in/types.js';
 import type { IdSet } from '../model.js';
@@ -207,7 +207,7 @@ export function createValuesKeeper(): ValuesKeeper {
           if (shared.ids[slot] !== id) continue;
           const tracked = shared.tracked.get(slot);
           if (!tracked) continue;
-          tracked.diff = keepVertexDiff(tracked.diff, tracked.last, target);
+          tracked.diff = followVertexDiff(tracked.diff, tracked.last, target);
           tracked.last = last;
         }
       }

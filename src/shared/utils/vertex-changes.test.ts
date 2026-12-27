@@ -18,6 +18,7 @@ import { describe, expect, it } from 'vitest';
 import {
   compareRings,
   diffVertices,
+  followTargetOf,
   followVertex,
   followVertexDiff,
   followVertexIndex,
@@ -400,7 +401,7 @@ describe('revertVertexDiff', () => {
     const diff = diffVertices(before, mine);
     // Another change moves vertex 4 of the same feature afterwards
     const now = make([[at(at(square, 2, [3, -1]), 4, [3, 3])]], { closed: true });
-    const followed = followVertexDiff(diff, compareRings(mine, now));
+    const followed = followVertexDiff(diff, mine, followTargetOf(now));
     const result = revertVertexDiff(now, followed);
     // Vertex 2 goes back, vertex 4 stays where the other change put it
     expect(read(result.geometry)).toEqual(read(make([[at(square, 4, [3, 3])]], { closed: true })));
@@ -414,7 +415,7 @@ describe('revertVertexDiff', () => {
     const nowRing = [...at(square, 4, [5, 5])];
     nowRing.splice(1, 0, [0.5, -1], [0.7, -1]);
     const now = make(line(nowRing));
-    const result = revertVertexDiff(now, followVertexDiff(diff, compareRings(mine, now)));
+    const result = revertVertexDiff(now, followVertexDiff(diff, mine, followTargetOf(now)));
     const expected = [...square];
     expected.splice(1, 0, [0.5, -1], [0.7, -1]);
     expect(read(result.geometry)).toEqual(read(make(line(expected))));
@@ -439,7 +440,7 @@ describe('revertVertexDiff', () => {
     // Another change replaces vertices 1 to 3 with one vertex: vertex 2 cannot be followed
     const nowRing = [square[0], [8, 8], square[4], square[5]];
     const now = make(line(nowRing));
-    const followed = followVertexDiff(diff, compareRings(mine, now));
+    const followed = followVertexDiff(diff, mine, followTargetOf(now));
     expect(followed.skippedVertexCount).toBe(1);
     expect(followed.moved.indices.length).toBe(0);
     const result = revertVertexDiff(now, followed);
@@ -458,9 +459,30 @@ describe('revertVertexDiff', () => {
     const mine = make([[outer, at(hole, 1, [1.2, 0.4])]], { closed: true });
     const diff = diffVertices(before, mine);
     const now = make([[at(outer, 0, [-1, -1])]], { closed: true });
-    const followed = followVertexDiff(diff, compareRings(mine, now));
+    const followed = followVertexDiff(diff, mine, followTargetOf(now));
     expect(followed.skippedVertexCount).toBe(1);
     expect(read(revertVertexDiff(now, followed).geometry)).toEqual(read(now));
+  });
+
+  it('looks at no lost vertex in a change that adds none', () => {
+    const whole = Array.from({ length: 40 }, (_, i) => [i, 0]);
+    const lines = whole.map((_, i) => make(line(whole.slice(i))));
+    let diff = diffVertices(lines[0], lines[1]);
+    let compared = 0;
+    for (let i = 2; i < 30; i++) {
+      const target = followTargetOf(lines[i]);
+      const compare = target.compare.bind(target);
+      diff = followVertexDiff(diff, lines[i - 1], {
+        ...target,
+        compare(before) {
+          compared++;
+          return compare(before);
+        },
+      });
+    }
+    expect(diff.skippedVertexCount).toBe(1);
+    // The geometry before each change with the one after it only
+    expect(compared).toBe(28);
   });
 
   it('counts the entries that are not in the geometry it is given', () => {
@@ -665,7 +687,7 @@ describe('properties', () => {
             : make([[ring(xChanged, pieces.y)]], { closed, values });
 
           const diff = diffVertices(before, mine);
-          const followed = followVertexDiff(diff, compareRings(mine, now));
+          const followed = followVertexDiff(diff, mine, followTargetOf(now));
           const result = revertVertexDiff(now, followed);
           const label = JSON.stringify({ round, pieces, xChanged, yChanged, firstIsX });
           expect(read(result.geometry), label).toEqual(read(expected));
