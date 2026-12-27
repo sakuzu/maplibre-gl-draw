@@ -80,7 +80,10 @@ leaves the mode for `select` only when nothing is being drawn.
   discards it
 - A double click on a new position adds that vertex once and then
   finishes the shape; a double click never zooms the map while drawing. A
-  click on the last placed vertex adds no second vertex there
+  click on the last placed vertex adds no second vertex there. When
+  snapping put that vertex beside the pointer, a click where the pointer
+  placed it is a click on it too, until the pointer leaves that place or
+  snaps to a vertex of a feature
 - A drawing mode clears the selection when it starts
 
 The shape being drawn is shown with the `previewStyle` option, which takes

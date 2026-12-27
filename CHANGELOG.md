@@ -70,6 +70,11 @@ the project follows semantic versioning.
   rows were not visible.
 - A `categorical` rule gives `other` for an attribute such as
   `constructor`, which is not a key of its `map`.
+- While a line or a polygon is drawn, a second click where the pointer
+  placed the last vertex counts as a click on that vertex, also when
+  snapping put it up to the snapping tolerance away. A double click could
+  add one more vertex there, and a click on the end of a line did not
+  finish it.
 
 ## [3.0.0] - 2026-12-27
 

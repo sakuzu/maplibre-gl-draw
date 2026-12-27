@@ -9,8 +9,9 @@
  * double click or Enter creates the shape, Backspace removes the last vertex, Escape drops the
  * drawing (and leaves the mode when nothing is drawn), and the vertices can be undone and
  * redone. A click on the last placed vertex places no second vertex there, so the two clicks of
- * a double click place its position once. It is written to the extension contract, through
- * the `ModeContext` alone.
+ * a double click place its position once. Snapping can put that vertex some pixels away from the
+ * pointer, so a click where the pointer placed it counts as a click on it, until the pointer
+ * leaves that place. It is written to the extension contract, through the `ModeContext` alone.
  */
 
 import type { ModeContext } from '../../api/extension/context.js';
@@ -21,7 +22,7 @@ import type { Coordinate } from '../../store/types.js';
 import type { TraceAnchor } from './trace-support.js';
 import { computeTracePath, readTraceAnchor, traceSourceOf } from './trace-support.js';
 
-/** How near the closing vertex a click finishes the shape, in pixels */
+/** How near a placed vertex a click is a click on it, in pixels */
 const VERTEX_CLICK_TOLERANCE = 10;
 
 /**
@@ -71,20 +72,43 @@ export function createVertexDrawing(ctx: ModeContext, shape: VertexShape): ModeH
   let traceAnchor: TraceAnchor | null = null;
   /** The traced vertices up to the pointer, shown before they are placed */
   let tracePreview: Coordinate[] | null = null;
+  /**
+   * How far from the last vertex the pointer clicked to place it, in pixels, as snapping may
+   * have put the vertex beside the pointer; null once the pointer left that place. It is kept
+   * from the vertex, so that zooming does not take the place away from it
+   */
+  let placedOffset: [x: number, y: number] | null = null;
 
   const closable = (): boolean => vertices.length >= shape.minVertices && nearClosing;
 
+  /** How far the pointer is from a position, in pixels */
+  const offsetFrom = (event: DrawPointerEvent, position: Coordinate): [number, number] => {
+    const [x, y] = ctx.screen.project(position);
+    return [event.point[0] - x, event.point[1] - y];
+  };
+
+  /** Whether the pointer is where it placed the last vertex */
+  const onPlaced = (event: DrawPointerEvent): boolean => {
+    if (!placedOffset) return false;
+    const [x, y] = offsetFrom(event, vertices[vertices.length - 1]);
+    return Math.hypot(x - placedOffset[0], y - placedOffset[1]) <= VERTEX_CLICK_TOLERANCE;
+  };
+
   /**
-   * Whether the input is on a placed vertex: within the click tolerance for the pointer, and at
-   * exactly its position for the input made from code, which is not a click of a hand
+   * Whether the input is on a placed vertex: it lands exactly there, which is all that counts for
+   * the input made from code, as it is not a click of a hand. For the pointer, near the vertex
+   * counts too, and for the last vertex near where the pointer placed it, unless the pointer now
+   * snaps to a vertex of a feature, which is then a vertex to place
    */
   const onVertex = (event: DrawPointerEvent, index: number): boolean => {
     const vertex = vertices[index];
-    if (event.programmatic) {
-      return event.snapped.lngLat[0] === vertex[0] && event.snapped.lngLat[1] === vertex[1];
-    }
-    const [x, y] = ctx.screen.project(vertex);
-    return Math.hypot(event.point[0] - x, event.point[1] - y) <= VERTEX_CLICK_TOLERANCE;
+    const [lng, lat] = event.snapped.lngLat;
+    if (lng === vertex[0] && lat === vertex[1]) return true;
+    if (event.programmatic) return false;
+    if (Math.hypot(...offsetFrom(event, vertex)) <= VERTEX_CLICK_TOLERANCE) return true;
+    return (
+      index === vertices.length - 1 && event.snapped.target?.kind !== 'vertex' && onPlaced(event)
+    );
   };
 
   const show = (withPointer: boolean): void => {
@@ -97,9 +121,11 @@ export function createVertexDrawing(ctx: ModeContext, shape: VertexShape): ModeH
     ctx.preview.set(feature, options);
   };
 
-  const clearTrace = (): void => {
+  /** Forgets the click that placed the last vertex: the trace starts over */
+  const clearLastClick = (): void => {
     traceAnchor = null;
     tracePreview = null;
+    placedOffset = null;
   };
 
   const reset = (): void => {
@@ -107,7 +133,7 @@ export function createVertexDrawing(ctx: ModeContext, shape: VertexShape): ModeH
     redo = [];
     pointer = null;
     nearClosing = false;
-    clearTrace();
+    clearLastClick();
     ctx.preview.clear();
   };
 
@@ -129,7 +155,9 @@ export function createVertexDrawing(ctx: ModeContext, shape: VertexShape): ModeH
     if (path) vertices.push(...path);
     traceAnchor = anchor;
     tracePreview = null;
-    vertices.push([event.snapped.lngLat[0], event.snapped.lngLat[1]]);
+    const vertex: Coordinate = [event.snapped.lngLat[0], event.snapped.lngLat[1]];
+    vertices.push(vertex);
+    placedOffset = event.programmatic ? null : offsetFrom(event, vertex);
     redo = [];
     show(false);
   };
@@ -181,6 +209,7 @@ export function createVertexDrawing(ctx: ModeContext, shape: VertexShape): ModeH
 
     onPointerMove(event) {
       pointer = [event.snapped.lngLat[0], event.snapped.lngLat[1]];
+      if (!onPlaced(event)) placedOffset = null;
       nearClosing = vertices.length > 0 && onVertex(event, shape.closingVertex(vertices));
       tracePreview = computeTracePath(source, traceAnchor, readTraceAnchor(source, event));
       ctx.cursor.set(closable() ? 'pointer' : 'crosshair');
@@ -203,7 +232,7 @@ export function createVertexDrawing(ctx: ModeContext, shape: VertexShape): ModeH
             vertices.pop();
             // A vertex removed with the keyboard cannot be redone, and the trace starts over
             redo = [];
-            clearTrace();
+            clearLastClick();
             show(false);
           }
           return true;
@@ -216,7 +245,7 @@ export function createVertexDrawing(ctx: ModeContext, shape: VertexShape): ModeH
       const removed = vertices.pop();
       if (!removed) return false;
       redo.push(removed);
-      clearTrace();
+      clearLastClick();
       show(true);
       return true;
     },
@@ -225,7 +254,7 @@ export function createVertexDrawing(ctx: ModeContext, shape: VertexShape): ModeH
       const restored = redo.pop();
       if (!restored) return false;
       vertices.push(restored);
-      clearTrace();
+      clearLastClick();
       show(true);
       return true;
     },

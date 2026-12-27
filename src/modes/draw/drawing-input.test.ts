@@ -32,6 +32,8 @@ const B: Coordinate = [1, 0];
 const C: Coordinate = [1, 1];
 const D: Coordinate = [0, 1];
 
+/** The pixels of a degree on the map */
+let scale = 100;
 let store: InstanceDocument;
 let manager: ModeManagerImpl;
 let harness: ReturnType<typeof createModeHarness>;
@@ -84,6 +86,7 @@ function key(k: string): void {
 }
 
 beforeEach(() => {
+  scale = 100;
   store = createTestDocument();
   store.createLayer({
     id: 'l1',
@@ -98,8 +101,8 @@ beforeEach(() => {
   const map = {
     getZoom: () => 10,
     getCanvas: () => canvas,
-    project: (c: Coordinate) => ({ x: c[0] * 100, y: -c[1] * 100 }),
-    unproject: (p: [number, number]) => ({ lng: p[0] / 100, lat: -p[1] / 100 }),
+    project: (c: Coordinate) => ({ x: c[0] * scale, y: -c[1] * scale }),
+    unproject: (p: [number, number]) => ({ lng: p[0] / scale, lat: -p[1] / scale }),
   } as unknown as MapLibreMap;
 
   manager = new ModeManagerImpl(store);
@@ -262,5 +265,134 @@ describe('a double click finishes the shape', () => {
     key('Enter');
 
     expect(store.listFeatures().map((f) => coordinatesOf(f))).toEqual([[A, B]]);
+  });
+});
+
+describe('a click on a vertex that snapping put beside the pointer', () => {
+  /** Delivers an input at a position, snapped to another one */
+  function snapped(
+    type: 'mousemove' | 'click' | 'dblclick',
+    at: Coordinate,
+    to: Coordinate,
+    kind?: 'vertex' | 'guide',
+  ): void {
+    const event: MouseNormalizedEvent = {
+      type,
+      point: { x: at[0] * scale, y: -at[1] * scale },
+      lngLat: { lng: at[0], lat: at[1] },
+      originalEvent: { preventDefault() {} } as MouseEvent,
+      modifiers: { ...NO_MODIFIERS },
+    };
+    const lngLat = { lng: to[0], lat: to[1] };
+    const handler = manager.getHandler();
+    if (!handler) throw new Error('no mode');
+    const target = kind ? { kind } : undefined;
+    harness.route.toMode(handler, event, { ...event, lngLat }, {
+      lngLat,
+      ...(target && { target }),
+    } as Parameters<typeof harness.route.toMode>[3]);
+  }
+
+  // 9 px from C, which it snaps to; and 11 px from C, where nothing snaps
+  const BESIDE_C: Coordinate = [1.09, 1];
+  const FARTHER: Coordinate = [1.11, 1];
+  const lines = (): unknown[] => store.listFeatures().map((f) => coordinatesOf(f));
+
+  it('finishes a line with the double click whose second click no longer snaps', () => {
+    manager.setMode('drawLine');
+    click(A);
+    snapped('mousemove', BESIDE_C, C);
+    snapped('click', BESIDE_C, C);
+    snapped('mousemove', FARTHER, FARTHER);
+    snapped('click', FARTHER, FARTHER);
+    snapped('dblclick', FARTHER, FARTHER);
+
+    expect(lines()).toEqual([[A, C]]);
+    expect(manager.getMode()).toBe('select');
+  });
+
+  it('places no second vertex of a polygon there either', () => {
+    manager.setMode('drawPolygon');
+    click(A);
+    click(B);
+    snapped('click', BESIDE_C, C);
+    snapped('click', FARTHER, FARTHER);
+    key('Enter');
+
+    expect(lines()).toEqual([[[A, B, C, A]]]);
+  });
+
+  it('places a vertex there once the pointer left', () => {
+    manager.setMode('drawLine');
+    click(A);
+    snapped('click', BESIDE_C, C);
+    snapped('mousemove', D, D);
+    snapped('mousemove', FARTHER, FARTHER);
+    snapped('click', FARTHER, FARTHER);
+    key('Enter');
+
+    expect(lines()).toEqual([[A, C, FARTHER]]);
+  });
+
+  it('places a vertex there once the vertex is taken back', () => {
+    manager.setMode('drawLine');
+    click(A);
+    click(B);
+    snapped('click', BESIDE_C, C);
+    key('Backspace');
+    snapped('click', FARTHER, FARTHER);
+    key('Enter');
+
+    expect(lines()).toEqual([[A, B, FARTHER]]);
+  });
+
+  it('places a vertex under a pointer that stayed while the map was zoomed in', () => {
+    manager.setMode('drawLine');
+    click(A);
+    snapped('click', BESIDE_C, C);
+    // Three levels: the vertex is now 72 px from the pointer
+    scale = 800;
+    snapped('click', BESIDE_C, BESIDE_C);
+    key('Enter');
+
+    expect(lines()).toEqual([[A, C, BESIDE_C]]);
+  });
+
+  it('places the vertex of a feature the pointer now snaps to', () => {
+    const near: Coordinate = [1.2, 1];
+    manager.setMode('drawLine');
+    click(A);
+    snapped('click', BESIDE_C, C, 'vertex');
+    snapped('mousemove', FARTHER, near, 'vertex');
+    snapped('click', FARTHER, near, 'vertex');
+    key('Enter');
+
+    expect(lines()).toEqual([[A, C, near]]);
+  });
+
+  it('takes a second click that snaps to a guide for a click on the vertex', () => {
+    manager.setMode('drawLine');
+    click(A);
+    snapped('click', BESIDE_C, C, 'guide');
+    snapped('click', FARTHER, [1.11, 1.01], 'guide');
+
+    expect(lines()).toEqual([[A, C]]);
+  });
+
+  it('takes a second click that snaps to the same vertex for a click on it, however far', () => {
+    // A snapping tolerance above the click tolerance: 15 px from C
+    const far: Coordinate = [1.15, 1];
+    manager.setMode('drawLine');
+    click(A);
+    snapped('click', far, C, 'vertex');
+    snapped('click', far, C, 'vertex');
+    manager.setMode('drawPolygon');
+    click(A);
+    click(B);
+    snapped('click', far, C, 'vertex');
+    snapped('click', far, C, 'vertex');
+    snapped('dblclick', far, C, 'vertex');
+
+    expect(lines()).toEqual([[A, C], [[A, B, C, A]]]);
   });
 });
