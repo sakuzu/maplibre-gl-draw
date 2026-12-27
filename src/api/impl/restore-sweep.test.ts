@@ -18,7 +18,7 @@
  * group the change created stay in its layer when it goes, a feature the change deleted comes
  * back unless it is there again, and a vertex the change deleted comes back before the vertex that
  * was after it (at the end for the last one, not at all when that vertex is gone, or nothing is left
- * of the line).
+ * of the line). A vertex that could not be followed is followed again once one is at its position.
  *
  * A second set of lists has a third layer, and the client elsewhere deletes layers in them: what
  * would go back into a layer that is gone is left out, or stays where it is.
@@ -70,15 +70,21 @@ interface Snap {
   order: Map<string, string[]>;
 }
 
+/**
+ * The index a vertex is at now. One that could not be followed is held by the position it had: it
+ * is followed again once a vertex is there. `isAfter` for the place after that vertex
+ */
+type Followed = number | { lost: Pos; isAfter?: boolean };
+
 /** What a change did to a geometry: whole, or vertex by vertex, followed to the geometry now */
 type Geo =
   | { kind: 'whole'; before: Pos[] }
   | {
       kind: 'vertex';
-      moved: Array<{ idx: number | null; before: Pos }>;
-      added: Array<number | null>;
+      moved: Array<{ idx: Followed; before: Pos }>;
+      added: Followed[];
       /** A vertex deleted, before the vertex that was after it (its index now), or at the end */
-      deleted: Array<{ anchor: number | null | 'end'; pos: Pos }>;
+      deleted: Array<{ anchor: Followed | 'end'; pos: Pos }>;
       last: Pos[];
     };
 
@@ -143,11 +149,21 @@ function span(a: readonly Pos[], b: readonly Pos[]): { p: number; s: number } {
   return { p, s };
 }
 
+/** Whether the vertices of `a` that are not where they were in `b` moved together */
+function movedTogether(a: readonly Pos[], b: readonly Pos[]): boolean {
+  const offsets = a.flatMap((q, i) => (eqPos(q, b[i]) ? [] : [[b[i][0] - q[0], b[i][1] - q[1]]]));
+  const near = (x: number[], y: number[]): boolean =>
+    Math.hypot(x[0] - y[0], x[1] - y[1]) <= Math.hypot(y[0], y[1]) / 100;
+  return offsets.length > 1 && offsets.every((x) => near(x, offsets[0]));
+}
+
 /**
- * Where each vertex of `a` is in `b`, as `VertexRef` follows it (null: it cannot be): in the span
- * by its position, and between two followed so in their order, when there are as many
+ * Where each vertex of `a` is in `b`, as `VertexRef` follows it (null: it cannot be): at its index
+ * when the vertices moved together; otherwise in the span by its position, and between two followed
+ * so in their order, when there are as many
  */
 function follows(a: readonly Pos[], b: readonly Pos[]): Array<number | null> {
+  if (a.length === b.length && movedTogether(a, b)) return a.map((_, i) => i);
   const { p, s } = span(a, b);
   const shift = b.length - a.length;
   const inSpan = (ring: readonly Pos[], q: Pos): number[] =>
@@ -193,45 +209,54 @@ function vertexDiff(a: readonly Pos[], b: readonly Pos[]): Geo {
     to = to.map((i, k) => (k < p || k >= a.length - s ? i : isMoved ? k : null));
   }
   const gone = new Set(to);
-  const moved: Array<{ idx: number | null; before: Pos }> = [];
-  const deleted: Array<{ anchor: number | null | 'end'; pos: Pos }> = [];
+  const moved: Array<{ idx: Followed; before: Pos }> = [];
+  const deleted: Array<{ anchor: Followed | 'end'; pos: Pos }> = [];
   to.forEach((i, k) => {
     if (i === null) {
-      deleted.push({ anchor: to.slice(k).find((x) => x !== null) ?? 'end', pos: a[k] });
+      const next = to.slice(k).find((x) => x !== null);
+      deleted.push({ anchor: next ?? 'end', pos: a[k] });
     } else if (!eqPos(a[k], b[i])) moved.push({ idx: i, before: a[k] });
   });
   const added = [...b.keys()].filter((i) => !gone.has(i));
   return { kind: 'vertex', moved, added, deleted, last: copyCoords(b) };
 }
 
-/** Where a vertex of `last` is in `now`, as `VertexRef` follows it (null: it cannot be) */
-const follow = (last: readonly Pos[], now: readonly Pos[], idx: number): number | null =>
-  follows(last, now)[idx] ?? null;
+/** The index of `coords` a vertex is at again, or what it was when none is */
+function findAgain(at: Followed, coords: readonly Pos[], taken: ReadonlySet<unknown>): Followed {
+  if (typeof at === 'number') return at;
+  const there = coords.flatMap((q, i) => (eqPos(q, at.lost) ? [i] : []));
+  if (there.length !== 1 || (!at.isAfter && taken.has(there[0]))) return at;
+  return at.isAfter ? there[0] + 1 : there[0];
+}
 
-/** Follows the vertices a record keeps to the geometries now */
+/** Follows the vertices of a record onto the document now */
 function followAll(rec: Rec, now: Snap): void {
   for (const [id, fp] of rec.fp) {
     const geo = fp.geo;
     if (geo?.kind !== 'vertex') continue;
     const f = now.f.get(id);
     if (!f) continue;
-    const last = geo.last;
-    if (f.coords.length === last.length && f.coords.every((q, i) => eqPos(q, last[i]))) continue;
-    geo.moved = geo.moved.map((m) => ({
-      ...m,
-      idx: m.idx === null ? null : follow(last, f.coords, m.idx),
-    }));
-    geo.added = geo.added.map((i) => (i === null ? null : follow(last, f.coords, i)));
+    const { last } = geo;
+    const { coords } = f;
+    if (coords.length === last.length && coords.every((q, i) => eqPos(q, last[i]))) continue;
+    const to = follows(last, coords);
+    const follow = (at: Followed): Followed =>
+      typeof at === 'number' ? (to[at] ?? { lost: last[at] }) : at;
+    const moved = geo.moved.map((m) => follow(m.idx));
+    const added = geo.added.map(follow);
     // The end of a line drawn anew with another number of vertices is not that of the line
-    const isLeft =
-      f.coords.length === last.length || follows(last, f.coords).some((i) => i !== null);
-    const end = isLeft ? ('end' as const) : null;
-    geo.deleted = geo.deleted.map((d) => ({
-      ...d,
-      anchor:
-        d.anchor === 'end' ? end : d.anchor === null ? null : follow(last, f.coords, d.anchor),
-    }));
-    geo.last = copyCoords(f.coords);
+    const isLeft = coords.length === last.length || to.some((i) => i !== null);
+    const end = isLeft ? ('end' as const) : { lost: last[last.length - 1], isAfter: true };
+    const anchors = geo.deleted.map((d) => (d.anchor === 'end' ? end : follow(d.anchor)));
+    const taken = new Set<unknown>([...moved, ...added]);
+    geo.moved = geo.moved.map((m, k) => ({ ...m, idx: findAgain(moved[k], coords, taken) }));
+    geo.added = added.map((at) => findAgain(at, coords, taken));
+    geo.deleted = geo.deleted.map((d, k) => {
+      const at = anchors[k];
+      const anchor = at === 'end' ? at : findAgain(at, coords, new Set());
+      return { ...d, anchor: anchor === coords.length ? 'end' : anchor };
+    });
+    geo.last = copyCoords(coords);
   }
 }
 
@@ -375,15 +400,15 @@ function predict(rec: Rec, now: Snap, except: ReadonlySet<string>): { exp: Snap;
       } else {
         const coords = copyCoords(cur.coords);
         for (const m of geo.moved) {
-          if (m.idx !== null && m.idx < coords.length) coords[m.idx] = m.before;
+          if (typeof m.idx === 'number') coords[m.idx] = m.before;
         }
         // The vertices it added go; those it deleted come back before the vertex that was after
         // them (at the end for the last one; not at all when that vertex is gone)
         const items = coords.map((pos, i) => ({ pos, at: i, gone: false }));
-        for (const i of geo.added) if (i !== null && items[i]) items[i].gone = true;
+        for (const i of geo.added) if (typeof i === 'number') items[i].gone = true;
         const out = [...items];
         for (const d of geo.deleted) {
-          if (d.anchor === null) continue;
+          if (typeof d.anchor === 'object') continue;
           const item = { pos: d.pos, at: -1, gone: false };
           const at = d.anchor === 'end' ? -1 : out.findIndex((x) => x.at === d.anchor);
           if (at < 0) out.push(item);
@@ -699,11 +724,24 @@ async function sweep(seed: number, deletesLayers = false): Promise<SweepResult> 
 
   const randomGeometry = (f: SF, step: number): Patch['geometry'] => {
     const coords = copyCoords(f.coords);
-    const op = f.type === 'Point' ? 'move' : pick(['move', 'move', 'add', 'delete']);
-    const i = Math.floor(r() * coords.length);
-    if (op === 'move') coords[i] = [coords[i][0] + step + coordOf(), coords[i][1] + 0.25];
-    if (op === 'add') coords.splice(i, 0, [coords[i][0] - 0.5, coords[i][1] + 0.5 + coordOf()]);
-    if (op === 'delete' && coords.length > 2) coords.splice(i, 1);
+    // A line has one place changed, or a few at once, or some of its vertices moved together
+    const edits = f.type !== 'Point' && r() < 0.3 ? 2 + Math.floor(r() * 2) : 1;
+    for (let edit = 0; edit < edits; edit++) {
+      const op = f.type === 'Point' ? 'move' : pick(['move', 'move', 'add', 'delete']);
+      const i = Math.floor(r() * coords.length);
+      if (op === 'move') coords[i] = [coords[i][0] + step + coordOf(), coords[i][1] + 0.25];
+      if (op === 'add') coords.splice(i, 0, [coords[i][0] - 0.5, coords[i][1] + 0.5 + coordOf()]);
+      if (op === 'delete' && coords.length > 2) coords.splice(i, 1);
+    }
+    if (f.type !== 'Point' && r() < 0.2) {
+      // From one of its vertices to another: that one lands exactly where the other was
+      const [from, to] = [pick(coords), pick(coords)];
+      const [dx, dy] = [to[0] - from[0], to[1] - from[1]];
+      const first = Math.floor(r() * coords.length);
+      for (let i = first; i < coords.length; i++) {
+        coords[i] = [coords[i][0] + dx, coords[i][1] + dy];
+      }
+    }
     return f.type === 'Point'
       ? { type: 'Point', coordinates: coords[0] }
       : { type: 'LineString', coordinates: coords };

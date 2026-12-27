@@ -504,9 +504,10 @@ export interface FeaturesCollection {
    *   {@link FeatureValues}): a vertex the change moved goes back to where it was, a vertex it
    *   added is deleted, and a vertex it deleted comes back before the vertex that was after
    *   it (at the end when it was the last one; when the vertex that was after it is gone, or
-   *   nothing is left of the ring, it does not come back and is counted as skipped: a ring drawn
-   *   anew with as many vertices reads as one whose vertices all moved); the other vertices, such
-   *   as those another edit moved since, stay as they are. The vertices are followed from the
+   *   nothing is left of the ring, it does not come back and is counted as skipped). In a ring
+   *   drawn anew with as many vertices, a deleted last vertex does come back, at the end: that
+   *   reads as a ring whose vertices all moved. The other vertices, such as those another edit
+   *   moved since, stay as they are. The vertices are followed from the
    *   change to now as {@link VertexRef} says; one that cannot be followed is left as it is and
    *   counted (`EditCounts.skippedVertexCount`), unless a vertex is at its position again: when the
    *   edit that took it away is taken back first, it is followed again. A change that changed

@@ -7,7 +7,7 @@
  * The rule is the one `VertexRef` states: each ring is compared before and after, and the span
  * between the vertices equal from its start and those equal from its end is what changed. A
  * vertex before the span keeps its index, one after it moves by the difference of the lengths,
- * one inside it goes where its position is, the others between two of these go to as many between
+ * those of a span moved together keep theirs, one inside another span goes where its position is, the others between two of these go to as many between
  * the two in their order (and cannot be followed when there are more or fewer), and one whose ring
  * is gone cannot be followed.
  *
@@ -837,6 +837,50 @@ describe('the rule of a change of rings, of parts and of the vertices of a span'
     expect([0, 1, 2, 3, 4].map((index) => followVertexIndex(spans, 0, 0, index))).toEqual([
       0, 1, 2, 3, 4,
     ]);
+  });
+
+  it('keeps the indices when vertices moved together, also onto where others of them were', () => {
+    const corner = [
+      [134.161, 38.65],
+      [134.171, 38.65],
+      [134.171, 38.654],
+      [134.166, 38.654],
+      [134.166, 38.658],
+      [134.161, 38.658],
+    ];
+    // From its corner 0 to its corner 1, the offsets a little apart as a move on the earth gives
+    const moved = corner.map(([x, y], i) => (i === 0 ? corner[1] : [x + 0.01 + i * 1e-9, y]));
+    const spans = compareRings(
+      make([[corner]], { closed: true }),
+      make([[moved]], { closed: true }),
+    );
+    const all = [0, 1, 2, 3, 4, 5];
+    expect(all.map((index) => followVertexIndex(spans, 0, 0, index))).toEqual(all);
+    // Some of a line only, the others where they were
+    const some = compareRings(make(line([a, b, c, x, e])), make(line([a, c, d, x, [5, 0]])));
+    expect([0, 1, 2, 3, 4].map((index) => followVertexIndex(some, 0, 0, index))).toEqual([
+      0, 1, 2, 3, 4,
+    ]);
+  });
+
+  it('follows each vertex to itself when some of a ring move together on a grid', () => {
+    const next = random(29);
+    const cell = () => Math.floor(next() * 6);
+    for (let round = 0; round < 500; round++) {
+      const cells = new Map<string, Position>();
+      while (cells.size < 8) {
+        const p = [cell(), cell()];
+        cells.set(p.join(), p);
+      }
+      const ring = [...cells.values()];
+      const [dx, dy] = [1 + cell(), cell() - 3];
+      const isMoved = ring.map(() => next() < 0.7);
+      const after = ring.map(([px, py], i) => (isMoved[i] ? [px + dx, py + dy] : [px, py]));
+      const spans = compareRings(make([[ring]]), make([[after]]));
+      ring.forEach((_, i) => {
+        expect(followVertexIndex(spans, 0, 0, i), JSON.stringify({ ring, after })).toBe(i);
+      });
+    }
   });
 
   it('does not read as moved a vertex of the span whose position is the one it had', () => {

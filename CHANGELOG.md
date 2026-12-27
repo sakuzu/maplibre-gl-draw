@@ -52,7 +52,8 @@ the project follows semantic versioning.
   back for good, and one moved before a hole was added stayed moved.
 - Several places of a line or a ring changed at once: a vertex between them
   is followed by its position, and one moved is followed by those beside it
-  (`VertexRef`). They were let go of when the number of vertices changed: a
+  (`VertexRef`). Vertices moved together keep their indices, also when one of
+  them lands exactly where another one was. They were let go of when the number of vertices changed: a
   drag and the vertex selection lost them, and `features.restore` took back
   what another user did to them.
 - A vertex deleted at the end of a line does not come back in another line

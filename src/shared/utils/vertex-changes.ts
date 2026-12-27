@@ -11,11 +11,14 @@
  *
  * - A vertex before the span keeps its index.
  * - A vertex after the span moves its index by the difference of the lengths of the ring.
- * - A vertex inside the span goes to the index where its position is now, when the span holds that
+ * - When the ring kept its length and every vertex of the span that is not where it was moved by
+ *   the same offset, they were moved together, and every vertex keeps its index.
+ * - Otherwise, a vertex inside the span goes to the index where its position is now, when the span holds that
  *   position once before and once after (several places changed at once, a ring turned around).
  * - The others are read between two vertices followed so (or an end of the span and one of them,
  *   or its two ends): when as many are between the two now as before, they were moved, and go to
- *   those in their order. When there are more or fewer, they cannot be followed.
+ *   those in their order. When there are more or fewer, or one of them was followed there from
+ *   elsewhere, they cannot be followed.
  * - The rings are matched only while there are as many as before: when the geometry has another
  *   type or another number of parts, no vertex can be followed, and when a part has another
  *   number of rings, no vertex of that part can be.
@@ -260,8 +263,44 @@ interface Span {
   readonly end: number;
 }
 
+/** How far two offsets may differ and be the same, as a part of the offset */
+const SAME_OFFSET = 0.01;
+
 /**
- * Where the vertices of a span go: to the vertex at their position, when one vertex before and one
+ * Whether the vertices of a span that kept its length were moved together: two or more are not
+ * where they were, and all of those are off by the same longitude and latitude. The offsets of a
+ * shape moved on the earth differ a little with the latitude, which {@link SAME_OFFSET} allows
+ */
+function isMovedTogether(before: Span, after: Span): boolean {
+  const a = before.geometry;
+  const b = after.geometry;
+  let moved = 0;
+  let x = 0;
+  let y = 0;
+  let most = 0;
+  for (let i = before.start; i < before.end; i++) {
+    const p = before.first + i;
+    const q = after.first + i;
+    if (samePosition(a, p, b, q)) continue;
+    const dx = b.coordinates[q * b.valuesPerPosition] - a.coordinates[p * a.valuesPerPosition];
+    const dy =
+      b.coordinates[q * b.valuesPerPosition + 1] - a.coordinates[p * a.valuesPerPosition + 1];
+    if (moved === 0) {
+      x = dx;
+      y = dy;
+      most = Math.hypot(x, y) * SAME_OFFSET;
+      if (most === 0) return false;
+    } else if (!(Math.hypot(dx - x, dy - y) <= most)) {
+      return false;
+    }
+    moved++;
+  }
+  return moved > 1;
+}
+
+/**
+ * Where the vertices of a span go: to where they were when they were moved together
+ * ({@link isMovedTogether}), or else to the vertex at their position, when one vertex before and one
  * after are at it (in a span that kept its length, one whose position is the one it had stays), and
  * the others as {@link followRuns} says
  *
@@ -273,6 +312,8 @@ function matchSpan(before: Span, after: Span, remap: number[]): number {
   const count = before.end - start;
   const keepsLength = before.end === after.end;
   if (count === 0 || after.end === start || (keepsLength && count < 2)) return -1;
+  // A vertex may land where another one was: the positions tell nothing of a move then
+  if (keepsLength && isMovedTogether(before, after)) return -1;
   const stays = (i: number): boolean =>
     keepsLength && samePosition(before.geometry, before.first + i, after.geometry, after.first + i);
   // The indices after the change, by position (-1 for a position held twice or more)
