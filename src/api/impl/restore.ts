@@ -40,13 +40,13 @@
 
 import type { BulkRowWork } from '../../operations/bulk-work.js';
 import { sameValue } from '../../shared/utils/same-value.js';
+import type { VertexGeometry } from '../../shared/utils/vertex-changes.js';
 import {
   type FollowTarget,
   followTargetOf,
   followVertexDiff,
   revertVertexDiff,
-  type VertexGeometry,
-} from '../../shared/utils/vertex-changes.js';
+} from '../../shared/utils/vertex-diffs.js';
 import { countWork, type WorkCounts } from '../../shared/work-counts.js';
 import { NO_GEOMETRY_TYPE } from '../../store/built-in/geometry-column.js';
 import type {
@@ -779,6 +779,9 @@ function restoreWork(
           if (now && nowIndex !== undefined) current = geometryOfRow(now, nowIndex);
           // Each geometry the values taken back so far left, which the earlier ones are followed along
           const path: FollowTarget[] = current ? [followTargetOf(current)] : [];
+          const addToPath = (left: VertexGeometry, h: number): void => {
+            if (h + 1 < holderCount[k]) path.push(followTargetOf(left));
+          };
           for (let h = 0; h < holderCount[k]; h++) {
             const v = holders[k * valueCount + h];
             const slot = slots[k * valueCount + h];
@@ -792,6 +795,7 @@ function restoreWork(
               wholeFrom[k] = v;
               wholeAt[k] = slot;
               current = null;
+              addToPath(geometryOfRow(column as GeometryColumn, at), h);
             } else if (kind === GEOMETRY_VERTICES) {
               const tracked = shared.tracked.get(slot);
               if (!tracked) continue;
@@ -799,7 +803,6 @@ function restoreWork(
                 const from = given[wholeFrom[k]].shared.rowsOf(wholeAt[k]);
                 const fromColumn = from.before?.geometry as GeometryColumn;
                 current = geometryOfRow(fromColumn, wholeAt[k] - from.start);
-                path.push(followTargetOf(current));
               }
               if (current === null) continue;
               let { diff, last } = tracked;
@@ -810,7 +813,7 @@ function restoreWork(
               const reverted = revertVertexDiff(current, diff);
               skipped += reverted.skippedVertexCount;
               current = { ...reverted.geometry, type: current.type };
-              path.push(followTargetOf(current));
+              addToPath(current, h);
               wholeFrom[k] = NO_SOURCE;
             }
           }

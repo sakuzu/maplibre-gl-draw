@@ -17,15 +17,17 @@
 import { describe, expect, it } from 'vitest';
 import {
   compareRings,
-  diffVertices,
-  followTargetOf,
   followVertex,
-  followVertexDiff,
   followVertexIndex,
-  revertVertexDiff,
-  type VertexDiff,
   type VertexGeometry,
 } from './vertex-changes.js';
+import {
+  diffVertices,
+  followTargetOf,
+  followVertexDiff,
+  revertVertexDiff,
+  type VertexDiff,
+} from './vertex-diffs.js';
 
 type Position = number[];
 type Ring = Position[];
@@ -171,10 +173,11 @@ describe('followVertex', () => {
     expect([0, 1, 2, 3, 4].map((index) => followVertexIndex(moved, 0, 0, index))).toEqual([
       0, 1, 2, 3, 4,
     ]);
-    // Vertex 1 deleted and vertex 3 moved: the span 1 to 3 changed its length
+    // Vertex 1 deleted and vertex 3 moved: the span 1 to 3 changed its length, and vertex 2 is the
+    // one at its position
     const both = compareRings(make(line([a, b, c, d, e])), make(line([a, c, y, e])));
     expect([0, 1, 2, 3, 4].map((index) => followVertexIndex(both, 0, 0, index))).toEqual([
-      0, -1, -1, -1, 3,
+      0, -1, 1, -1, 3,
     ]);
   });
 
@@ -362,6 +365,26 @@ describe('diffVertices', () => {
       added: [{ part: 0, ring: 0, index: 1 }],
       skippedVertexCount: 0,
     });
+  });
+
+  it('reads what stayed between two places changed at once as neither deleted nor added', () => {
+    // b and d deleted at once
+    expect(entries(diffVertices(make(line([a, b, c, d])), make(line([a, c]))))).toMatchObject({
+      moved: [],
+      deleted: [
+        { index: 1, position: b },
+        { index: 2, position: d },
+      ],
+      added: [],
+    });
+    // b deleted, and x added before d, at once
+    expect(entries(diffVertices(make(line([a, b, c, d])), make(line([a, c, x, d]))))).toMatchObject(
+      {
+        moved: [],
+        deleted: [{ index: 1, position: b }],
+        added: [{ index: 2 }],
+      },
+    );
   });
 
   it('reads no vertex when the number of parts changes', () => {
@@ -765,10 +788,11 @@ describe('the rule of a change of rings, of parts and of the vertices of a span'
   });
 
   it('follows the vertices between a vertex deleted and one added elsewhere to the index one off', () => {
-    // Vertex 1 (b) deleted and a vertex (x) added before e: c and d go one index back
+    // Vertex 1 (b) deleted and a vertex (x) added before e: c and d go one index back, and c is at
+    // the index of b
     const spans = compareRings(make(line([a, b, c, d, e])), make(line([a, c, d, x, e])));
     expect([0, 1, 2, 3, 4].map((index) => followVertexIndex(spans, 0, 0, index))).toEqual([
-      0, 1, 1, 2, 4,
+      0, -1, 1, 2, 4,
     ]);
   });
 

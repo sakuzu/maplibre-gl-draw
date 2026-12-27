@@ -14,7 +14,7 @@
  * The keeper belongs to one instance; nothing is kept at the level of the module.
  */
 
-import { followTargetOf, followVertexDiff } from '../../shared/utils/vertex-changes.js';
+import { followTargetOf, followVertexDiff } from '../../shared/utils/vertex-diffs.js';
 import { NO_GEOMETRY_TYPE } from '../../store/built-in/geometry-column.js';
 import type { FeatureTables } from '../../store/built-in/types.js';
 import type { IdSet } from '../model.js';

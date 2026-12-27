@@ -49,6 +49,13 @@ the project follows semantic versioning.
   other, the last first. A vertex deleted before the
   one after it was deleted too stayed away, one added and then deleted came
   back for good, and one moved before a hole was added stayed moved.
+- Several places of a line or a ring changed at once: a vertex between them
+  is followed by its position (`VertexRef`). It was
+  let go of when the number of vertices changed: a drag and the vertex
+  selection lost it, and `features.restore` took back what another user did
+  to it.
+- A vertex deleted at the end of a line does not come back in another line
+  drawn in its place.
 
 ## [3.0.0] - 2026-12-27
 

@@ -52,10 +52,11 @@ export interface Selection {
  *
  * - A vertex before the span keeps its index.
  * - A vertex after the span moves its index by the difference of the lengths of the ring.
- * - A vertex inside the span cannot be followed when the length of the ring changed. When the
- *   ring keeps its length, it goes to the index where its position is now, when the span holds
- *   that position at one other index only (vertices were taken out and put in at once, or the
- *   ring was turned around); otherwise it keeps its index (the vertex was moved).
+ * - A vertex inside the span goes to the index where its position is now, when the span holds that
+ *   position once before and once after (several places changed at once, or the ring was turned
+ *   around). Any other keeps its index when the ring keeps its length (the vertex was moved), and
+ *   cannot be followed when the length changed, or when another vertex went to its index (the
+ *   vertex was deleted).
  *
  * The rings are matched by their numbers only while there are as many of them as before: when
  * the geometry has another type or another number of parts, no vertex of the feature can be
@@ -65,8 +66,8 @@ export interface Selection {
  * deleted or locked, and the drag goes on with the others (the other features of a drag of
  * shared vertices, say); it ends as cancelled (`drag.ended` with `cancelled: true`) only when
  * nothing is left in it, or when the document turns read-only. The vertex selection lets go of
- * the vertices it cannot follow; `features.restore` leaves them and counts them,
- * unless they came back since.
+ * the vertices it cannot follow; `features.restore` leaves them and counts them, unless a vertex
+ * is at their position again.
  */
 export interface VertexRef {
   /** The part of a Multi geometry; 0 when it is left out */

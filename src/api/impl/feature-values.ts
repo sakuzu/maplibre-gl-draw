@@ -25,13 +25,12 @@
 
 import { DrawError } from '../../shared/errors.js';
 import { axesField, isSameAxes } from '../../shared/utils/position-axes.js';
+import { compareRings, type VertexGeometry } from '../../shared/utils/vertex-changes.js';
 import {
-  compareRings,
   diffVertices,
   type VertexDiff,
   type VertexEntries,
-  type VertexGeometry,
-} from '../../shared/utils/vertex-changes.js';
+} from '../../shared/utils/vertex-diffs.js';
 import { NO_GEOMETRY_TYPE } from '../../store/built-in/geometry-column.js';
 import type { FeatureTables, GeometryColumn, RowValues } from '../../store/built-in/types.js';
 import type { GroupPlace } from '../../store/document-access.js';
