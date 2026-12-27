@@ -27,7 +27,7 @@ import { fileURLToPath } from 'node:url';
 import { type Browser, chromium, type Page } from 'playwright-core';
 import { build } from 'vite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { browserTimeout } from '../../test-utils.js';
+import { testTimeout } from '../../test-utils.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ORIGIN = 'http://gl-state-borrow.test';
@@ -68,7 +68,7 @@ async function bundleModules(): Promise<Map<string, string>> {
  */
 async function openPage(browser: Browser, files: Map<string, string>): Promise<Page> {
   const page = await browser.newPage();
-  page.setDefaultTimeout(browserTimeout(30_000));
+  page.setDefaultTimeout(testTimeout(30_000));
   await page.route(`${ORIGIN}/**`, (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/') {
@@ -285,7 +285,7 @@ describe('GlStateBorrow on a real WebGL2', () => {
     page = await openPage(browser, files);
     fromOdd = await runBorrow(page, true);
     fromDefaults = await runBorrow(page, false);
-  }, browserTimeout(60_000));
+  }, testTimeout(60_000));
 
   afterAll(async () => {
     await page?.close();

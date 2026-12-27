@@ -16,7 +16,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DRAW_PROPERTY_PREFIX, drawPropertyKey } from '../../shared/properties.js';
 import type { Feature, TransformOperation } from '../../store/types.js';
-import { createCountedInstance, gridPoints } from '../../test-utils.js';
+import { createCountedInstance, gridPoints, testTimeout } from '../../test-utils.js';
 import { movedPositions } from '../sketch/drawn-inverse.js';
 import { BulkFramesRenderer } from './bulk-frames.js';
 import type { SelectedRows } from './bulk-selection.js';
@@ -81,7 +81,9 @@ const CIRCLES = [
 }));
 
 describe('the box of many features scaled by a sketch of a set', () => {
-  it('holds the circles where they are drawn, and is the box written', async () => {
+  it('holds the circles where they are drawn, and is the box written', {
+    timeout: testTimeout(60_000),
+  }, async () => {
     const instance = createCountedInstance({ defaultMode: 'select' });
     instances.push(instance);
     const { draw, engine } = instance;
@@ -124,9 +126,11 @@ describe('the box of many features scaled by a sketch of a set', () => {
     during.forEach((edge, i) => {
       expect(Math.abs(edge - after[i]), `edge ${i}`).toBeLessThan(1);
     });
-  }, 60_000);
+  });
 
-  it('holds a circle the write of an earlier sketch writes where it is drawn: the row followed keeps its shape', async () => {
+  it('holds a circle the write of an earlier sketch writes where it is drawn: the row followed keeps its shape', {
+    timeout: testTimeout(60_000),
+  }, async () => {
     const instance = createCountedInstance({ defaultMode: 'select' });
     instances.push(instance);
     const { draw, engine } = instance;
@@ -180,13 +184,15 @@ describe('the box of many features scaled by a sketch of a set', () => {
     const shown = edgesOf(computeBoundingBox(draw.rendered.get(circle) as unknown as Feature));
     // The circle is the feature farthest to the east: the box ends where it is drawn
     expect(Math.abs(whole[2] - shown[2]), 'east').toBeLessThan(1);
-  }, 60_000);
+  });
 
   // A rotation stacked over the scaling while the scaling is written (the rotate handle grabbed
   // again): the set moves the rows by both, and the box, turned, holds the circles, which the
   // scaling moved by `sizeFactor` and not by the factors along the axes
   for (const angle of [1, 10]) {
-    it(`holds the circles under a rotation of ${angle} stacked over the scaling`, () => {
+    it(`holds the circles under a rotation of ${angle} stacked over the scaling`, {
+      timeout: testTimeout(60_000),
+    }, () => {
       const instance = createCountedInstance({ defaultMode: 'select' });
       instances.push(instance);
       const { draw, engine } = instance;
@@ -227,7 +233,7 @@ describe('the box of many features scaled by a sketch of a set', () => {
         expect(x, 'east').toBeLessThanOrEqual(whole[2]);
         expect(y, 'north').toBeLessThanOrEqual(whole[3]);
       }
-    }, 60_000);
+    });
   }
 
   // Stacks of sketches marked being written, each under the next: the box holds every point and
@@ -248,7 +254,7 @@ describe('the box of many features scaled by a sketch of a set', () => {
     ['a rotation over a scaling over a move', [translation, scaling, rotation]],
     ['a rotation over a move over a scaling', [scaling, translation, rotation]],
   ] as const) {
-    it(`holds every row moved under ${name}`, () => {
+    it(`holds every row moved under ${name}`, { timeout: testTimeout(60_000) }, () => {
       const instance = createCountedInstance({ defaultMode: 'select' });
       instances.push(instance);
       const { draw, engine } = instance;
@@ -289,7 +295,7 @@ describe('the box of many features scaled by a sketch of a set', () => {
         worst = Math.max(worst, outsideQuad(box, at[0], at[1]) + radius);
       }
       expect(worst, 'farthest outside, in pixels').toBeLessThan(1);
-    }, 60_000);
+    });
   }
 });
 

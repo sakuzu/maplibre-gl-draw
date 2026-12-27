@@ -17,7 +17,7 @@
 
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { browserTimeout } from '../test-utils.js';
+import { testTimeout } from '../test-utils.js';
 import {
   type Bundle,
   bundlePage,
@@ -117,7 +117,7 @@ let bundle: Bundle;
 
 beforeAll(async () => {
   [browser, bundle] = await Promise.all([launchBrowser(), bundlePage()]);
-}, browserTimeout(90_000));
+}, testTimeout(90_000));
 
 afterAll(async () => {
   await browser?.close();
@@ -369,7 +369,7 @@ describe.each([1, 2])(
     beforeAll(async () => {
       page = await openPage(ratio);
       line = await groundAt(page, [START_PX, END_PX]);
-    }, browserTimeout(90_000));
+    }, testTimeout(90_000));
 
     it('has its dashes where they are without the terrain', async () => {
       await replaceFeatures(page, [await anchorLine(page), dashedLine(line)]);
@@ -405,7 +405,7 @@ describe('a dashed line on the flat terrain', () => {
     page = await openPage();
     line = await groundAt(page, [START_PX, END_PX]);
     await addFlatTerrain(page);
-  }, browserTimeout(90_000));
+  }, testTimeout(90_000));
 
   it('keeps both sides of every dash', async () => {
     await replaceFeatures(page, [await anchorLine(page), dashedLine(line)]);

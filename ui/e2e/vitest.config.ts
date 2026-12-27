@@ -11,14 +11,14 @@
 
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
-import { browserTimeout } from './timeout.js';
+import { testTimeout } from './timeout.js';
 
 export default defineConfig({
   root: fileURLToPath(new URL('..', import.meta.url)),
   test: {
     environment: 'node',
     include: ['e2e/**/*.e2e.test.ts'],
-    testTimeout: browserTimeout(30_000),
-    hookTimeout: browserTimeout(90_000),
+    testTimeout: testTimeout(30_000),
+    hookTimeout: testTimeout(90_000),
   },
 });

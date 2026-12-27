@@ -56,6 +56,7 @@ import {
   expectNotProportional,
   expectPartsWithin,
   runInParts,
+  testTimeout,
 } from '../test-utils.js';
 import { readTransformRun, type TransformDeps } from './bulk-transform.js';
 
@@ -1240,7 +1241,9 @@ function flatPositions(geometry: Geometry): number[] {
 }
 
 describe('100,000 features of every kind', () => {
-  it('are written with the values the computation gives each feature alone, their heights kept', async () => {
+  it('are written with the values the computation gives each feature alone, their heights kept', {
+    timeout: testTimeout(120_000),
+  }, async () => {
     const ids = manyFeatures(100_000, 7);
     const operations: TransformOperation[] = [
       { kind: 'rotate', center: [139.1, 35.1], counterclockwiseDegrees: 17 },
@@ -1283,7 +1286,7 @@ describe('100,000 features of every kind', () => {
     // The heights are those the features were made with, in order
     const heights = flatPositions(geometryOf(ids[99_999])).filter((_, k) => k % 3 === 2);
     expect(heights.every((h) => Number.isInteger(h) && h > 0)).toBe(true);
-  }, 120_000);
+  });
 
   it('leave a locked feature as it is, and are refused when every one is locked', async () => {
     const ids = manyFeatures(2_000, 3);

@@ -18,6 +18,7 @@ import {
   expectNotProportional,
   expectPartsWithin,
   runInParts,
+  testTimeout,
   WORK_SCENES,
   WORK_SIZES,
 } from '../../test-utils.js';
@@ -238,7 +239,9 @@ describe(WORK_SCENES.writeBack, () => {
     const objectsOfLargest = (values: readonly SharedValues[]) =>
       Math.max(...values.map((shared) => objectsOf(shared)));
 
-    it('hold the arrays of the geometries before, and no object per feature', async () => {
+    it('hold the arrays of the geometries before, and no object per feature', {
+      timeout: testTimeout(120_000),
+    }, async () => {
       const oneSmall = await moveOf(WORK_SIZES.small, false);
       const oneLarge = await moveOf(WORK_SIZES.large, false);
       expect(oneSmall).toHaveLength(1);
@@ -256,11 +259,13 @@ describe(WORK_SCENES.writeBack, () => {
       expect(parts.length).toBeGreaterThan(1);
       const each = parts.map((shared) => objectsOf(shared));
       expect(Math.max(...each)).toBe(objectsOf(oneSmall[oneSmall.length - 1]));
-    }, 120_000);
+    });
   });
 
   describe('the writing back of a move of every feature', () => {
-    it('writes no more rows in a part for 10,000 features than for 1,000', async () => {
+    it('writes no more rows in a part for 10,000 features than for 1,000', {
+      timeout: testTimeout(120_000),
+    }, async () => {
       const largest: number[] = [];
       for (const size of [WORK_SIZES.small, WORK_SIZES.large]) {
         draw.destroy();
@@ -285,6 +290,6 @@ describe(WORK_SCENES.writeBack, () => {
         });
       }
       expect(largest[1]).toBeLessThanOrEqual(1_100);
-    }, 120_000);
+    });
   });
 });

@@ -11,7 +11,7 @@
 
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { browserTimeout } from '../test-utils.js';
+import { testTimeout } from '../test-utils.js';
 import {
   type Bundle,
   bundlePage,
@@ -42,7 +42,7 @@ let bundle: Bundle;
 
 beforeAll(async () => {
   [browser, bundle] = await Promise.all([launchBrowser(), bundlePage()]);
-}, browserTimeout(60_000));
+}, testTimeout(60_000));
 
 afterAll(async () => {
   await browser?.close();
@@ -84,7 +84,7 @@ async function dragPoint(page: Page): Promise<number[]> {
 
 describe('a point on the far side of the globe', () => {
   it('is not moved by a drag on the near side, selected', {
-    timeout: browserTimeout(60_000),
+    timeout: testTimeout(60_000),
   }, async () => {
     const page = await openGlobe(0, true);
     expect(await dragPoint(page)).toEqual(POINT);
@@ -92,7 +92,7 @@ describe('a point on the far side of the globe', () => {
   });
 
   it('is not selected by a click on the near side', {
-    timeout: browserTimeout(60_000),
+    timeout: testTimeout(60_000),
   }, async () => {
     const page = await openGlobe(0, false);
     await click(page, await pageOf(page, POINT));
@@ -101,7 +101,7 @@ describe('a point on the far side of the globe', () => {
   });
 
   it('is not selected or moved with terrain either, where points are hit on the screen', {
-    timeout: browserTimeout(60_000),
+    timeout: testTimeout(60_000),
   }, async () => {
     const page = await openGlobe(0, false, true);
     await click(page, await pageOf(page, POINT));
@@ -111,7 +111,7 @@ describe('a point on the far side of the globe', () => {
   });
 
   it('is moved and selected once it is on the near side', {
-    timeout: browserTimeout(60_000),
+    timeout: testTimeout(60_000),
   }, async () => {
     const page = await openGlobe(170, false);
     await click(page, await pageOf(page, POINT));
@@ -155,13 +155,13 @@ describe('an area on the far side of the globe, selected', () => {
   }
 
   it('is not changed by a drag of the near side where a corner is projected', {
-    timeout: browserTimeout(60_000),
+    timeout: testTimeout(60_000),
   }, async () => {
     expect(await dragCorner(0)).toBe(false);
   });
 
   it('is changed by the same drag once it is on the near side', {
-    timeout: browserTimeout(60_000),
+    timeout: testTimeout(60_000),
   }, async () => {
     expect(await dragCorner(170)).toBe(true);
   });
@@ -169,7 +169,7 @@ describe('an area on the far side of the globe, selected', () => {
 
 describe('two areas on the far side of the globe, selected', () => {
   it('are not changed by a drag of the near side between their longitudes', {
-    timeout: browserTimeout(60_000),
+    timeout: testTimeout(60_000),
   }, async () => {
     const page = await openMapPage(browser, bundle, { center: [175, 10], zoom: 1.2 });
     await page.evaluate(() => {

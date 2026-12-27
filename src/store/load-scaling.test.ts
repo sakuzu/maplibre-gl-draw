@@ -29,7 +29,7 @@ import { connectStoreEvents, createEventHub } from '../api/impl/events.js';
 import type { DocumentGroup, DocumentLayer } from '../api/model.js';
 import type { FeatureCoordinates } from '../shared/types/model.js';
 import { geometryFromCoordinates } from '../shared/utils/coordinates.js';
-import { createResourceDeps, createTestDocument } from '../test-utils.js';
+import { createResourceDeps, createTestDocument, testTimeout } from '../test-utils.js';
 import { createStore } from './built-in/create-store.js';
 import type { Data, Feature } from './types.js';
 
@@ -265,7 +265,9 @@ function minSpreadMs(layerCount: number, reps: number): number {
 }
 
 describe('scaling of the membership decision of layer.order (regression prevention)', () => {
-  it('does not change the elapsed time much between 1 layer and many, for the same count', () => {
+  it('does not change the elapsed time much between 1 layer and many, for the same count', {
+    timeout: testTimeout(60_000),
+  }, () => {
     // Warm-up (to exclude the outliers of JIT).
     measureSpreadMs(1);
     measureSpreadMs(ORDER_SCALING_LAYERS);
@@ -278,5 +280,5 @@ describe('scaling of the membership decision of layer.order (regression preventi
     // reallocation). If it goes back to scanning the order it becomes about 20x
     // (= the number of layers). The threshold is 4x, halfway between them.
     expect(ratio).toBeLessThan(4);
-  }, 60_000);
+  });
 });

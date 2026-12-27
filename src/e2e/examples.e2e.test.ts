@@ -25,7 +25,7 @@ import { parquetMetadata } from 'hyparquet';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
 import { build } from 'vite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { browserTimeout } from '../test-utils.js';
+import { testTimeout } from '../test-utils.js';
 import {
   click,
   drag,
@@ -45,7 +45,7 @@ const VIEWPORT = { width: 1024, height: 720 } as const;
 /** The center of the page, where the center of the map is */
 const CENTER: PagePoint = { x: VIEWPORT.width / 2, y: VIEWPORT.height / 2 };
 /** Opening a page compiles the shaders again on the software WebGL, which takes seconds */
-const TIMEOUT = browserTimeout(60_000);
+const TIMEOUT = testTimeout(60_000);
 
 /** A page point relative to the center of the page */
 function at(dx: number, dy: number): PagePoint {
@@ -130,7 +130,7 @@ let site: Site;
 
 beforeAll(async () => {
   [browser, site] = await Promise.all([launchBrowser(), buildExamples()]);
-}, browserTimeout(120_000));
+}, testTimeout(120_000));
 
 afterAll(async () => {
   await browser?.close();
@@ -172,7 +172,7 @@ async function ready(page: Page): Promise<void> {
       return w.draw !== undefined && w.map?.isStyleLoaded() === true;
     },
     undefined,
-    { timeout: browserTimeout(30_000) },
+    { timeout: testTimeout(30_000) },
   );
   await settle(page);
 }
@@ -295,7 +295,7 @@ async function still(page: Page): Promise<void> {
               requestAnimationFrame(next);
             }),
         ),
-      { timeout: browserTimeout(10_000) },
+      { timeout: testTimeout(10_000) },
     )
     .toBe(true);
 }
@@ -396,7 +396,7 @@ describe('the examples', () => {
     await code.fill('#1a2b3c');
     await code.press('Enter');
     await expect
-      .poll(async () => (await middle())?.style?.fillColor, { timeout: browserTimeout(5_000) })
+      .poll(async () => (await middle())?.style?.fillColor, { timeout: testTimeout(5_000) })
       .toBe('#1A2B3C');
     await close();
   });
@@ -407,7 +407,7 @@ describe('the examples', () => {
     const { page, close } = await openExample('terrain');
     await page.waitForFunction(() => (window as unknown as E2EWindow).map.getTerrain() !== null);
     // The drawing of data.ts: an image, an area, two lines and three points
-    await expect.poll(() => featureCount(page), { timeout: browserTimeout(10_000) }).toBe(7);
+    await expect.poll(() => featureCount(page), { timeout: testTimeout(10_000) }).toBe(7);
     await page.getByRole('button', { name: 'Line', exact: true }).click();
     await click(page, at(-60, 120));
     await click(page, at(60, 160));
@@ -417,7 +417,7 @@ describe('the examples', () => {
       .poll(
         () =>
           page.evaluate(() => (window as unknown as E2EWindow).draw.debug.terrain().render.active),
-        { timeout: browserTimeout(10_000) },
+        { timeout: testTimeout(10_000) },
       )
       .toBe(true);
     await close();
@@ -443,7 +443,7 @@ describe('the examples', () => {
     const current = inspector.locator('[data-role="tabs"] [aria-current="page"]').first();
     await expect
       .poll(async () => (await current.textContent())?.trim(), {
-        timeout: browserTimeout(5_000),
+        timeout: testTimeout(5_000),
       })
       .toBe('Attributes');
     expect(await inspector.innerText()).toContain('commercial');
@@ -453,7 +453,7 @@ describe('the examples', () => {
     await page.keyboard.type('12');
     await page.keyboard.press('Enter');
     await expect
-      .poll(async () => (await market())?.height, { timeout: browserTimeout(5_000) })
+      .poll(async () => (await market())?.height, { timeout: testTimeout(5_000) })
       .toBe('12');
     await close();
   });
@@ -495,7 +495,7 @@ describe('the examples', () => {
     await parcelsRow.hover();
     await parcelsRow.getByRole('button', { name: 'Hide', exact: true }).click();
     await expect
-      .poll(async () => (await state()).parcelsVisible, { timeout: browserTimeout(5_000) })
+      .poll(async () => (await state()).parcelsVisible, { timeout: testTimeout(5_000) })
       .toBe(false);
     await close();
   });
@@ -520,7 +520,7 @@ describe('the examples', () => {
     await page.getByRole('button', { name: 'Legend', exact: true }).click();
     const legend = page.locator('[data-role="legend"]');
     await expect
-      .poll(() => legend.innerText(), { timeout: browserTimeout(5_000) })
+      .poll(() => legend.innerText(), { timeout: testTimeout(5_000) })
       .toContain('80 or more');
 
     // A building lower than 10 m, selected: the inspector opens on its Attributes tab, where
@@ -549,16 +549,16 @@ describe('the examples', () => {
       }, building.id);
     // The page turns the text typed into a number, and the rule reads it
     await expect
-      .poll(applied, { timeout: browserTimeout(5_000) })
+      .poll(applied, { timeout: testTimeout(5_000) })
       .toEqual({ height: 120, fill: '#bd0026' });
 
     await page.locator('body').press('r');
-    await expect.poll(ruleKind, { timeout: browserTimeout(5_000) }).toBe('categorical');
+    await expect.poll(ruleKind, { timeout: testTimeout(5_000) }).toBe('categorical');
     await expect
-      .poll(() => legend.innerText(), { timeout: browserTimeout(5_000) })
+      .poll(() => legend.innerText(), { timeout: testTimeout(5_000) })
       .toContain('commercial');
     await pressAction(page, 'Next rule');
-    await expect.poll(ruleKind, { timeout: browserTimeout(5_000) }).toBe('continuous');
+    await expect.poll(ruleKind, { timeout: testTimeout(5_000) }).toBe('continuous');
     await close();
   });
 
@@ -611,7 +611,7 @@ describe('the examples', () => {
       .locator('[data-role="inspector"]')
       .getByRole('button', { name: 'Union', exact: true })
       .click();
-    await expect.poll(() => featureCount(page), { timeout: browserTimeout(5_000) }).toBe(4);
+    await expect.poll(() => featureCount(page), { timeout: testTimeout(5_000) }).toBe(4);
     const made = await page.evaluate(() => {
       const { draw } = window as unknown as E2EWindow;
       const [feature] = draw.selection.listFeatures();
@@ -621,7 +621,7 @@ describe('the examples', () => {
     // The result is selected, and its area logged: two squares of about 400 m by 445 m
     await expect
       .poll(() => logs.find((log) => log.startsWith('1 selected')), {
-        timeout: browserTimeout(5_000),
+        timeout: testTimeout(5_000),
       })
       .toMatch(/^1 selected: [\d,]+ m², 0 m of line$/);
     await close();
@@ -647,9 +647,7 @@ describe('the examples', () => {
       mimeType: 'image/png',
       buffer: Buffer.from(solidPng(32, [200, 40, 40])),
     });
-    await expect
-      .poll(async () => (await images()).length, { timeout: browserTimeout(5_000) })
-      .toBe(2);
+    await expect.poll(async () => (await images()).length, { timeout: testTimeout(5_000) }).toBe(2);
     await close();
   });
 
@@ -680,7 +678,7 @@ describe('the examples', () => {
     });
     expect(await featureCount(page)).toBe(0);
     await pressAction(page, 'Load');
-    await expect.poll(() => featureCount(page), { timeout: browserTimeout(5_000) }).toBe(5);
+    await expect.poll(() => featureCount(page), { timeout: testTimeout(5_000) }).toBe(5);
     await close();
   });
 
@@ -724,7 +722,7 @@ describe('the examples', () => {
         }),
       ),
     });
-    await expect.poll(() => featureCount(page), { timeout: browserTimeout(5_000) }).toBe(5);
+    await expect.poll(() => featureCount(page), { timeout: testTimeout(5_000) }).toBe(5);
     await close();
   });
 
@@ -734,7 +732,7 @@ describe('the examples', () => {
     const { page, close } = await openExample('globe');
     const projection = () =>
       page.evaluate(() => (window as unknown as E2EWindow).map.getProjection()?.type);
-    await expect.poll(projection, { timeout: browserTimeout(5_000) }).toBe('globe');
+    await expect.poll(projection, { timeout: testTimeout(5_000) }).toBe('globe');
     await loaded(page);
     // The features by layer and by type: the box, the circle, the area across the antimeridian
     // and the storm; the four routes and the line of two vertices; the six cities
@@ -774,12 +772,12 @@ describe('the examples', () => {
     ).toEqual([]);
 
     await page.locator('.maplibregl-ctrl-globe, .maplibregl-ctrl-globe-enabled').click();
-    await expect.poll(projection, { timeout: browserTimeout(5_000) }).toBe('mercator');
+    await expect.poll(projection, { timeout: testTimeout(5_000) }).toBe('mercator');
     await close();
   });
 
   it('200000-features loads its city of 208,073 features in one step, selects the park at open and a building with a click', {
-    timeout: browserTimeout(TIMEOUT),
+    timeout: testTimeout(TIMEOUT),
   }, async () => {
     const { page, close } = await openExample('200000-features');
     // The numbers the page logs, as it hands them to the tests
@@ -810,7 +808,7 @@ describe('the examples', () => {
       .sort();
     await expect
       .poll(async () => (await counts.allInnerTexts()).sort(), {
-        timeout: browserTimeout(5_000),
+        timeout: testTimeout(5_000),
       })
       .toEqual(rows);
     expect(await page.locator('[data-role="layer-panel"] [data-kind="feature"]').count()).toBe(0);
@@ -826,7 +824,7 @@ describe('the examples', () => {
     });
     await expect
       .poll(async () => (await colorsAround(page, parkVertex)).some(isWhite), {
-        timeout: browserTimeout(10_000),
+        timeout: testTimeout(10_000),
       })
       .toBe(true);
 
@@ -864,7 +862,7 @@ describe('the examples', () => {
   });
 
   it('datasets shows the generated cells and points and the sample data between and over two layers of the drawing, colors the buildings by area, thins the points until T and again from the card of actions, lists the rules in the Legend tab and reports a click', {
-    timeout: browserTimeout(TIMEOUT),
+    timeout: testTimeout(TIMEOUT),
   }, async () => {
     const count = (name: string): number =>
       (
@@ -963,26 +961,26 @@ describe('the examples', () => {
     // Waited for once they are hidden: a frame with them may still be asked for until then
     await framesDrawn(page);
     await expect
-      .poll(async () => (await stats('points'))?.total ?? 0, { timeout: browserTimeout(10_000) })
+      .poll(async () => (await stats('points'))?.total ?? 0, { timeout: testTimeout(10_000) })
       .toBeGreaterThan(0);
     await expect
-      .poll(async () => (await stats('points'))?.visible ?? 0, { timeout: browserTimeout(5_000) })
+      .poll(async () => (await stats('points'))?.visible ?? 0, { timeout: testTimeout(5_000) })
       .toBeGreaterThan(0);
     const thinned = await stats('points');
     expect(thinned?.enabled).toBe(true);
     expect(thinned?.visible).toBeLessThan(thinned?.total ?? 0);
     await expect
       .poll(() => logs.some((line) => /^points: thinning on, [\d,]+ of [\d,]+ drawn$/.test(line)), {
-        timeout: browserTimeout(5_000),
+        timeout: testTimeout(5_000),
       })
       .toBe(true);
     await page.keyboard.press('t');
     await expect
-      .poll(async () => (await stats('points'))?.visible, { timeout: browserTimeout(5_000) })
+      .poll(async () => (await stats('points'))?.visible, { timeout: testTimeout(5_000) })
       .toBe(thinned?.total);
     await expect
       .poll(() => logs.some((line) => /^points: thinning off, /.test(line)), {
-        timeout: browserTimeout(5_000),
+        timeout: testTimeout(5_000),
       })
       .toBe(true);
     await framesDrawn(page);
@@ -990,7 +988,7 @@ describe('the examples', () => {
     await pressAction(page, 'Thin the points');
     expect(await actionChecked(page, 'Thin the points')).toBe(true);
     await expect
-      .poll(async () => (await stats('points'))?.visible, { timeout: browserTimeout(5_000) })
+      .poll(async () => (await stats('points'))?.visible, { timeout: testTimeout(5_000) })
       .toBe(thinned?.visible);
     await framesDrawn(page);
     // It opens on Positron, which the style of the address stands in for
@@ -1024,7 +1022,7 @@ describe('the examples', () => {
           page
             .locator('[data-role="legend"] [role="list"]')
             .evaluateAll((lists) => lists.map((list) => list.getAttribute('aria-label'))),
-        { timeout: browserTimeout(5_000) },
+        { timeout: testTimeout(5_000) },
       )
       .toEqual(['places', 'points', 'buildings', 'cells']);
     expect(
@@ -1067,7 +1065,7 @@ describe('the examples', () => {
             () =>
               (window as unknown as E2EWindow).draw.datasets.get('places')?.listRows().length ?? 0,
           ),
-        { timeout: browserTimeout(10_000) },
+        { timeout: testTimeout(10_000) },
       )
       .toBeGreaterThan(0);
 
@@ -1091,14 +1089,14 @@ describe('the examples', () => {
     const clicked = await recordDatasetClick(page);
     await click(page, await pageOf(page, target));
     await expect
-      .poll(clicked, { timeout: browserTimeout(5_000) })
+      .poll(clicked, { timeout: testTimeout(5_000) })
       .toMatch(/^(buildings|places|points)$/);
     expect(logs.some((line) => /^(buildings|places|points): /.test(line))).toBe(true);
     await close();
   });
 
   it('columnar-data-in-a-worker reads every row of the GeoParquet file in its Worker and reports a click, and M and the card of actions add and remove a million points', {
-    timeout: browserTimeout(TIMEOUT),
+    timeout: testTimeout(TIMEOUT),
   }, async () => {
     const file = readFileSync(join(EXAMPLES, 'public/data/tokyo-buildings.parquet'));
     const rows = Number(
@@ -1178,7 +1176,7 @@ describe('the examples', () => {
     await settle(page);
     const clicked = await recordDatasetClick(page);
     await click(page, await pageOf(page, target));
-    await expect.poll(clicked, { timeout: browserTimeout(5_000) }).toBe('buildings');
+    await expect.poll(clicked, { timeout: testTimeout(5_000) }).toBe('buildings');
 
     // M asks the Worker for the million points, which a second dataset draws from the table
     await page.keyboard.press('m');
@@ -1188,8 +1186,8 @@ describe('the examples', () => {
           (window as unknown as E2EWindow).draw.datasets.get('million')?.getThinningStats().total ??
           null,
       );
-    await expect.poll(million, { timeout: browserTimeout(30_000) }).toBe(1_000_000);
-    await expect.poll(() => infos.length, { timeout: browserTimeout(10_000) }).toBe(2);
+    await expect.poll(million, { timeout: testTimeout(30_000) }).toBe(1_000_000);
+    await expect.poll(() => infos.length, { timeout: testTimeout(10_000) }).toBe(2);
     expect(infos[1]).toMatch(
       /^1,000,000 points made in a Worker as typed arrays: [\d,]+ ms to build the table, [\d,]+ ms to prepare it, [\d,]+ ms to transfer it without a copy, and [\d,]+ ms from handing it to the dataset to the first frame that draws them; the arrays hold \d+ MB( \(JavaScript heap \d+ MB before, \d+ MB after\))?$/,
     );
@@ -1204,11 +1202,11 @@ describe('the examples', () => {
     await settle(page);
     const clickedPoint = await recordDatasetClick(page);
     await click(page, await pageOf(page, point));
-    await expect.poll(clickedPoint, { timeout: browserTimeout(5_000) }).toBe('million');
+    await expect.poll(clickedPoint, { timeout: testTimeout(5_000) }).toBe('million');
     // The switch in the card of actions shows them, and removes them
     expect(await actionChecked(page, 'A million points')).toBe(true);
     await pressAction(page, 'A million points');
-    await expect.poll(million, { timeout: browserTimeout(5_000) }).toBeNull();
+    await expect.poll(million, { timeout: testTimeout(5_000) }).toBeNull();
     expect(await actionChecked(page, 'A million points')).toBe(false);
     await close();
   });

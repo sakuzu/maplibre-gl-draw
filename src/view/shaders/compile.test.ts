@@ -28,7 +28,7 @@ import { fileURLToPath } from 'node:url';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import { type Browser, chromium, type Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { browserTimeout } from '../../test-utils.js';
+import { testTimeout } from '../../test-utils.js';
 import { GpuLedger } from '../gpu-ledger.js';
 import { ExtentGather } from '../motion-extents/extent-gather.js';
 import { RowExtentPass, RowExtents } from '../motion-extents/extent-pass.js';
@@ -238,7 +238,7 @@ function sourceFiles(dir: string): string[] {
 /** Serves the maplibre build to the page, so the page can run a real map */
 async function openPage(browser: Browser): Promise<Page> {
   const page = await browser.newPage();
-  page.setDefaultTimeout(browserTimeout(30_000));
+  page.setDefaultTimeout(testTimeout(30_000));
   await page.route(`${ORIGIN}/**`, (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/') {
@@ -306,7 +306,7 @@ async function capturePreludes(page: Page): Promise<ShaderData[]> {
     });
     map.remove();
     return [...seen.values()];
-  }, browserTimeout(15_000));
+  }, testTimeout(15_000));
 }
 
 /** Compiles and links the programs on the page's WebGL2 */
@@ -353,7 +353,7 @@ describe('shader programs on a real WebGL2', () => {
     }
     page = await openPage(browser);
     preludes = await capturePreludes(page);
-  }, browserTimeout(60_000));
+  }, testTimeout(60_000));
 
   afterAll(async () => {
     await browser?.close();
@@ -386,7 +386,7 @@ describe('shader programs on a real WebGL2', () => {
       const failures = (await compileOnPage(page, programs)).filter((result) => !result.ok);
       expect(failures).toEqual([]);
     },
-    browserTimeout(30_000),
+    testTimeout(30_000),
   );
 
   it('gives every stage of every program highp samplers', () => {

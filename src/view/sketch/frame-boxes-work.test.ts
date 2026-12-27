@@ -19,6 +19,7 @@ import {
   createSyntheticDrag,
   gridPoints,
   MAP_STUB_ZOOM,
+  testTimeout,
   WORK_SCENES,
   workDuring,
 } from '../../test-utils.js';
@@ -170,7 +171,9 @@ async function scaleWork(kind: 'points' | 'areas') {
 const MOVED_AN_AREA = 24;
 
 describe(`${WORK_SCENES.dragFrame}: a move of a drag of 1,000 areas of 100 vertices and of 1,000 points`, () => {
-  it('makes as many objects for the areas as for the points, and moves a few positions an area', async () => {
+  it('makes as many objects for the areas as for the points, and moves a few positions an area', {
+    timeout: testTimeout(60_000),
+  }, async () => {
     const points = await moveWork('points');
     const areas = await moveWork('areas');
     expect(areas.objects, 'objects made in a move').toBe(points.objects);
@@ -180,9 +183,11 @@ describe(`${WORK_SCENES.dragFrame}: a move of a drag of 1,000 areas of 100 verti
       MOVED_AN_AREA * COUNT + 20,
     );
     expect(points.moved, 'positions moved in a move').toBeLessThanOrEqual(COUNT + 20);
-  }, 60_000);
+  });
 
-  it('makes as many objects for the areas as for the points in a frame of a scaling, and moves a few positions an area', async () => {
+  it('makes as many objects for the areas as for the points in a frame of a scaling, and moves a few positions an area', {
+    timeout: testTimeout(60_000),
+  }, async () => {
     const points = await scaleWork('points');
     const areas = await scaleWork('areas');
     expect(areas.objects, 'objects made in a frame').toBe(points.objects);
@@ -190,5 +195,5 @@ describe(`${WORK_SCENES.dragFrame}: a move of a drag of 1,000 areas of 100 verti
       MOVED_AN_AREA * COUNT + 20,
     );
     expect(points.moved, 'positions moved in a frame').toBeLessThanOrEqual(COUNT + 20);
-  }, 60_000);
+  });
 });

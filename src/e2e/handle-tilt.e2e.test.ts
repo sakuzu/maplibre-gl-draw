@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DEFAULT_SELECTION_CONFIG } from '../shared/config/selection.js';
 import { applyMarginToBoundingBox } from '../shared/math/transform.js';
 import type { Coordinate } from '../store/types.js';
-import { browserTimeout } from '../test-utils.js';
+import { testTimeout } from '../test-utils.js';
 import { computeRotateHandle } from '../view/ui/handles.js';
 import {
   type Bundle,
@@ -30,7 +30,7 @@ let bundle: Bundle;
 
 beforeAll(async () => {
   [browser, bundle] = await Promise.all([launchBrowser(), bundlePage()]);
-}, browserTimeout(60_000));
+}, testTimeout(60_000));
 
 afterAll(async () => {
   await browser?.close();
@@ -67,7 +67,7 @@ const SCENES: Scene[] = [
 describe('the handles of an area', () => {
   for (const { name, zoom, pitch, globe } of SCENES) {
     it(`are grabbed where they are drawn on ${name}`, {
-      timeout: browserTimeout(60_000),
+      timeout: testTimeout(60_000),
     }, async () => {
       const camera = { center: [LNG, LAT] as [number, number], zoom, pitch };
       const page = await openMapPage(browser, bundle, camera);

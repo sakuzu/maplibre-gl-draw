@@ -16,7 +16,7 @@ import { geometryColumnOf, newRowFields } from '../../api/impl/feature-rows.js';
 import type { DocumentGroup, DocumentLayer, DrawDocument, Feature, Layer } from '../../index.js';
 import { createRowPageBuilder } from '../../store/built-in/pages.js';
 import type { RowInput, Store } from '../../store/built-in/types.js';
-import { createCountedInstance } from '../../test-utils.js';
+import { createCountedInstance, testTimeout } from '../../test-utils.js';
 import type { RowsChunk } from '../renderers/rows/rows-renderer.js';
 import type { TableLayerRenderer } from './table-retained.js';
 
@@ -575,7 +575,9 @@ describe('the chunks of the rows of a document, written by any path', () => {
       });
 
       for (const path of PATHS) {
-        it(`${path.name}, are those written in one change`, { timeout: 30_000 }, async () => {
+        it(`${path.name}, are those written in one change`, {
+          timeout: testTimeout(30_000),
+        }, async () => {
           const d = doc();
           const expected = await oneOf(d);
           expect(await path.run(d)).toEqual(expected);

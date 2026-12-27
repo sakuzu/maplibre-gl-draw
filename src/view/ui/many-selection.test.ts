@@ -26,6 +26,7 @@ import {
   expectNotProportional,
   gridPoints,
   MAP_STUB_ZOOM,
+  testTimeout,
   workDuring,
 } from '../../test-utils.js';
 import { computeResizeHandles, computeRotateHandle } from './handles.js';
@@ -140,7 +141,9 @@ function expectReading(instance: Instance): void {
 
 describe('the reading of a selection of many features', () => {
   for (const seed of [1, 2, 3, 4]) {
-    it(`is what is worked out from the features selected (document ${seed})`, () => {
+    it(`is what is worked out from the features selected (document ${seed})`, {
+      timeout: testTimeout(120_000),
+    }, () => {
       const random = randomOf(seed);
       const instance = instanceOf();
       const { draw } = instance;
@@ -204,7 +207,7 @@ describe('the reading of a selection of many features', () => {
         each();
         expectReading(instance);
       }
-    }, 120_000);
+    });
   }
 
   it('gives the box of the only feature that has an area as its own', () => {
@@ -346,7 +349,9 @@ describe('the pointer over a selection of many features', () => {
     expect(pointerWork(instance)).toBe(0);
   });
 
-  it('makes as many objects with a layer of 1,000 and of 10,000 features selected', () => {
+  it('makes as many objects with a layer of 1,000 and of 10,000 features selected', {
+    timeout: testTimeout(120_000),
+  }, () => {
     expectNotProportional(
       (size) => {
         const instance = instanceOf();
@@ -357,7 +362,7 @@ describe('the pointer over a selection of many features', () => {
       'the objects made',
       { zero: true },
     );
-  }, 120_000);
+  });
 
   it('drags a resize handle of the frame of all of them, and all of them are scaled', async () => {
     const instance = instanceOf();

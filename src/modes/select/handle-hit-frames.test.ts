@@ -25,7 +25,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Feature } from '../../index.js';
 import { DEFAULT_SELECTION_CONFIG } from '../../shared/config/selection.js';
 import { applyMarginToBoundingBox } from '../../shared/math/index.js';
-import { createCountedInstance, createSyntheticDrag } from '../../test-utils.js';
+import { createCountedInstance, createSyntheticDrag, testTimeout } from '../../test-utils.js';
 import { computeRotateHandle, SelectionHandlesRenderer } from '../../view/ui/handles.js';
 import {
   type BoundingBoxCoords,
@@ -335,7 +335,9 @@ describe('the resize handles of a box a sketch turns', () => {
     });
   }
 
-  it('are neither drawn nor hit for many features, until the write is done', async () => {
+  it('are neither drawn nor hit for many features, until the write is done', {
+    timeout: testTimeout(60_000),
+  }, async () => {
     const { instance } = selectedScene(squares(1_025));
     const { engine, draw } = instance;
     expect(engine.customLayer.getManySelection()).not.toBeNull();
@@ -360,7 +362,7 @@ describe('the resize handles of a box a sketch turns', () => {
     expect(resizeHandlesDrawn(instance)).toBe(true);
     const corner = resizeHandlesOf(instance, after)[1];
     expect(pressAt(instance, corner, screenOf(instance, after.center))).toBe('resize');
-  }, 60_000);
+  });
 });
 
 describe('a click on a vertex handle of a feature a sketch turns', () => {

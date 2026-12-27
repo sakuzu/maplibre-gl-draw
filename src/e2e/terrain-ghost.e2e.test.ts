@@ -19,7 +19,7 @@
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DrawDocument } from '../index.js';
-import { browserTimeout } from '../test-utils.js';
+import { testTimeout } from '../test-utils.js';
 import { type Bundle, bundlePage, type E2EWindow, launchBrowser, openMapPage } from './harness.js';
 import {
   GHOST_CAMERA,
@@ -73,7 +73,7 @@ beforeAll(async () => {
     );
     await w.e2e.terrain.addTestTerrain(w.map, exaggeration);
   }, TERRAIN_EXAGGERATION);
-}, browserTimeout(90_000));
+}, testTimeout(90_000));
 
 afterAll(async () => {
   await browser?.close();
@@ -177,7 +177,7 @@ describe('the points behind the peak on a frame the drape paints', () => {
     rows = await drawScene(true);
     features = await drawScene(false);
     places = await placesOf();
-  }, browserTimeout(120_000));
+  }, testTimeout(120_000));
 
   it('are drawn on a frame the drape paints, both ways', () => {
     expect(rows.drapeUsed).toBe(true);

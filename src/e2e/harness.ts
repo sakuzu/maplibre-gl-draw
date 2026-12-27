@@ -22,7 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { type Browser, chromium, type Page } from 'playwright-core';
 import { build } from 'vite';
 import type { Draw, Feature, Mode } from '../index.js';
-import { browserTimeout } from '../test-utils.js';
+import { testTimeout } from '../test-utils.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const maplibreDist = join(
@@ -144,7 +144,7 @@ export async function openMapPage(
     viewport: { width: 720, height: 560 },
     deviceScaleFactor: options.deviceScaleFactor ?? 1,
   });
-  page.setDefaultTimeout(browserTimeout(30_000));
+  page.setDefaultTimeout(testTimeout(30_000));
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(String(error)));
   await page.route(`${ORIGIN}/**`, (route) => {
@@ -192,7 +192,7 @@ export async function openMapPage(
       w.map = map;
       w.draw = createDraw(map);
     },
-    { cam: camera, loadTimeout: browserTimeout(15_000) },
+    { cam: camera, loadTimeout: testTimeout(15_000) },
   );
   await settle(page);
   return page;

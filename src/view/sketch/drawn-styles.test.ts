@@ -17,18 +17,19 @@
  *   with the same look in a new object tells nothing of the looks
  */
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Draw, FeatureStyle, SketchEdit } from '../../index.js';
 import { mergedRecord } from '../../shared/utils/feature-patch.js';
 import type { DrawnRows, InPlaceRowWrite } from '../../store/built-in/drawn-rows.js';
 import { drawnRowsOf, ROW_WRITE_STYLE } from '../../store/built-in/drawn-rows.js';
-import { createCountedInstance, gridPoints } from '../../test-utils.js';
+import { createCountedInstance, gridPoints, testTimeout } from '../../test-utils.js';
 
 type Instance = ReturnType<typeof createCountedInstance>;
 
 const instances: Instance[] = [];
 
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const instance of instances.splice(0)) instance.draw.destroy();
 });
 
@@ -414,6 +415,7 @@ describe('the work of a look put over one row of many', () => {
     // Drawn until no work is left, so that the frame counts only what the write changed
     for (let frame = 0; frame < 30 && instance.draw.hasPendingWork(); frame++)
       instance.map.render();
+    expect(instance.draw.hasPendingWork(), 'work left before the write').toBe(false);
     const before = { ...renderer.stats };
     write();
     instance.map.render();
@@ -451,7 +453,11 @@ describe('the work of a look put over one row of many', () => {
     to: [0, 0] as [number, number],
   });
 
-  it('rewrites that row alone, and nothing of the looks when the look is the same', () => {
+  it('rewrites that row alone, and nothing of the looks when the look is the same', {
+    timeout: testTimeout(60_000),
+  }, () => {
+    // The clock stopped: the frames that draw the rows first do not depend on the machine
+    vi.spyOn(performance, 'now').mockReturnValue(0);
     const small = told(1_000);
     const large = told(100_000);
     for (const work of [small, large]) {
@@ -464,7 +470,7 @@ describe('the work of a look put over one row of many', () => {
     expect(large.drawnAgain).toEqual(small.drawnAgain);
     // Added again, the sketch writes the shape of its row again (not its look): that row alone
     expect(large.drawnAgain).toEqual({ rows: 1, chunks: 0 });
-  }, 60_000);
+  });
 });
 
 describe('the number of a look put over a row whose number of the document is given again', () => {

@@ -14,7 +14,7 @@ import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DatasetOptions, DatasetRow, DrawOptions, PointPictureSource } from '../index.js';
 import type { Table } from '../table/index.js';
-import { browserTimeout } from '../test-utils.js';
+import { testTimeout } from '../test-utils.js';
 import {
   type Bundle,
   bundlePage,
@@ -200,7 +200,7 @@ let bundle: Bundle;
 
 beforeAll(async () => {
   [browser, bundle] = await Promise.all([launchBrowser(), bundlePage()]);
-}, browserTimeout(60_000));
+}, testTimeout(60_000));
 
 afterAll(async () => {
   await browser?.close();
@@ -380,7 +380,7 @@ describe('the order of the rows of a dataset', () => {
   ] as const)(
     'draws the last of %s, a line and an area on top, in every order of the three',
     {
-      timeout: browserTimeout(120_000),
+      timeout: testTimeout(120_000),
     },
     async (_name, pictured) => {
       const page = await openPage(FLAT);
@@ -490,7 +490,7 @@ describe('the order of the rows of a dataset', () => {
     const { name, terrain } = surface;
 
     it(`draws 400 mixed rows as the same rows drawn one at a time: ${name}`, {
-      timeout: browserTimeout(300_000),
+      timeout: testTimeout(300_000),
     }, async () => {
       const { page, rows } = await openSurface(surface);
       const look = lookOf(rows, 0.7);
@@ -522,7 +522,7 @@ describe('the order of the rows of a dataset', () => {
     });
 
     it(`draws the pictures of every other point as the same rows drawn one at a time: ${name}`, {
-      timeout: browserTimeout(300_000),
+      timeout: testTimeout(300_000),
     }, async () => {
       const { page, rows } = await openSurface(surface);
       const look: Partial<PageOptions> = { ...lookOf(rows, 0.7), pictured: 'half', alpha: 0.7 };
@@ -543,7 +543,7 @@ describe('the order of the rows of a dataset', () => {
   }
 
   it('keeps the order around dashed lines that are drawn at once', {
-    timeout: browserTimeout(300_000),
+    timeout: testTimeout(300_000),
   }, async () => {
     // The dashed lines are drawn at once on the globe
     const { page, rows: solid } = await openSurface({
@@ -566,7 +566,7 @@ describe('the order of the rows of a dataset', () => {
   });
 
   it('draws in the order with `cacheGeometry: false`', {
-    timeout: browserTimeout(300_000),
+    timeout: testTimeout(300_000),
   }, async () => {
     const page = await openPage(FLAT, { rendering: { cacheGeometry: false } });
     const rows = mixedRows(placeOf(FLAT));
@@ -580,7 +580,7 @@ describe('the order of the rows of a dataset', () => {
   });
 
   it('covers the pictures with the areas of a dataset and of a layer above', {
-    timeout: browserTimeout(120_000),
+    timeout: testTimeout(120_000),
   }, async () => {
     const page = await openPage(FLAT);
     const at = placeOf(FLAT);
@@ -608,7 +608,7 @@ describe('the order of the rows of a dataset', () => {
   });
 
   it('shows the picture of a selected point over its highlight', {
-    timeout: browserTimeout(120_000),
+    timeout: testTimeout(120_000),
   }, async () => {
     const page = await openPage(FLAT);
     const at = placeOf(FLAT);
@@ -638,7 +638,7 @@ describe('the order of the rows of a dataset', () => {
   });
 
   it('draws no picture of a point thinned out, and its circle over the highlight', {
-    timeout: browserTimeout(120_000),
+    timeout: testTimeout(120_000),
   }, async () => {
     const page = await openPage(FLAT);
     const at = placeOf(FLAT);
@@ -677,7 +677,7 @@ describe('the order of the rows of a dataset', () => {
   });
 
   it('draws the pictures on a frame the drape paints, as faint behind the terrain as the points', {
-    timeout: browserTimeout(300_000),
+    timeout: testTimeout(300_000),
   }, async () => {
     // From a low place south of the peak, whose north side is out of sight
     const camera: Camera = { center: [138.728, 35.33], zoom: 12.6, pitch: 70, bearing: 10 };
@@ -748,7 +748,7 @@ describe('the order of the rows of a dataset', () => {
   ] as const)(
     'gives a click to %s that is seen',
     {
-      timeout: browserTimeout(180_000),
+      timeout: testTimeout(180_000),
     },
     async (_name, pictured) => {
       const page = await openPage(FLAT);
@@ -810,7 +810,7 @@ describe('the order of the rows of a dataset', () => {
   );
 
   it('draws the points of the new zoom band on the very frame that enters it', {
-    timeout: browserTimeout(180_000),
+    timeout: testTimeout(180_000),
   }, async () => {
     const page = await openPage(FLAT);
     const at = placeOf(FLAT);

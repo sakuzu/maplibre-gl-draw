@@ -23,6 +23,7 @@ import {
   createCountedInstance,
   createSyntheticDrag,
   gridPoints,
+  testTimeout,
   WORK_SCENES,
 } from '../../test-utils.js';
 import type { HeldTarget } from '../sketch/sketches.js';
@@ -167,7 +168,9 @@ async function regrab(size: number): Promise<Regrab> {
 }
 
 describe(`${WORK_SCENES.releasePart}: a drag started again while the write of the one before arrives (5.4)`, () => {
-  it('tells at its first move the rows written so far, and reads in each part the rows written', async () => {
+  it('tells at its first move the rows written so far, and reads in each part the rows written', {
+    timeout: testTimeout(120_000),
+  }, async () => {
     const small = await regrab(4_000);
     const large = await regrab(16_000);
     for (const [name, at] of [
@@ -196,5 +199,5 @@ describe(`${WORK_SCENES.releasePart}: a drag started again while the write of th
       2,
     );
     expect(large.locksAlone / Math.max(small.locksAlone, 1), 'locks read alone').toBeLessThan(2);
-  }, 120_000);
+  });
 });

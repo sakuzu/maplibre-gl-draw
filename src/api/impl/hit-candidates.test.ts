@@ -29,6 +29,7 @@ import {
   expectNotProportional,
   rowWrites,
   storeWorkDuring,
+  testTimeout,
   WORK_SCENES,
   workDuring,
 } from '../../test-utils.js';
@@ -391,7 +392,7 @@ function fillAtRandom(next: () => number): Array<[number, number]> {
 
 describe('the hit test on documents made at random', () => {
   it('finds the frontmost hit, and every hit, as the walk over every feature shown finds them', {
-    timeout: 60_000,
+    timeout: testTimeout(60_000),
   }, () => {
     let found = 0;
     let companionsHit = 0;

@@ -15,7 +15,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DRAW_PROPERTY_PREFIX } from '../../shared/properties.js';
 import type { RowGroup } from '../../store/built-in/drawn-rows.js';
 import { drawnRowsOf } from '../../store/built-in/drawn-rows.js';
-import { createCountedInstance, createSyntheticDrag, gridPoints } from '../../test-utils.js';
+import {
+  createCountedInstance,
+  createSyntheticDrag,
+  gridPoints,
+  testTimeout,
+} from '../../test-utils.js';
 import { ROW_STATE_MOTION_MASK, ROW_STATE_MOTION_SHIFT } from '../renderers/row-state.js';
 import type { RowsChunkData } from '../renderers/rows/rows-format.js';
 import { type RowsChunk, RowsRenderer } from '../renderers/rows/rows-renderer.js';
@@ -150,7 +155,9 @@ const D1: [number, number] = [0.1, 0];
 const D2: [number, number] = [0, 0.1];
 
 describe('a drag of a layer selected started again while the write of the one before arrives', () => {
-  it('holds set 2, and draws no row of the first write where it started or moved once', async () => {
+  it('holds set 2, and draws no row of the first write where it started or moved once', {
+    timeout: testTimeout(60_000),
+  }, async () => {
     const mirrors = watchCoords();
     const instance = createCountedInstance();
     instances.push(instance);
@@ -239,5 +246,5 @@ describe('a drag of a layer selected started again while the write of the one be
       );
     }
     expect(seen.length).toBeGreaterThan(0);
-  }, 60_000);
+  });
 });

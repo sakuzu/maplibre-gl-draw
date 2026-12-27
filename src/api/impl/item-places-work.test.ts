@@ -17,6 +17,7 @@ import {
   expectNotProportional,
   gridPoints,
   storeWorkDuring,
+  testTimeout,
   WORK_SIZES,
 } from '../../test-utils.js';
 import type { DrawDocument, Feature, Group } from '../model.js';
@@ -108,9 +109,11 @@ describe('groups made of two features each', () => {
   });
 
   // The 5,000 groups take several seconds: the time is not what is measured
-  it('with groups.createMany read as many rows per group', () => {
+  it('with groups.createMany read as many rows per group', {
+    timeout: testTimeout(120_000),
+  }, () => {
     expectNotProportional(createMany, 'the rows read per group');
-  }, 120_000);
+  });
 
   const createOneByOne = measured((size) => {
     const groups = groupsAt(size);
@@ -126,9 +129,11 @@ describe('groups made of two features each', () => {
     return read / groups;
   });
 
-  it('with groups.create one by one read as many rows per group', () => {
+  it('with groups.create one by one read as many rows per group', {
+    timeout: testTimeout(120_000),
+  }, () => {
     expectNotProportional(createOneByOne, 'the rows read per group');
-  }, 120_000);
+  });
 });
 
 describe('an operation on the items of a layer', () => {

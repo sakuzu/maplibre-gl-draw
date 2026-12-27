@@ -15,7 +15,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RowGroup } from '../../store/built-in/drawn-rows.js';
 import { drawnRowsOf } from '../../store/built-in/drawn-rows.js';
-import { createCountedInstance, createSyntheticDrag, gridPoints } from '../../test-utils.js';
+import {
+  createCountedInstance,
+  createSyntheticDrag,
+  gridPoints,
+  testTimeout,
+} from '../../test-utils.js';
 import { TableRowState } from '../layer/table-row-state.js';
 import { BulkFramesRenderer } from './bulk-frames.js';
 
@@ -79,7 +84,9 @@ function expectBox(box: Box | null, want: Box): void {
 }
 
 describe('the whole box of a layer selected during the write after the release of its drag', () => {
-  it('keeps the frames of the groups swapped in, answers from the box moved, and is read again once the sketch goes', async () => {
+  it('keeps the frames of the groups swapped in, answers from the box moved, and is read again once the sketch goes', {
+    timeout: testTimeout(120_000),
+  }, async () => {
     const instance = createCountedInstance();
     instances.push(instance);
     const { draw, engine } = instance;
@@ -152,5 +159,5 @@ describe('the whole box of a layer selected during the write after the release o
     expect(engine.sketches.list().length).toBe(0);
     expect(renderer.selection.readings).toBe(readings + 1);
     expectBox(wholeBox(instance), moved);
-  }, 120_000);
+  });
 });

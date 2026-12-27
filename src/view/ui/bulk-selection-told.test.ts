@@ -10,7 +10,12 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createCountedInstance, createSyntheticDrag, gridPoints } from '../../test-utils.js';
+import {
+  createCountedInstance,
+  createSyntheticDrag,
+  gridPoints,
+  testTimeout,
+} from '../../test-utils.js';
 import { BulkFramesRenderer } from './bulk-frames.js';
 import { SelectedRows } from './bulk-selection.js';
 
@@ -130,7 +135,9 @@ describe('the rows told written the reading of a selection follows', () => {
     expectDrawnBox(instance, ids, 'more rows told than kept');
   });
 
-  it('reads the selection again when a row group swapped in holds more rows than it keeps', async () => {
+  it('reads the selection again when a row group swapped in holds more rows than it keeps', {
+    timeout: testTimeout(120_000),
+  }, async () => {
     const SIZE = 20_000;
     // More than the rows of a part tell, fewer than those of a group
     const KEPT = 1_000;
@@ -167,7 +174,7 @@ describe('the rows told written the reading of a selection follows', () => {
     expect(parts).toBeGreaterThan(5);
     // Read again at the groups swapped in, not followed row by row
     expect(renderer.selection.readings - readings, 'readings in the parts').toBeGreaterThan(5);
-  }, 120_000);
+  });
 
   it('keeps a row read without a box as read: a write of it reads nothing again', async () => {
     const zero = {

@@ -16,7 +16,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { Layer } from '../../api/model.js';
-import { countsOf, expectNotProportional, workDuring } from '../../test-utils.js';
+import { countsOf, expectNotProportional, testTimeout, workDuring } from '../../test-utils.js';
 import { createStore } from './create-store.js';
 import type { FeatureRowField, GeometryColumn, NewRows, Store } from './types.js';
 
@@ -139,7 +139,9 @@ describe('the rows a clear takes out, when an operation left open is ended by a 
     expect(refOf(store, 'a')).toBe(a);
   });
 
-  it('does work that is not that of the rows of the one operation times those of the other', () => {
+  it('does work that is not that of the rows of the one operation times those of the other', {
+    timeout: testTimeout(60_000),
+  }, () => {
     // 10,000 and 100,000 rows, written back by the later operation in parts of 1,000 rows: the
     // work per row compared (times 1,000, so that it is counted in whole numbers)
     const perRow = (size: number): number => {
@@ -166,5 +168,5 @@ describe('the rows a clear takes out, when an operation left open is ended by a 
       return Math.round((1_000 * total) / count);
     };
     expectNotProportional(perRow, 'the work per row of ending an operation left open');
-  }, 60_000);
+  });
 });

@@ -14,7 +14,7 @@
 
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { browserTimeout } from '../test-utils.js';
+import { testTimeout } from '../test-utils.js';
 import { type Bundle, bundlePage, launchBrowser, openMapPage, settle } from './harness.js';
 
 /** A position in `[lng, lat]` */
@@ -51,7 +51,7 @@ let bundle: Bundle;
 
 beforeAll(async () => {
   [browser, bundle] = await Promise.all([launchBrowser(), bundlePage()]);
-}, browserTimeout(90_000));
+}, testTimeout(90_000));
 
 afterAll(async () => {
   await browser?.close();
@@ -208,18 +208,18 @@ describe('the box of a selection on a slope of the terrain', () => {
       { bounds: [...BOX], area: AREA, width: WIDTH },
     );
     await settle(page);
-  }, browserTimeout(90_000));
+  }, testTimeout(90_000));
 
   afterAll(async () => {
     await page?.close();
   });
 
-  it('is as thick as on level ground at rest', { timeout: browserTimeout(60_000) }, async () => {
+  it('is as thick as on level ground at rest', { timeout: testTimeout(60_000) }, async () => {
     expectThickness(await thicknesses(page, [0, 0]));
   });
 
   it('is as thick while a sketch moves the features', {
-    timeout: browserTimeout(60_000),
+    timeout: testTimeout(60_000),
   }, async () => {
     await page.evaluate((by) => {
       const { draw, e2e } = window as unknown as TestWindow;

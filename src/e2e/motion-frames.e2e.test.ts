@@ -40,7 +40,7 @@ import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DrawDocument, Feature, SketchInput, TransformOperation } from '../index.js';
 import { applyMarginToBoundingBox } from '../shared/math/transform.js';
-import { browserTimeout } from '../test-utils.js';
+import { testTimeout } from '../test-utils.js';
 import { type Picture, writePicture } from './compare-pictures.js';
 import {
   type Bundle,
@@ -175,7 +175,7 @@ async function openPage(camera: Camera, terrain = false, globe = false): Promise
 
 beforeAll(async () => {
   [browser, bundle] = await Promise.all([launchBrowser(), bundlePage()]);
-}, browserTimeout(90_000));
+}, testTimeout(90_000));
 
 afterAll(async () => {
   await browser?.close();
@@ -460,7 +460,7 @@ describe('the frames of the rows moved on the flat map', () => {
 
   beforeAll(async () => {
     page = await openPage({ center: MIDDLE, zoom: ZOOM });
-  }, browserTimeout(180_000));
+  }, testTimeout(180_000));
 
   afterAll(async () => {
     await page?.close();
@@ -491,7 +491,7 @@ describe('the frames of the rows moved on the flat map', () => {
 
   for (const [name, before, after] of stacks) {
     it(`are the boxes of the positions moved up to the last scaling, turned by the rest: ${name}`, {
-      timeout: browserTimeout(180_000),
+      timeout: testTimeout(180_000),
     }, async () => {
       const grid = gridFeatures();
       const scene = gridScene(grid, [...before, ...after]);
@@ -520,7 +520,7 @@ describe('the frames of the rows moved on the flat map', () => {
   }
 
   it('that the CPU moves have the extents of their positions as drawn, and are framed by them', {
-    timeout: browserTimeout(180_000),
+    timeout: testTimeout(180_000),
   }, async () => {
     const grid = gridFeatures(true);
     const scene = gridScene(grid, [SCALING]);
@@ -536,7 +536,7 @@ describe('the frames of the rows moved on the flat map', () => {
   });
 
   it('that the CPU moves, scaled, then turned, are framed by the corners of their boxes scaled', {
-    timeout: browserTimeout(180_000),
+    timeout: testTimeout(180_000),
   }, async () => {
     const grid = gridFeatures(true);
     const turn = turnAbout(scaledMiddle());
@@ -560,7 +560,7 @@ describe('the frames of the rows moved on the flat map', () => {
   });
 
   it('that a sketch without a set turns are the level boxes of their shapes as drawn', {
-    timeout: browserTimeout(180_000),
+    timeout: testTimeout(180_000),
   }, async () => {
     const grid = gridFeatures();
     const turn = turnAbout(MIDDLE);
@@ -582,7 +582,7 @@ describe('the frames of the rows moved on the flat map', () => {
   });
 
   it('lie where the row is in each frame while a row written lands with the chunks cut again', {
-    timeout: browserTimeout(180_000),
+    timeout: testTimeout(180_000),
   }, async () => {
     // The layer is cut again into two chunks (an image between them is drawn one at a time), built
     // a frame apart. A row written between them is written into the first and waits with its set for
@@ -701,7 +701,7 @@ describe('the frames of the rows moved on the flat map', () => {
   });
 
   it('of a polygon as large as a continent made ten times narrower lie where the write puts them', {
-    timeout: browserTimeout(180_000),
+    timeout: testTimeout(180_000),
   }, async () => {
     const zoom = 2;
     // An ellipse of 150 by 32 degrees with bays, of 600 positions
@@ -874,7 +874,7 @@ for (const name of ['terrain', 'drape', 'globe'] as const) {
 
     beforeAll(async () => {
       page = await openPage(surface.camera, surface.terrain, name === 'globe');
-    }, browserTimeout(180_000));
+    }, testTimeout(180_000));
 
     afterAll(async () => {
       await page?.close();
@@ -907,7 +907,7 @@ for (const name of ['terrain', 'drape', 'globe'] as const) {
 
     for (const [label, operation] of surfaceOperations(surface)) {
       it(`lie where the write puts them: ${label}`, {
-        timeout: browserTimeout(180_000),
+        timeout: testTimeout(180_000),
       }, async () => {
         const extents = await compare(`${name}-${label}`, operation);
         // On the drape the areas and the lines are painted on the ground, in no chunk of rows
@@ -924,7 +924,7 @@ for (const name of ['terrain', 'drape', 'globe'] as const) {
 
     if (surface.draped) {
       it('lie where the write puts them while the chunk of the points of the drape is let go', {
-        timeout: browserTimeout(180_000),
+        timeout: testTimeout(180_000),
       }, async () => {
         // The chunk of the points finds no room in the share of the parts that give way, where the
         // pictures of the drape do
@@ -1028,7 +1028,7 @@ describe('the extents of the aggregates of the rows moved', () => {
 
   beforeAll(async () => {
     page = await openPage({ center: MIDDLE, zoom: ZOOM });
-  }, browserTimeout(180_000));
+  }, testTimeout(180_000));
 
   afterAll(async () => {
     await page?.close();
@@ -1167,7 +1167,7 @@ describe('the extents of the aggregates of the rows moved', () => {
     const about = { center: scaledMiddle(), zoom: ZOOM };
 
     it(`are the box of the shapes drawn, with the features of an area apart: ${label} selected`, {
-      timeout: browserTimeout(180_000),
+      timeout: testTimeout(180_000),
     }, async () => {
       // The points reach farther than the diamonds, to the south-west
       const areas = gridFeatures().slice(44);
@@ -1198,7 +1198,7 @@ describe('the extents of the aggregates of the rows moved', () => {
     });
 
     it(`hold the rows without extents, by the boxes held moved: ${label} selected`, {
-      timeout: browserTimeout(180_000),
+      timeout: testTimeout(180_000),
     }, async () => {
       const grid = gridFeatures();
       const out = unseen();
@@ -1223,7 +1223,7 @@ describe('the extents of the aggregates of the rows moved', () => {
     });
 
     it(`are the level box around the frames turned, or lean with their set: ${label} selected`, {
-      timeout: browserTimeout(180_000),
+      timeout: testTimeout(180_000),
     }, async () => {
       const grid = gridFeatures();
       const turn = turnAbout(scaledMiddle());
@@ -1258,7 +1258,7 @@ describe('the extents of the aggregates of the rows moved', () => {
     });
 
     it(`follow the parts of a write: ${label} selected`, {
-      timeout: browserTimeout(180_000),
+      timeout: testTimeout(180_000),
     }, async () => {
       const grid = gridFeatures();
       const features = [...grid, ...others];
@@ -1283,7 +1283,7 @@ describe('the extents of the aggregates of the rows moved', () => {
   }
 
   it('hold the moved part of a selection of a few and of sets, the box of the others apart', {
-    timeout: browserTimeout(180_000),
+    timeout: testTimeout(180_000),
   }, async () => {
     const grid = gridFeatures();
     // Enough features for an extension to move them with a set of motion
@@ -1317,7 +1317,7 @@ describe('the extents of the aggregates of the rows moved', () => {
   });
 
   it('of a set without frames are the box of its shapes, alone in its row group or not', {
-    timeout: browserTimeout(180_000),
+    timeout: testTimeout(180_000),
   }, async () => {
     const grid = gridFeatures();
     const scene = {
@@ -1342,7 +1342,7 @@ describe('the extents of the aggregates of the rows moved', () => {
   });
 
   it('of sets lean with the one set of motion their rows are in, and are level else', {
-    timeout: browserTimeout(180_000),
+    timeout: testTimeout(180_000),
   }, async () => {
     const grid = gridFeatures();
     const turn = turnAbout(MIDDLE);
@@ -1373,7 +1373,7 @@ describe('the extents of the aggregates of the rows moved', () => {
   });
 
   it('hold the rows moved by a sketch without a set where they are drawn', {
-    timeout: browserTimeout(180_000),
+    timeout: testTimeout(180_000),
   }, async () => {
     const grid = gridFeatures();
     const turn = turnAbout(MIDDLE);
@@ -1399,7 +1399,7 @@ describe('the extents of the aggregates of the rows moved', () => {
     ['many', 1_100],
   ] as const) {
     it(`are one box over the antimeridian, seen on two copies of the world: ${label} selected`, {
-      timeout: browserTimeout(180_000),
+      timeout: testTimeout(180_000),
     }, async () => {
       const zoom = 5;
       const areas = [179, -179].map((x, i) =>
@@ -1442,7 +1442,7 @@ describe('the extents of the aggregates of the rows moved', () => {
     });
 
     it(`are the box written of a selection over the world carried to a pole: ${label} selected`, {
-      timeout: browserTimeout(180_000),
+      timeout: testTimeout(180_000),
     }, async () => {
       const zoom = 1;
       const spread = Array.from({ length: 70 }, (_, i) =>
@@ -1657,14 +1657,14 @@ describe('the extents of the aggregates of the rows moved', () => {
   ];
   for (const [name, parts, operation, zoom] of ALONE) {
     it(`of one area alone are the box written: ${name}`, {
-      timeout: browserTimeout(180_000),
+      timeout: testTimeout(180_000),
     }, async () => {
       await expectWritten([areaOf('alone', parts)], operation, zoom);
     });
   }
 
   it('of an area held past the antimeridian keep its longitudes', {
-    timeout: browserTimeout(180_000),
+    timeout: testTimeout(180_000),
   }, async () => {
     await expectWritten(
       [areaOf('past', [squareRing([180, 10.5], 0.5, 1)])],
@@ -1714,7 +1714,7 @@ describe('the extents of the aggregates of the rows moved', () => {
     ],
   ] as const) {
     it(`of shapes wider than half of the world are the box of the shapes drawn: ${name}`, {
-      timeout: browserTimeout(180_000),
+      timeout: testTimeout(180_000),
     }, async () => {
       const all = unionOf(features.map((f) => drawnBox(f, [operation]))) as Box;
       const zoom = fillingZoom(all);
@@ -1866,14 +1866,14 @@ describe('the extents of the aggregates of the rows moved', () => {
   ];
   for (const [name, features, operation, zoom] of MANY) {
     it(`of many features are the box written: ${name}`, {
-      timeout: browserTimeout(180_000),
+      timeout: testTimeout(180_000),
     }, async () => {
       await expectWritten(features, operation, zoom);
     });
   }
 
   it('of many features turned over a scaling are the box the scaling writes', {
-    timeout: browserTimeout(180_000),
+    timeout: testTimeout(180_000),
   }, async () => {
     const features = alongTheSides([10, 50], 3);
     const turn: TransformOperation = {
@@ -1896,7 +1896,7 @@ describe('the extents of the aggregates of the rows moved', () => {
   });
 
   it('of 200 countries scaled together are the boxes written', {
-    timeout: browserTimeout(300_000),
+    timeout: testTimeout(300_000),
   }, async () => {
     const random = randomOf(1);
     const areas = Array.from({ length: 200 }, (_, k) => {
@@ -1953,7 +1953,7 @@ describe('the extents of the aggregates of the rows moved', () => {
     ],
   ] as const) {
     it(`of many features with ${label} over half of the world are the boxes written`, {
-      timeout: browserTimeout(300_000),
+      timeout: testTimeout(300_000),
     }, async () => {
       const features = worldOf(seed, withIslands);
       for (const to of moves) await expectWritten(features, moveFrom([0, 0], [...to]));

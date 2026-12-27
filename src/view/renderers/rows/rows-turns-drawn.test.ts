@@ -28,7 +28,7 @@ import { type Browser, chromium, type Page } from 'playwright-core';
 import { build } from 'vite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { TransformOperation } from '../../../shared/types/model.js';
-import { browserTimeout } from '../../../test-utils.js';
+import { testTimeout } from '../../../test-utils.js';
 
 type LngLat = [number, number];
 type Kind = 'point' | 'line' | 'dash' | 'outline' | 'fill';
@@ -350,7 +350,7 @@ beforeAll(async () => {
       plain,
     });
   }
-}, browserTimeout(60_000));
+}, testTimeout(60_000));
 
 afterAll(async () => {
   await browser?.close();

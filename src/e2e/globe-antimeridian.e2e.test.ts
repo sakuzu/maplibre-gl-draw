@@ -10,7 +10,7 @@
 
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { browserTimeout } from '../test-utils.js';
+import { testTimeout } from '../test-utils.js';
 import {
   type Bundle,
   bundlePage,
@@ -51,7 +51,7 @@ let bundle: Bundle;
 
 beforeAll(async () => {
   [browser, bundle] = await Promise.all([launchBrowser(), bundlePage()]);
-}, browserTimeout(60_000));
+}, testTimeout(60_000));
 
 afterAll(async () => {
   await browser?.close();
@@ -107,7 +107,7 @@ async function drawnOf(
 describe('across the antimeridian of a globe', () => {
   for (const zoom of [10, 11.5]) {
     it(`draws a point, a line and an area where they are at zoom ${zoom}`, {
-      timeout: browserTimeout(90_000),
+      timeout: testTimeout(90_000),
     }, async () => {
       const page = await openMapPage(browser, bundle, { center: [179.99, 0], zoom });
       await page.evaluate(() => {

@@ -15,7 +15,7 @@ import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Feature } from '../index.js';
 import { coordinatesOf } from '../shared/utils/coordinates.js';
-import { browserTimeout } from '../test-utils.js';
+import { testTimeout } from '../test-utils.js';
 import {
   type Bundle,
   bundlePage,
@@ -106,7 +106,7 @@ beforeAll(async () => {
   let bundle: Bundle;
   [browser, bundle] = await Promise.all([launchBrowser(), bundlePage()]);
   page = await openMapPage(browser, bundle, FLAT);
-}, browserTimeout(60_000));
+}, testTimeout(60_000));
 
 afterAll(async () => {
   await browser?.close();

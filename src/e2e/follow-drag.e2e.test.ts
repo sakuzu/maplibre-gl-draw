@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 import type { Browser, Page } from 'playwright-core';
 import { build } from 'vite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { browserTimeout } from '../test-utils.js';
+import { testTimeout } from '../test-utils.js';
 import { click, type E2EWindow, launchBrowser, type PagePoint, settle } from './harness.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -26,7 +26,7 @@ const EXAMPLES = join(here, '../../examples');
 const ORIGIN = 'http://follow-drag.e2e.test';
 const VIEWPORT = { width: 1024, height: 720 } as const;
 /** Opening the page compiles the shaders on the software WebGL, which takes seconds */
-const TIMEOUT = browserTimeout(60_000);
+const TIMEOUT = testTimeout(60_000);
 const EMPTY_STYLE = {
   version: 8,
   sources: {},
@@ -68,7 +68,7 @@ beforeAll(async () => {
   if (!files.has('follow-drag/index.html')) {
     throw new Error(`The build has no follow-drag page: ${[...files.keys()].join(', ')}`);
   }
-}, browserTimeout(120_000));
+}, testTimeout(120_000));
 
 afterAll(async () => {
   await browser?.close();
@@ -90,7 +90,7 @@ async function open(): Promise<{ page: Page; close: () => Promise<void> }> {
     });
   });
   const page = await context.newPage();
-  page.setDefaultTimeout(browserTimeout(30_000));
+  page.setDefaultTimeout(testTimeout(30_000));
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(String(error)));
   await page.goto(`${ORIGIN}/follow-drag/index.html?style=${ORIGIN}/e2e/style.json`);
@@ -100,7 +100,7 @@ async function open(): Promise<{ page: Page; close: () => Promise<void> }> {
       return w.draw !== undefined && w.map?.isStyleLoaded() === true;
     },
     undefined,
-    { timeout: browserTimeout(30_000) },
+    { timeout: testTimeout(30_000) },
   );
   await settle(page);
   return {
@@ -209,7 +209,7 @@ async function still(page: Page): Promise<void> {
               requestAnimationFrame(next);
             }),
         ),
-      { timeout: browserTimeout(10_000) },
+      { timeout: testTimeout(10_000) },
     )
     .toBe(true);
 }

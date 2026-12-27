@@ -26,6 +26,7 @@ import {
   createSyntheticDrag,
   gridPoints,
   type StoreWork,
+  testTimeout,
 } from '../../test-utils.js';
 
 /** The number of points of the layer */
@@ -146,7 +147,7 @@ describe('the set of features a drag of a layer of 100,000 points names', () => 
       for (let i = 101; i <= 200; i++) drag.move([at[0] + i / 1000, at[1]]);
     });
     drag.end([at[0] + 0.3, at[1]]);
-  }, 120_000);
+  }, testTimeout(120_000));
 
   afterAll(() => {
     instance.draw.destroy();
@@ -183,7 +184,9 @@ describe('the set of features a drag of a layer of 100,000 points names', () => 
 });
 
 describe('the set of features a drag of 20,000 features selected by their IDs names', () => {
-  it('is made once when a feature is taken out of it, for its sketch and its events', () => {
+  it('is made once when a feature is taken out of it, for its sketch and its events', {
+    timeout: testTimeout(120_000),
+  }, () => {
     const size = 20_000;
     const instance = createCountedInstance();
     const { draw } = instance;
@@ -223,5 +226,5 @@ describe('the set of features a drag of 20,000 features selected by their IDs na
     } finally {
       draw.destroy();
     }
-  }, 120_000);
+  });
 });

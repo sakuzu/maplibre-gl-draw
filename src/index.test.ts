@@ -17,6 +17,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
+import { testTimeout } from './test-utils.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -565,7 +566,9 @@ describe('the emitted declarations', () => {
     program ??= createDeclarationProgram(files, entries);
   };
 
-  it('type-check on their own (nothing public refers to a stripped declaration)', () => {
+  it('type-check on their own (nothing public refers to a stripped declaration)', {
+    timeout: testTimeout(60_000),
+  }, () => {
     setup();
     const errors = program
       .getSourceFiles()
@@ -576,9 +579,11 @@ describe('the emitted declarations', () => {
         return `${file.slice(file.indexOf('__api_check__') + 14)}: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, ' ')}`;
       });
     expect(errors).toEqual([]);
-  }, 60_000);
+  });
 
-  it('export every named type that a layer 1 declaration refers to, from layer 1', () => {
+  it('export every named type that a layer 1 declaration refers to, from layer 1', {
+    timeout: testTimeout(60_000),
+  }, () => {
     setup();
     expect(
       findForgottenExports(
@@ -588,10 +593,12 @@ describe('the emitted declarations', () => {
         [main, geometry, table, store],
       ),
     ).toEqual([]);
-  }, 60_000);
+  });
 
-  it('export every named type that a layer 2 declaration refers to', () => {
+  it('export every named type that a layer 2 declaration refers to', {
+    timeout: testTimeout(60_000),
+  }, () => {
     setup();
     expect(findForgottenExports(program, files, entries, [webgl])).toEqual([]);
-  }, 60_000);
+  });
 });

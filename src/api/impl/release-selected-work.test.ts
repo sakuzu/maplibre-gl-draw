@@ -16,6 +16,7 @@ import {
   createSyntheticDrag,
   expectNotProportional,
   gridPoints,
+  testTimeout,
   WORK_SCENES,
   WORK_SIZES,
 } from '../../test-utils.js';
@@ -154,7 +155,9 @@ async function measure(size: number): Promise<PartWork> {
 }
 
 describe(`${WORK_SCENES.releasePart}: the layer kept selected`, () => {
-  it('writes as many rows in a part, in more parts for more features', async () => {
+  it('writes as many rows in a part, in more parts for more features', {
+    timeout: testTimeout(120_000),
+  }, async () => {
     const small = await releaseKeptSelected(WORK_SIZES.small);
     const large = await releaseKeptSelected(WORK_SIZES.large);
     expect(large.parts).toBeGreaterThan(small.parts);
@@ -162,18 +165,22 @@ describe(`${WORK_SCENES.releasePart}: the layer kept selected`, () => {
       (size) => (size === WORK_SIZES.small ? small : large).rowsWritten,
       'the rows written in a part',
     );
-  }, 120_000);
+  });
 
-  it('reads as many rows of the Store and makes as many objects in a part and the frame after it', async () => {
+  it('reads as many rows of the Store and makes as many objects in a part and the frame after it', {
+    timeout: testTimeout(120_000),
+  }, async () => {
     const small = await releaseKeptSelected(WORK_SIZES.small);
     const large = await releaseKeptSelected(WORK_SIZES.large);
     const of = (key: keyof PartWork) => (size: number) =>
       (size === WORK_SIZES.small ? small : large)[key];
     expectNotProportional(of('rowsTouched'), 'the rows read');
     expectNotProportional(of('objectsCreated'), 'the objects made');
-  }, 120_000);
+  });
 
-  it('makes the frames of the row groups a part wrote again, not those of every group selected', async () => {
+  it('makes the frames of the row groups a part wrote again, not those of every group selected', {
+    timeout: testTimeout(120_000),
+  }, async () => {
     // Selected by the frames of the rows (more than are framed one by one): the parts write about
     // 50 rows, in one or two groups, whatever the groups of the layer
     for (const size of [WORK_SIZES.large, 2 * WORK_SIZES.large]) {
@@ -183,5 +190,5 @@ describe(`${WORK_SCENES.releasePart}: the layer kept selected`, () => {
         2,
       );
     }
-  }, 120_000);
+  });
 });

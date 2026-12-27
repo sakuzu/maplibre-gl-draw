@@ -24,7 +24,7 @@ import { describe, expect, it } from 'vitest';
 import { createStore } from '../../store/built-in/create-store.js';
 import { compareKeys, createOrderKeyBetween } from '../../store/built-in/order-keys.js';
 import type { FeatureRowField, Store } from '../../store/built-in/types.js';
-import { createMapStub } from '../../test-utils.js';
+import { createMapStub, testTimeout } from '../../test-utils.js';
 import type { DocumentSubscribeOptions } from '../document.js';
 import type { Draw } from '../draw.js';
 import type { DrawEvents } from '../events.js';
@@ -713,7 +713,7 @@ describe('the lists of edits under several sets of subscribers', () => {
   const sets = [ALL, OWN, OWN_LISTENED, ALL_LISTENED];
 
   it('read as the Store and tell the same, the writings back included', {
-    timeout: 300_000,
+    timeout: testTimeout(300_000),
   }, async () => {
     let placesBack = 0;
     let overlaps = 0;
@@ -733,7 +733,7 @@ describe('the lists of edits under several sets of subscribers', () => {
   });
 
   it('read as with no subscriber at all, without a writing back', {
-    timeout: 300_000,
+    timeout: testTimeout(300_000),
   }, async () => {
     const wrong: string[] = [];
     for (let seed = 1; seed <= LISTS; seed++) {
@@ -744,7 +744,7 @@ describe('the lists of edits under several sets of subscribers', () => {
   });
 
   it('read as the Store and tell the same for features not kept made', {
-    timeout: 300_000,
+    timeout: testTimeout(300_000),
   }, async () => {
     let placesBack = 0;
     let groupsMoved = 0;

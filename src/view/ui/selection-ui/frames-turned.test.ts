@@ -30,7 +30,7 @@ import { selectedFeaturesAsDrawn, selectionFrameBoxes } from '../../../modes/sel
 import { DEFAULT_SELECTION_CONFIG } from '../../../shared/config/selection.js';
 import { applyMarginToBoundingBox } from '../../../shared/math/index.js';
 import type { TransformOperation } from '../../../shared/types/model.js';
-import { createCountedInstance, createSyntheticDrag } from '../../../test-utils.js';
+import { createCountedInstance, createSyntheticDrag, testTimeout } from '../../../test-utils.js';
 import { movedPositions } from '../../sketch/drawn-inverse.js';
 import { BulkFramesRenderer } from '../bulk-frames.js';
 import { FLOATS_PER_ROW } from '../bulk-frames-instances.js';
@@ -403,7 +403,9 @@ describe('the frames of features of several types turned', () => {
 
 describe('the frames of a few and of many features turned', () => {
   for (const count of [1_000, 2_000]) {
-    it(`are quads that lean with ${count.toLocaleString('en-US')} features selected`, async () => {
+    it(`are quads that lean with ${count.toLocaleString('en-US')} features selected`, {
+      timeout: testTimeout(60_000),
+    }, async () => {
       const instance = instanceOf();
       const { draw } = instance;
       const ids = idsOf(draw.features.createMany(squares(count) as never));
@@ -428,6 +430,6 @@ describe('the frames of a few and of many features turned', () => {
         }
       });
       await end();
-    }, 60_000);
+    });
   }
 });

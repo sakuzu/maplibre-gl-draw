@@ -19,7 +19,7 @@ import { type Browser, chromium, type Page } from 'playwright-core';
 import { build } from 'vite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { PointStyle } from '../../../shared/types/style.js';
-import { browserTimeout } from '../../../test-utils.js';
+import { testTimeout } from '../../../test-utils.js';
 import { GpuLedger } from '../../gpu-ledger.js';
 import { RowsDraft } from '../../layer/rows-draft.js';
 import type { RowsToDraw } from '../../layer/rows-to-draw.js';
@@ -510,12 +510,12 @@ describe('what the program draws of the pictures', () => {
       );
     }
     page = await browser.newPage();
-    page.setDefaultTimeout(browserTimeout(60_000));
+    page.setDefaultTimeout(testTimeout(60_000));
     await page.addScriptTag({ content: await bundle() });
     await page.evaluate(setUp, SIZE);
     // The software GL compiles the program at its first draw
     await shoot({ rows: [PICTURED], aspect: 1 });
-  }, browserTimeout(120_000));
+  }, testTimeout(120_000));
 
   afterAll(async () => {
     await browser?.close();

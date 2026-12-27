@@ -31,6 +31,7 @@ import {
   createDrawingMapStub,
   expectNotProportional,
   gridPoints,
+  testTimeout,
   workDuring,
 } from '../../test-utils.js';
 import type { Draw } from '../draw.js';
@@ -293,7 +294,9 @@ describe('the reads as a viewer sees them', () => {
       checkLayers(draw, ['l']);
     });
 
-    it(`hold over writes drawn at random (${store})`, async () => {
+    it(`hold over writes drawn at random (${store})`, {
+      timeout: testTimeout(60_000),
+    }, async () => {
       const { draw } = instanceOf(withReads);
       const layers = ['l1', 'l2'];
       for (const id of layers) draw.layers.create({ id, name: id });
@@ -344,10 +347,12 @@ describe('the reads as a viewer sees them', () => {
         if (step % 6 === 5) checkLayers(draw, layers);
       }
       checkLayers(draw, layers);
-    }, 60_000);
+    });
   }
 
-  it('are the same for the built-in Store and for a Store that reads the whole order', async () => {
+  it('are the same for the built-in Store and for a Store that reads the whole order', {
+    timeout: testTimeout(60_000),
+  }, async () => {
     const reads = [];
     for (const withReads of [true, false]) {
       const { draw } = instanceOf(withReads);
@@ -369,9 +374,9 @@ describe('the reads as a viewer sees them', () => {
     }
     expect(reads[0].items.length).toBeGreaterThan(100);
     expect(reads[0]).toEqual(reads[1]);
-  }, 60_000);
+  });
 
-  it('read a layer of 1,000 groups', () => {
+  it('read a layer of 1,000 groups', { timeout: testTimeout(60_000) }, () => {
     const { draw } = instanceOf(true);
     draw.layers.create({ id: 'l', name: 'l' });
     const ids = points(draw, 'l', 'f', 3_000);
@@ -404,9 +409,11 @@ describe('the reads as a viewer sees them', () => {
       'g905',
     ]);
     checkLayers(draw, ['l']);
-  }, 60_000);
+  });
 
-  it('read deep in a group that spans many sections of the order, with deleted features', async () => {
+  it('read deep in a group that spans many sections of the order, with deleted features', {
+    timeout: testTimeout(60_000),
+  }, async () => {
     const { draw } = instanceOf(true);
     draw.layers.create({ id: 'l', name: 'l' });
     const ids = points(draw, 'l', 'f', 12_000);
@@ -434,7 +441,7 @@ describe('the reads as a viewer sees them', () => {
       containerId: 'l',
       index: keptItems.indexOf('g'),
     });
-  }, 60_000);
+  });
 
   it('refuse a filter of another shape', () => {
     const { draw } = instanceOf(true);
@@ -504,7 +511,9 @@ describe('the work of the reads', () => {
     });
   }
 
-  it('writes the time to read every ID of a layer of 100,000 features to the output', () => {
+  it('writes the time to read every ID of a layer of 100,000 features to the output', {
+    timeout: testTimeout(120_000),
+  }, () => {
     const { draw } = instanceOf(true);
     draw.layers.create({ id: 'l', name: 'l' });
     const ids = points(draw, 'l', 'f', 100_000);
@@ -535,5 +544,5 @@ describe('the work of the reads', () => {
         `as a viewer sees them (90,000): ${kept.map((ms) => ms.toFixed(1)).join(' ms, then ')} ms; ` +
         `100 positions as a viewer sees them: ${positions.toFixed(1)} ms`,
     );
-  }, 120_000);
+  });
 });

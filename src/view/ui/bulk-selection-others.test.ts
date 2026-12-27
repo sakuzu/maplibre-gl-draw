@@ -23,6 +23,7 @@ import {
   createCountedInstance,
   createSyntheticDrag,
   gridPoints,
+  testTimeout,
   WORK_SCENES,
   workDuring,
 } from '../../test-utils.js';
@@ -188,7 +189,9 @@ describe(`${WORK_SCENES.receiveChange}: another person moves 20 features of a la
     return { drag, write };
   }
 
-  it('reads the selection in neither, and reads and makes as much at 20,000 and at 40,000 selected', () => {
+  it('reads the selection in neither, and reads and makes as much at 20,000 and at 40,000 selected', {
+    timeout: testTimeout(120_000),
+  }, () => {
     const small = othersMove(20_000);
     const large = othersMove(40_000);
     for (const [when, at20, at40] of [
@@ -207,7 +210,7 @@ describe(`${WORK_SCENES.receiveChange}: another person moves 20 features of a la
     // The rows of the features moved, once a move
     expect(small.drag.followed).toBeLessThanOrEqual(PICKED * MOVES);
     expect(small.drag.instancesPatched).toBeLessThanOrEqual(PICKED * MOVES);
-  }, 120_000);
+  });
 });
 
 /** What each part of a write in parts did, on average */
@@ -295,7 +298,9 @@ describe(`${WORK_SCENES.releasePart}: a translate of the API of the layer kept s
     return { translate, back };
   }
 
-  it('reads the selection in no part, and each part touches as many rows as it wrote', async () => {
+  it('reads the selection in no part, and each part touches as many rows as it wrote', {
+    timeout: testTimeout(120_000),
+  }, async () => {
     const small = await translatedAndBack(2_000);
     const large = await translatedAndBack(20_000);
     for (const what of ['translate', 'back'] as const) {
@@ -308,11 +313,13 @@ describe(`${WORK_SCENES.releasePart}: a translate of the API of the layer kept s
       expect(at20.rowsTouched / at2.rowsTouched, `${what}: rows touched`).toBeLessThan(2);
       expect(at20.instances / Math.max(at2.instances, 1), `${what}: instances`).toBeLessThan(2);
     }
-  }, 120_000);
+  });
 });
 
 describe(`${WORK_SCENES.dragFrame}: a drag started again while the write of the one before arrives (5.4)`, () => {
-  it('reads no row of the selection at the press, and the box is where the features are drawn', async () => {
+  it('reads no row of the selection at the press, and the box is where the features are drawn', {
+    timeout: testTimeout(120_000),
+  }, async () => {
     const { instance, ids, renderer } = selectedLayer(5_000);
     const { draw, engine } = instance;
     const document = engine.context.store;
@@ -361,5 +368,5 @@ describe(`${WORK_SCENES.dragFrame}: a drag started again while the write of the 
     await vi.advanceTimersByTimeAsync(1_000);
     settle(instance);
     expectDrawnBox(instance, ids, 'both written');
-  }, 120_000);
+  });
 });

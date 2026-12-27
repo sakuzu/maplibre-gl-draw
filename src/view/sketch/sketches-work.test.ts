@@ -15,7 +15,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { IdSet, SketchEdit } from '../../index.js';
-import { createCountedInstance, gridPoints } from '../../test-utils.js';
+import { createCountedInstance, gridPoints, testTimeout } from '../../test-utils.js';
 
 /** What was read and made */
 interface Work {
@@ -90,7 +90,9 @@ afterEach(() => {
 
 describe('a sketch added again with its operation alone changed', () => {
   for (const target of ['a set', 'layers'] as const) {
-    it(`does work that does not grow with the features of ${target}`, () => {
+    it(`does work that does not grow with the features of ${target}`, {
+      timeout: testTimeout(60_000),
+    }, () => {
       const small = workOfAdds(1_000, target);
       const large = workOfAdds(10_000, target);
       expect(large.again).toEqual(small.again);
@@ -102,6 +104,6 @@ describe('a sketch added again with its operation alone changed', () => {
         features: 0,
         sets: target === 'layers' ? 1 : 0,
       });
-    }, 60_000);
+    });
   }
 });

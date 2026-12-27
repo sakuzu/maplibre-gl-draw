@@ -13,7 +13,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SketchEdit } from '../../index.js';
 import { DRAW_PROPERTY_PREFIX } from '../../shared/properties.js';
-import { createCountedInstance, createSyntheticDrag, gridPoints } from '../../test-utils.js';
+import {
+  createCountedInstance,
+  createSyntheticDrag,
+  gridPoints,
+  testTimeout,
+} from '../../test-utils.js';
 import { EXTENSION_ROWS, EXTENSION_VERTICES } from './motion-sets.js';
 
 type Instance = ReturnType<typeof createCountedInstance>;
@@ -138,7 +143,9 @@ describe('a third drag of the select mode started while the writes of the two be
     vi.spyOn(performance, 'now').mockImplementation(() => clock);
   });
 
-  it('takes a free set of the extensions, and writes no row at its moves', async () => {
+  it('takes a free set of the extensions, and writes no row at its moves', {
+    timeout: testTimeout(60_000),
+  }, async () => {
     const SIZE = 3_000;
     const inputs = gridPoints(SIZE);
     const { instance } = scene(inputs);
@@ -192,5 +199,5 @@ describe('a third drag of the select mode started while the writes of the two be
     }
     expect(renderer.stats.rowsWrittenInPlace - before, 'the rows written by its moves').toBe(0);
     third.end([at[0], at[1] + 0.04]);
-  }, 60_000);
+  });
 });

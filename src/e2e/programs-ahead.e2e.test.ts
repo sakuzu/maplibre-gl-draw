@@ -15,7 +15,7 @@
 
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { browserTimeout } from '../test-utils.js';
+import { testTimeout } from '../test-utils.js';
 import { type Bundle, bundlePage, launchBrowser, openMapPage, pageOf } from './harness.js';
 
 interface TestWindow {
@@ -39,7 +39,7 @@ let bundle: Bundle;
 
 beforeAll(async () => {
   [browser, bundle] = await Promise.all([launchBrowser(), bundlePage()]);
-}, browserTimeout(90_000));
+}, testTimeout(90_000));
 
 afterAll(async () => {
   await browser?.close();
@@ -183,7 +183,7 @@ const move = (page: Page): Promise<void> =>
 
 describe('the programs of a selection that moves', () => {
   it('are linked and drawn with before it moves, and leave no mark', {
-    timeout: browserTimeout(120_000),
+    timeout: testTimeout(120_000),
   }, async () => {
     const [page, untold] = await Promise.all([pageOfTwo(true), pageOfTwo(false)]);
     try {
@@ -212,7 +212,7 @@ describe('the programs of a selection that moves', () => {
   });
 
   it('wait while a drag goes on, when it starts before they are built', {
-    timeout: browserTimeout(60_000),
+    timeout: testTimeout(60_000),
   }, async () => {
     const page = await pageOfTwo(true);
     try {
@@ -238,7 +238,7 @@ describe('the programs of a selection that moves', () => {
   });
 
   it('are not started for a selection that cannot be dragged', {
-    timeout: browserTimeout(60_000),
+    timeout: testTimeout(60_000),
   }, async () => {
     const page = await pageOfTwo(true);
     try {

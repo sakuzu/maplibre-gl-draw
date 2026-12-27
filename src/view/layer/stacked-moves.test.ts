@@ -16,7 +16,12 @@ import { DRAW_PROPERTY_PREFIX } from '../../shared/properties.js';
 import type { RowGroup } from '../../store/built-in/drawn-rows.js';
 import { drawnRowsOf } from '../../store/built-in/drawn-rows.js';
 import type { TransformOperation } from '../../store/types.js';
-import { createCountedInstance, createSyntheticDrag, gridPoints } from '../../test-utils.js';
+import {
+  createCountedInstance,
+  createSyntheticDrag,
+  gridPoints,
+  testTimeout,
+} from '../../test-utils.js';
 import { ROW_STATE_MOTION_MASK, ROW_STATE_MOTION_SHIFT } from '../renderers/row-state.js';
 import type { RowsChunkData } from '../renderers/rows/rows-format.js';
 import { type RowsChunk, RowsRenderer } from '../renderers/rows/rows-renderer.js';
@@ -195,7 +200,9 @@ const D1: [number, number] = [0.1, 0];
 const D2: [number, number] = [0, 0.1];
 
 describe('a drag of a layer selected started again while the write of the one before arrives (5.4)', () => {
-  it('holds set 2; no row jumps at the press nor when the write arrives; the GPU, the features drawn, the hits and the whole box agree', async () => {
+  it('holds set 2; no row jumps at the press nor when the write arrives; the GPU, the features drawn, the hits and the whole box agree', {
+    timeout: testTimeout(120_000),
+  }, async () => {
     const mirrors = watchCoords();
     const instance = createCountedInstance();
     instances.push(instance);
@@ -304,7 +311,7 @@ describe('a drag of a layer selected started again while the write of the one be
       );
     }
     second.end([grab[0] + by[0], grab[1] + by[1]]);
-  }, 120_000);
+  });
 });
 
 describe('a feature of a layer moved and let go of, grabbed and moved while the write arrives', () => {

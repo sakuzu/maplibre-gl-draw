@@ -20,6 +20,7 @@ import {
   createCountedInstance,
   createSyntheticDrag,
   gridPoints,
+  testTimeout,
   WORK_SCENES,
 } from '../../test-utils.js';
 import { BulkFramesRenderer } from './bulk-frames.js';
@@ -249,7 +250,9 @@ function expectLessThanTwice(small: number, large: number, what: string): void {
 }
 
 describe(`${WORK_SCENES.releasePart}: a drag started again while the write of the one before arrives (5.4)`, () => {
-  it('reads the selection in no part, and once when the first sketch goes; the box is drawn where the features are', async () => {
+  it('reads the selection in no part, and once when the first sketch goes; the box is drawn where the features are', {
+    timeout: testTimeout(120_000),
+  }, async () => {
     const small = await regrabbed(SMALL, true);
     expect(small.parts).toBeGreaterThan(2);
     expect(small.readings, 'the readings while the parts arrived').toBe(0);
@@ -258,15 +261,17 @@ describe(`${WORK_SCENES.releasePart}: a drag started again while the write of th
     expect(large.parts).toBeGreaterThan(small.parts);
     expect(large.readings, 'the readings while the parts arrived').toBe(0);
     expect(large.readingsAfter, 'the readings when the first sketch went').toBe(1);
-  }, 120_000);
+  });
 
-  it('looks up the places of as many rows in a part as the part wrote', async () => {
+  it('looks up the places of as many rows in a part as the part wrote', {
+    timeout: testTimeout(120_000),
+  }, async () => {
     const small = await regrabbed(SMALL, true);
     const large = await regrabbed(LARGE);
     expectLessThanTwice(small.rowsWritten, large.rowsWritten, 'the rows written in a part');
     expectLessThanTwice(small.placesRead, large.placesRead, 'the places looked up in a part');
     expect(large.placesRead).toBeLessThanOrEqual(2 * large.rowsWritten);
-  }, 120_000);
+  });
 });
 
 describe('the whole box of a layer selected while it is dragged and a sketch without a set moves', () => {

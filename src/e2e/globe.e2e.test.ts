@@ -23,7 +23,7 @@
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FeatureInput } from '../index.js';
-import { browserTimeout } from '../test-utils.js';
+import { testTimeout } from '../test-utils.js';
 import {
   type Bundle,
   bundlePage,
@@ -52,7 +52,7 @@ let bundle: Bundle;
 
 beforeAll(async () => {
   [browser, bundle] = await Promise.all([launchBrowser(), bundlePage()]);
-}, browserTimeout(60_000));
+}, testTimeout(60_000));
 
 afterAll(async () => {
   await browser?.close();
@@ -200,7 +200,7 @@ describe('the edges on the globe follow the paths maplibre draws', () => {
 
   beforeAll(async () => {
     page = await openGlobe(CAMERA);
-  }, browserTimeout(60_000));
+  }, testTimeout(60_000));
 
   afterAll(async () => {
     await page?.close();
@@ -643,7 +643,7 @@ describe('drawing across the antimeridian on the globe', () => {
     await page.evaluate(() =>
       (window as unknown as E2EWindow).draw.options.update({ snapping: { enabled: false } }),
     );
-  }, browserTimeout(60_000));
+  }, testTimeout(60_000));
 
   afterAll(async () => {
     await page?.close();

@@ -70,7 +70,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { generateCirclePolygon } from '../geometry/circle.js';
 import type { DrawDocument, Feature, Scaling, SketchInput, TransformOperation } from '../index.js';
 import { applyBuiltInTransform } from '../shared/math/enu-transform.js';
-import { browserTimeout } from '../test-utils.js';
+import { testTimeout } from '../test-utils.js';
 import { type Picture, writePicture } from './compare-pictures.js';
 import { type Bundle, bundlePage, type E2EWindow, launchBrowser, openMapPage } from './harness.js';
 import { rowsDraws, watchRowsDraws } from './rows-draws.js';
@@ -335,7 +335,7 @@ beforeAll(async () => {
     w.readMotionExtents = made.readMotionExtents;
     w.rowExtents = made.rowExtents;
   });
-}, browserTimeout(90_000));
+}, testTimeout(90_000));
 
 afterAll(async () => {
   await page?.close();
@@ -435,7 +435,7 @@ function rowsOff(
 describe('the extents of the rows moved by a set of motion on the flat map', () => {
   for (const [name, operation] of OPERATIONS) {
     it(`are within a pixel at zoom 18 of the boxes moved in float64: ${name}`, {
-      timeout: browserTimeout(120_000),
+      timeout: testTimeout(120_000),
     }, async () => {
       const extents = await moved(operation);
       expect(extents.passRuns.edge).toBeGreaterThan(0);
@@ -453,7 +453,7 @@ describe('the extents of the rows moved by a set of motion on the flat map', () 
   }
 
   it('are written over the whole depth range when it was narrowed, which is given back', {
-    timeout: browserTimeout(120_000),
+    timeout: testTimeout(120_000),
   }, async () => {
     // Each run of the pass finds the depth range narrowed, as maplibre narrows it for a layer
     // before the render of a custom layer, and the range it gives back is read
@@ -499,7 +499,7 @@ describe('the extents of the rows moved by a set of motion on the flat map', () 
   });
 
   it('are not written for the rows without a chunk, nor for those whose chunk was dropped', {
-    timeout: browserTimeout(120_000),
+    timeout: testTimeout(120_000),
   }, async () => {
     const operation = OPERATIONS[1]?.[1] as TransformOperation;
     const extents = await moved(operation);
@@ -827,7 +827,7 @@ async function framesOf(
 
 describe('the frames of the rows drawn around their extents', () => {
   it('lie within a pixel of the frames written, where the corners moved swing out', {
-    timeout: browserTimeout(180_000),
+    timeout: testTimeout(180_000),
   }, async () => {
     const operation: TransformOperation = { kind: 'scale', ...FRAME_SCALING };
     // The camera: between four diamonds of the middle of the grid, scaled
@@ -904,7 +904,7 @@ describe('the frames of the rows drawn around their extents', () => {
   });
 
   it('of a dashed row of the set the CPU moves are drawn around the positions of its chunk', {
-    timeout: browserTimeout(180_000),
+    timeout: testTimeout(180_000),
   }, async () => {
     const operation: TransformOperation = { kind: 'scale', ...FRAME_SCALING };
     const [center] = movedBy([diamondCenter(4.5, 4.5)], operation) as [number, number][];
@@ -1285,7 +1285,7 @@ async function pixelsAt(
 
 describe('the extents of the rows moved across the antimeridian', () => {
   it('of rows just west of it seen from just east of it are written about the copy of the rows', {
-    timeout: browserTimeout(180_000),
+    timeout: testTimeout(180_000),
   }, async () => {
     // The camera just east of the antimeridian (maplibre gives its longitude wrapped), the
     // diamonds just west of it, points west of it out of the view to the north and to the south,
@@ -1338,7 +1338,7 @@ describe('the extents of the rows moved across the antimeridian', () => {
   });
 
   it('of rows on both sides of it are those of the side of A, and none on the other', {
-    timeout: browserTimeout(180_000),
+    timeout: testTimeout(180_000),
   }, async () => {
     const { diamonds, scene, operation } = bothSides();
     const written = await framesOf(scene, 'written');
@@ -1378,7 +1378,7 @@ describe('the extents of the rows moved across the antimeridian', () => {
   });
 
   it('of rows just east of it seen from just east of it, with two copies in view, have their fills', {
-    timeout: browserTimeout(180_000),
+    timeout: testTimeout(180_000),
   }, async () => {
     // The scene of both sides: the copy west of the antimeridian is drawn first, about the center
     // of the camera moved a turn east. The motion of the rows is written again for the center of
@@ -1409,7 +1409,7 @@ describe('the extents of the rows moved across the antimeridian', () => {
   });
 
   it('of rows on both sides of it in one layer are written once, and the drawing finishes', {
-    timeout: browserTimeout(180_000),
+    timeout: testTimeout(180_000),
   }, async () => {
     // The chunk of the diamonds is drawn on both copies from the same instances. The rows east of
     // the antimeridian are not looked at: what they show under the sketch is not of the extents
@@ -1464,7 +1464,7 @@ describe('the extents of the rows moved across the antimeridian', () => {
   });
 
   it('of rows on both sides of it in one layer, built again about a new origin near A, are those of its side', {
-    timeout: browserTimeout(180_000),
+    timeout: testTimeout(180_000),
   }, async () => {
     // The camera just west of the antimeridian. At zoom 10 the chunk of the diamonds of both sides
     // keeps its first origin, the middle of its extent, about 0 degrees: the error it leaves is
@@ -1533,7 +1533,7 @@ describe('the extents of the rows moved across the antimeridian', () => {
   for (const west of [false, true]) {
     const camera = west ? 'west' : 'east';
     it(`of rows on both sides of it in one layer, seen from just ${camera} of it, are within a pixel on the side of A`, {
-      timeout: browserTimeout(180_000),
+      timeout: testTimeout(180_000),
     }, async () => {
       // A is on the copy of the camera: the box of the rows moved spans both sides of the
       // antimeridian, more than 180 degrees. The diamonds of the side of A have their extents, those
@@ -1580,7 +1580,7 @@ describe('the extents of the rows moved across the antimeridian', () => {
 
 describe('the extents of the rows of a chunk that holds rows far apart', () => {
   it('of rows packed a turn from their stored longitudes are where the write puts them', {
-    timeout: browserTimeout(180_000),
+    timeout: testTimeout(180_000),
   }, async () => {
     // Opened on the antimeridian at zoom 14, the chunk is built again about it. Zoomed in to 18 on
     // the diamonds, 1 degree east of it, it keeps that origin (a degree from it, a position is held
@@ -1640,7 +1640,7 @@ describe('the extents of the rows of a chunk that holds rows far apart', () => {
   });
 
   it('of a row in Tokyo in a layer with one in Hawaii frame it where it is drawn', {
-    timeout: browserTimeout(180_000),
+    timeout: testTimeout(180_000),
   }, async () => {
     const zoom = 10;
     const pixel = 360 / (512 * 2 ** zoom);

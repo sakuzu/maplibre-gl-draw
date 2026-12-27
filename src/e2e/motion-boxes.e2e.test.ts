@@ -35,7 +35,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DrawDocument, Feature, SketchInput, TransformOperation } from '../index.js';
 import { applyMarginToBoundingBox } from '../shared/math/transform.js';
 import type { BoundingBoxCoords } from '../shared/types/selection-box.js';
-import { browserTimeout } from '../test-utils.js';
+import { testTimeout } from '../test-utils.js';
 import { computeRotateHandle } from '../view/ui/handles.js';
 import { type Picture, writePicture } from './compare-pictures.js';
 import {
@@ -130,7 +130,7 @@ let bundle: Bundle;
 
 beforeAll(async () => {
   [browser, bundle] = await Promise.all([launchBrowser(), bundlePage()]);
-}, browserTimeout(90_000));
+}, testTimeout(90_000));
 
 afterAll(async () => {
   await browser?.close();
@@ -509,7 +509,7 @@ describe('the box, the frames and the handles of a selection moved on the flat m
 
   beforeAll(async () => {
     page = await openPage({ center: MIDDLE, zoom: ZOOM });
-  }, browserTimeout(180_000));
+  }, testTimeout(180_000));
 
   afterAll(async () => {
     await page?.close();
@@ -550,7 +550,7 @@ describe('the box, the frames and the handles of a selection moved on the flat m
       ['scaled', SCALED],
     ] as const) {
       it(`lie where the write puts them: ${name}, ${label} selected`, {
-        timeout: browserTimeout(180_000),
+        timeout: testTimeout(180_000),
       }, async () => {
         const moves = [{ target: ids, operation }];
         await compareWritten(`${label}-${name}`, { features, camera, ids, moves });
@@ -558,7 +558,7 @@ describe('the box, the frames and the handles of a selection moved on the flat m
     }
 
     it(`hold the features that stay with those that move: ${label} selected`, {
-      timeout: browserTimeout(180_000),
+      timeout: testTimeout(180_000),
     }, async () => {
       const target = idsOf(features.slice(0, 80));
       const move: TransformOperation = { kind: 'translate', from: at(0, 0), to: at(45, -60) };
@@ -567,7 +567,7 @@ describe('the box, the frames and the handles of a selection moved on the flat m
     });
 
     it(`follow the parts of a write: ${label} selected`, {
-      timeout: browserTimeout(180_000),
+      timeout: testTimeout(180_000),
     }, async () => {
       const moves = [{ target: ids, operation: SCALED }];
       for (const part of [idsOf(features.slice(0, 20)), idsOf(features.slice(20))]) {
@@ -577,7 +577,7 @@ describe('the box, the frames and the handles of a selection moved on the flat m
     });
 
     it(`are drawn in the frame the features are moved in: ${label} selected`, {
-      timeout: browserTimeout(180_000),
+      timeout: testTimeout(180_000),
     }, async () => {
       const moves = [{ target: ids, operation: SCALED }];
       await compareWritten(`${label}-first`, { features, camera, ids, moves, first: MOVED });
@@ -591,7 +591,7 @@ describe('the box, the frames and the handles of a selection moved on the flat m
       readonly [string, readonly TransformOperation[], readonly TransformOperation[]]
     >) {
       it(`lean as the features turn: ${name}, ${label} selected`, {
-        timeout: browserTimeout(180_000),
+        timeout: testTimeout(180_000),
       }, async () => {
         const moves = [...before, ...after].map((operation) => ({ target: ids, operation }));
         const shapes = features.map((f) => drawnPositions(f, before));
@@ -604,7 +604,7 @@ describe('the box, the frames and the handles of a selection moved on the flat m
   }
 
   it('are level boxes of the shapes as drawn for a sketch without a set of motion', {
-    timeout: browserTimeout(180_000),
+    timeout: testTimeout(180_000),
   }, async () => {
     const features = grid().slice(0, 40);
     const ids = idsOf(features);
@@ -615,7 +615,7 @@ describe('the box, the frames and the handles of a selection moved on the flat m
   });
 
   it('are those of one feature, its frame the box of all of it', {
-    timeout: browserTimeout(180_000),
+    timeout: testTimeout(180_000),
   }, async () => {
     const big = featureOf('big', 'grid', diamond(MIDDLE, 120 * PX), AREA, ZOOM);
     const camera: Camera = { center: MIDDLE, zoom: ZOOM };
@@ -624,7 +624,7 @@ describe('the box, the frames and the handles of a selection moved on the flat m
   });
 
   it('hold the features drawn one at a time, in the view and out of it', {
-    timeout: browserTimeout(180_000),
+    timeout: testTimeout(180_000),
   }, async () => {
     const note = (id: string, east: number, north: number): Feature => ({
       ...featureOf(id, 'notes', diamond(at(east, north), 8 * PX), {}, ZOOM),
@@ -659,7 +659,7 @@ describe('the box, the frames and the handles of a selection moved on the flat m
     ['many', crowd()],
   ] as const) {
     it(`are those of the same features at rest and moved, some of them hidden: ${label} selected`, {
-      timeout: browserTimeout(180_000),
+      timeout: testTimeout(180_000),
     }, async () => {
       // Hidden on this client, away from the others: a diamond east of them and one drawn one at a
       // time west of them. The box of a layer of many holds them, that of a few does not
@@ -699,7 +699,7 @@ describe('the box, the frames and the handles of a selection moved on the flat m
   }
 
   it('lean with the features drawn one at a time, scaled, then turned', {
-    timeout: browserTimeout(180_000),
+    timeout: testTimeout(180_000),
   }, async () => {
     const notes = [-190, 190].map(
       (east, i): Feature => ({
@@ -718,7 +718,7 @@ describe('the box, the frames and the handles of a selection moved on the flat m
   });
 
   it('are those of a selection over the world carried toward a pole', {
-    timeout: browserTimeout(180_000),
+    timeout: testTimeout(180_000),
   }, async () => {
     const zoom = 0.5;
     const features = Array.from({ length: 70 }, (_, i) =>
@@ -794,14 +794,14 @@ describe('the resize handles an extension adds to a feature a sketch moves', () 
       },
       360 / (512 * 2 ** WIDE),
     );
-  }, browserTimeout(180_000));
+  }, testTimeout(180_000));
 
   afterAll(async () => {
     await page?.close();
   });
 
   it('lie on the box drawn, and as far off it, where the move makes other positions extreme', {
-    timeout: browserTimeout(180_000),
+    timeout: testTimeout(180_000),
   }, async () => {
     // An arch as wide as a continent, made ten times narrower: the top of its hollow, deep inside it,
     // becomes its south end, which no corner of its box moved shows
@@ -839,7 +839,7 @@ describe('the boxes of the sets framed in a color moved on the flat map', () => 
 
   beforeAll(async () => {
     page = await openPage({ center: MIDDLE, zoom: ZOOM });
-  }, browserTimeout(180_000));
+  }, testTimeout(180_000));
 
   afterAll(async () => {
     await page?.close();
@@ -849,7 +849,7 @@ describe('the boxes of the sets framed in a color moved on the flat map', () => 
 
   for (const frames of [true, false]) {
     it(`lie where the write puts them, all or some of the features moved: ${frames ? 'with' : 'without'} frames`, {
-      timeout: browserTimeout(180_000),
+      timeout: testTimeout(180_000),
     }, async () => {
       const features = [...grid(), ...crowd()];
       const all = idsOf(features.slice(0, GRID));
@@ -874,7 +874,7 @@ describe('the boxes of the sets framed in a color moved on the flat map', () => 
   }
 
   it('hold no feature hidden on this client, at rest or moved', {
-    timeout: browserTimeout(180_000),
+    timeout: testTimeout(180_000),
   }, async () => {
     const away = [
       featureOf('east', 'grid', diamond(at(230, 40), 8 * PX), AREA, ZOOM),
@@ -901,7 +901,7 @@ describe('the boxes of the sets framed in a color moved on the flat map', () => 
   });
 
   it('lean when every feature of the set turns with one set of motion', {
-    timeout: browserTimeout(180_000),
+    timeout: testTimeout(180_000),
   }, async () => {
     const features = [...grid(), ...crowd()];
     const target = idsOf(features);
@@ -954,7 +954,7 @@ function outOf(quad: readonly [number, number][], side: number, [x, y]: [number,
 
 describe('the box and the handles of a selection on both sides of the antimeridian', () => {
   it('are one box on each of two copies of the world while it moves', {
-    timeout: browserTimeout(180_000),
+    timeout: testTimeout(180_000),
   }, async () => {
     const zoom = 3;
     const camera: Camera = { center: [180, 0], zoom };
@@ -1032,7 +1032,7 @@ for (const [name, camera, terrain, draped] of [
 
     beforeAll(async () => {
       page = await openPage(camera, terrain, name === 'globe');
-    }, browserTimeout(180_000));
+    }, testTimeout(180_000));
 
     afterAll(async () => {
       await page?.close();
@@ -1080,7 +1080,7 @@ for (const [name, camera, terrain, draped] of [
       ],
     ] as ReadonlyArray<readonly [string, TransformOperation]>) {
       it(`lie where the write puts them: ${label}`, {
-        timeout: browserTimeout(180_000),
+        timeout: testTimeout(180_000),
       }, async () => {
         const all = [...features, ...heavy];
         const scene = { features: all, camera, ids, moves: [{ target: ids, operation }] };

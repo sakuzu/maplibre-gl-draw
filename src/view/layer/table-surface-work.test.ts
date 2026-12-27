@@ -16,6 +16,7 @@ import {
   expectNotProportional,
   gridPoints,
   renderInput,
+  testTimeout,
 } from '../../test-utils.js';
 import type { TableLayerRenderer } from './table-retained.js';
 
@@ -219,7 +220,9 @@ for (const surface of ['terrain', 'globe'] as const) {
       });
     }
 
-    it('packs as many rows in a frame after the surface changes', { timeout: 120_000 }, () => {
+    it('packs as many rows in a frame after the surface changes', {
+      timeout: testTimeout(120_000),
+    }, () => {
       const scene = measured((size) => {
         const { instance, input } = instanceOn(surface);
         // Fixed IDs: the row groups follow the IDs, so the frames to settle are the same in every

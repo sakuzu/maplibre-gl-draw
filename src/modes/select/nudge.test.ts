@@ -30,6 +30,7 @@ import {
   gridPoints,
   selectDragParts,
   testFeatureBulk,
+  testTimeout,
   WORK_SCENES,
   workDuring,
 } from '../../test-utils.js';
@@ -407,7 +408,9 @@ describe(`${WORK_SCENES.releasePart}: a hold of the arrow keys over a layer of m
     };
   }
 
-  it('reads no feature and writes no row at the presses, and writes once, each part as many rows as it wrote', async () => {
+  it('reads no feature and writes no row at the presses, and writes once, each part as many rows as it wrote', {
+    timeout: testTimeout(120_000),
+  }, async () => {
     const small = await hold(2_000);
     const large = await hold(20_000);
     for (const [size, work] of [
@@ -423,5 +426,5 @@ describe(`${WORK_SCENES.releasePart}: a hold of the arrow keys over a layer of m
     }
     expect(large.rowsWritten / small.rowsWritten).toBeLessThan(2);
     expect(large.rowsTouched / small.rowsTouched, 'rows touched in a part').toBeLessThan(2);
-  }, 120_000);
+  });
 });

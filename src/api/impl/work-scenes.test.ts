@@ -24,6 +24,7 @@ import {
   gridPoints,
   runInParts,
   storeWorkDuring,
+  testTimeout,
   WORK_SCENES,
   WORK_SIZES,
   workDuring,
@@ -571,7 +572,9 @@ describe(WORK_SCENES.releasePart, () => {
     return { run, perPart: (counts.notifications - before) / Math.max(parts, 1) };
   };
 
-  it('writes at most a batch of rows in a part, and notifies as often in a part, for a layer of 10,000 features as for one of 1,000', async () => {
+  it('writes at most a batch of rows in a part, and notifies as often in a part, for a layer of 10,000 features as for one of 1,000', {
+    timeout: testTimeout(60_000),
+  }, async () => {
     const perPart = new Map<number, number>();
     for (const size of [WORK_SIZES.small, WORK_SIZES.large]) {
       const { run, perPart: notified } = await release(size);
@@ -580,7 +583,7 @@ describe(WORK_SCENES.releasePart, () => {
       perPart.set(size, notified);
     }
     expectNotProportional((size) => perPart.get(size) ?? 0, 'the notifications of a part');
-  }, 60_000);
+  });
 
   /** The reads of the reader of the rows as drawn that a frame counts */
   const ROW_READS = ['geometryOf', 'boxOf', 'indexedBox', 'numberOf'] as const;
@@ -648,7 +651,9 @@ describe(WORK_SCENES.releasePart, () => {
     };
   });
 
-  it('reads as many rows as drawn, makes as many objects and asks the sketches as often in the frame after a part, with the selection cleared, for a layer of 10,000 features as for one of 1,000', async () => {
+  it('reads as many rows as drawn, makes as many objects and asks the sketches as often in the frame after a part, with the selection cleared, for a layer of 10,000 features as for one of 1,000', {
+    timeout: testTimeout(120_000),
+  }, async () => {
     const small = await releaseWithoutSelection(WORK_SIZES.small);
     const large = await releaseWithoutSelection(WORK_SIZES.large);
     expect(large.parts).toBeGreaterThan(small.parts);
@@ -657,7 +662,7 @@ describe(WORK_SCENES.releasePart, () => {
     expectNotProportional(of('read'), 'the rows read through the reader of the rows as drawn');
     expectNotProportional(of('objects'), 'the objects made');
     expectNotProportional(of('asked'), 'the features the sketches were asked about');
-  }, 120_000);
+  });
 });
 
 describe(WORK_SCENES.receiveChange, () => {

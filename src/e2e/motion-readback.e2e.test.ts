@@ -18,7 +18,7 @@
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { DrawDocument, Feature, SketchInput, TransformOperation } from '../index.js';
-import { browserTimeout } from '../test-utils.js';
+import { testTimeout } from '../test-utils.js';
 import { type Bundle, bundlePage, launchBrowser, openMapPage } from './harness.js';
 import {
   AREA,
@@ -120,7 +120,7 @@ beforeAll(async () => {
       }
     };
   }, MOST_FRAMES);
-}, browserTimeout(90_000));
+}, testTimeout(90_000));
 
 afterAll(async () => {
   await page?.close();

@@ -21,7 +21,7 @@
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DatasetBaseStyle, DatasetRow, FeatureInput } from '../index.js';
-import { browserTimeout } from '../test-utils.js';
+import { testTimeout } from '../test-utils.js';
 import {
   type Bundle,
   bundlePage,
@@ -71,7 +71,7 @@ let bundle: Bundle;
 
 beforeAll(async () => {
   [browser, bundle] = await Promise.all([launchBrowser(), bundlePage()]);
-}, browserTimeout(90_000));
+}, testTimeout(90_000));
 
 afterAll(async () => {
   await browser?.close();
@@ -294,7 +294,7 @@ describe('the draw factors of a dataset on every path', () => {
 
   beforeAll(async () => {
     page = await openPage();
-  }, browserTimeout(60_000));
+  }, testTimeout(60_000));
 
   afterAll(async () => {
     await page?.close();
@@ -358,7 +358,7 @@ describe('sizes below one pixel leave ink in proportion to their size', () => {
 
   beforeAll(async () => {
     page = await openPage();
-  }, browserTimeout(60_000));
+  }, testTimeout(60_000));
 
   afterAll(async () => {
     await page?.close();
@@ -443,7 +443,7 @@ describe('on the terrain (the drape)', () => {
       await w.e2e.terrain.addTestTerrain(w.map, 1, { flat: true });
     });
     await settle(page);
-  }, browserTimeout(60_000));
+  }, testTimeout(60_000));
 
   afterAll(async () => {
     await page?.close();

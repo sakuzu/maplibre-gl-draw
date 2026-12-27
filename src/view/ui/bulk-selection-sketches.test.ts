@@ -12,7 +12,12 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createCountedInstance, createSyntheticDrag, gridPoints } from '../../test-utils.js';
+import {
+  createCountedInstance,
+  createSyntheticDrag,
+  gridPoints,
+  testTimeout,
+} from '../../test-utils.js';
 
 type Instance = ReturnType<typeof createCountedInstance>;
 type Box = [number, number, number, number];
@@ -159,7 +164,9 @@ async function partsLeft(
 }
 
 describe('the whole box of a layer selected while another sketch comes during the write', () => {
-  it('follows a drag started again while the write arrives (5.4), and answers the pointer from where it is drawn', async () => {
+  it('follows a drag started again while the write arrives (5.4), and answers the pointer from where it is drawn', {
+    timeout: testTimeout(120_000),
+  }, async () => {
     const { instance, ids, at, state } = await releasedScene();
     const { engine, draw } = instance;
     const second = createSyntheticDrag(engine);
@@ -198,9 +205,11 @@ describe('the whole box of a layer selected while another sketch comes during th
     settle(instance);
     expect(engine.sketches.list().length).toBe(0);
     expectDrawnBox(instance, ids, 'both written');
-  }, 120_000);
+  });
 
-  it('follows a sketch of an extension that takes a set', async () => {
+  it('follows a sketch of an extension that takes a set', {
+    timeout: testTimeout(120_000),
+  }, async () => {
     const { instance, ids, layerId, state } = await releasedScene();
     const { engine } = instance;
     engine.sketches.put({
@@ -228,9 +237,9 @@ describe('the whole box of a layer selected while another sketch comes during th
     engine.sketches.remove('extension-move');
     instance.map.render();
     expectDrawnBox(instance, ids, 'the sketch of the extension gone');
-  }, 120_000);
+  });
 
-  it('follows a sketch without a set', async () => {
+  it('follows a sketch without a set', { timeout: testTimeout(120_000) }, async () => {
     const { instance, ids, state } = await releasedScene();
     const { engine } = instance;
     // Fewer features than are kept: no set
@@ -255,5 +264,5 @@ describe('the whole box of a layer selected while another sketch comes during th
     engine.sketches.remove('extension-few');
     instance.map.render();
     expectDrawnBox(instance, ids, 'the sketch without a set gone');
-  }, 120_000);
+  });
 });

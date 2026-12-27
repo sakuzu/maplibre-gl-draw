@@ -14,6 +14,7 @@ import {
   createCountedInstance,
   expectNotProportional,
   gridPoints,
+  testTimeout,
   WORK_SCENES,
   workDuring,
 } from '../../test-utils.js';
@@ -231,7 +232,7 @@ describe('the frame after rows are written', () => {
 });
 
 describe('a frame that changes nothing', () => {
-  it('makes no object with 100,000 features selected', { timeout: 120_000 }, () => {
+  it('makes no object with 100,000 features selected', { timeout: testTimeout(120_000) }, () => {
     const instance = instanceOf();
     const ids = idsOf(instance.draw.features.createMany(gridPoints(100_000) as never));
     settle(instance);

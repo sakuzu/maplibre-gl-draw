@@ -14,8 +14,8 @@ permissions:
   contents: read
 
 env:
-  # Software WebGL is several times slower on a runner than on a development machine
-  BROWSER_TEST_TIMEOUT_SCALE: 6
+  # A runner is several times slower than a development machine, most of all at software WebGL
+  TEST_TIMEOUT_SCALE: 6
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}

@@ -19,7 +19,7 @@
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DrawDocument } from '../index.js';
-import { browserTimeout } from '../test-utils.js';
+import { testTimeout } from '../test-utils.js';
 import { getStrokeDashPattern, splitIntoDashes } from '../view/renderers/line/dash.js';
 import { compareSets, describeComparison, type Picture } from './compare-pictures.js';
 import {
@@ -58,7 +58,7 @@ let bundle: Bundle;
 
 beforeAll(async () => {
   [browser, bundle] = await Promise.all([launchBrowser(), bundlePage()]);
-}, browserTimeout(90_000));
+}, testTimeout(90_000));
 
 afterAll(async () => {
   await browser?.close();
@@ -124,7 +124,7 @@ describe('a dashed line on a pitched flat map', () => {
         map.getLayersOrder()[0],
       );
     });
-  }, browserTimeout(90_000));
+  }, testTimeout(90_000));
 
   afterAll(async () => {
     await page?.close();
@@ -328,7 +328,7 @@ for (const map of ['flat', 'pitched'] as const) {
     const scenes = SCENES.filter((scene) => scene.map === map && scene.kind !== 'image');
 
     it('draws every scene but those of an image within the bounds of the drawing in one draw', {
-      timeout: browserTimeout(600_000),
+      timeout: testTimeout(600_000),
     }, async () => {
       const [oneDraw, byKind] = await Promise.all([
         openPicturePage(map, false),
@@ -446,7 +446,7 @@ for (const map of MAPS) {
     );
 
     it('draws the scenes without dashed rows as the variant with the dashes draws them', {
-      timeout: browserTimeout(300_000),
+      timeout: testTimeout(300_000),
     }, async () => {
       for (const scene of scenes) {
         expect(JSON.stringify(scene.document)).not.toMatch(/"lineStyle":"(dashed|dotted)"/);

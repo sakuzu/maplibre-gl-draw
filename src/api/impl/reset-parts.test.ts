@@ -40,6 +40,7 @@ import {
   createSyntheticInput,
   expectNotProportional,
   rowWrites,
+  testTimeout,
   workDuring,
 } from '../../test-utils.js';
 import type { Draw } from '../draw.js';
@@ -1143,7 +1144,7 @@ describe('the rows of the selection read while a replacement in parts goes on', 
 });
 
 describe('the work of a replacement in parts of a document whose features are all selected', () => {
-  it('does not grow per feature with the features', () => {
+  it('does not grow per feature with the features', { timeout: testTimeout(60_000) }, () => {
     // 10,000 and 100,000 features, written back in parts of 1,000: the work per feature compared
     // (times 1,000, so that it is counted in whole numbers)
     const perFeature = (size: number): number => {
@@ -1177,5 +1178,5 @@ describe('the work of a replacement in parts of a document whose features are al
       return Math.round((1_000 * total) / count);
     };
     expectNotProportional(perFeature, 'the work per feature of a replacement in parts');
-  }, 60_000);
+  });
 });

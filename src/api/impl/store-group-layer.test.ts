@@ -10,7 +10,7 @@
 import { describe, expect, it } from 'vitest';
 import { createStore } from '../../store/built-in/create-store.js';
 import type { Store } from '../../store/built-in/types.js';
-import { createCountedInstance, createMapStub, gridPoints } from '../../test-utils.js';
+import { createCountedInstance, createMapStub, gridPoints, testTimeout } from '../../test-utils.js';
 import type { DocumentSubscribeOptions } from '../document.js';
 import type { Draw } from '../draw.js';
 import type { DrawEvents } from '../events.js';
@@ -209,12 +209,14 @@ describe('the work of reading a group put in another layer in the Store', () => 
   }
 
   for (const count of [1_000, 10_000]) {
-    it(`listened to, adds no more than it reads and makes unheard, for ${count}`, async () => {
+    it(`listened to, adds no more than it reads and makes unheard, for ${count}`, {
+      timeout: testTimeout(60_000),
+    }, async () => {
       const unheard = await workOf(count, true, false);
       const moved = await workOf(count, false, true);
       const written = await workOf(count, true, true);
       expect(written.rows - moved.rows).toBeLessThanOrEqual(unheard.rows);
       expect(written.objects - moved.objects).toBeLessThanOrEqual(unheard.objects);
-    }, 60_000);
+    });
   }
 });

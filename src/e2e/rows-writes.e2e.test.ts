@@ -14,7 +14,7 @@
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DrawDocument } from '../index.js';
-import { browserTimeout } from '../test-utils.js';
+import { testTimeout } from '../test-utils.js';
 import { computeBoundingBox } from '../view/ui/selection-ui/bounding-box.js';
 import { difference, type Picture } from './compare-pictures.js';
 import { type Bundle, bundlePage, type E2EWindow, launchBrowser, openMapPage } from './harness.js';
@@ -146,7 +146,7 @@ let bundle: Bundle;
 
 beforeAll(async () => {
   [browser, bundle] = await Promise.all([launchBrowser(), bundlePage()]);
-}, browserTimeout(60_000));
+}, testTimeout(60_000));
 
 afterAll(async () => {
   await browser?.close();
@@ -306,7 +306,7 @@ for (const map of ['flat', 'terrain', 'globe'] as const) {
 
     beforeAll(async () => {
       page = await openPage(map);
-    }, browserTimeout(90_000));
+    }, testTimeout(90_000));
 
     afterAll(async () => {
       await page?.close();
@@ -339,7 +339,7 @@ for (const map of ['flat', 'terrain', 'globe'] as const) {
               }
               // A scene of the largest count takes over twenty seconds on the software WebGL
             },
-            browserTimeout(90_000),
+            testTimeout(90_000),
           );
         }
       }

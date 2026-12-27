@@ -23,7 +23,7 @@ import {
   type Site,
   settle,
 } from './harness.js';
-import { browserTimeout } from './timeout.js';
+import { testTimeout } from './timeout.js';
 
 let browser: Browser;
 let site: Site;
@@ -31,7 +31,7 @@ let page: Page;
 
 beforeAll(async () => {
   [browser, site] = await Promise.all([launchBrowser(), buildPage()]);
-}, browserTimeout(120_000));
+}, testTimeout(120_000));
 
 afterAll(async () => {
   await browser?.close();
@@ -53,7 +53,7 @@ function mode(): Promise<string> {
 
 /** Polls a value of the page until it equals the expected one */
 async function until<T>(read: () => Promise<T>, expected: T): Promise<void> {
-  await expect.poll(read, { timeout: browserTimeout(5_000) }).toEqual(expected);
+  await expect.poll(read, { timeout: testTimeout(5_000) }).toEqual(expected);
 }
 
 /** The center of an element on the page */
@@ -1222,13 +1222,13 @@ describe('the selection of drawn features', () => {
           if (!now.rightOpen) return 'closed';
           return inside(now) ? 'inside' : 'outside';
         },
-        { timeout: browserTimeout(10_000) },
+        { timeout: testTimeout(10_000) },
       )
       .toBe('inside');
     // The polygon can come inside while the pan is still easing; read the centre where it ends
     await expect
       .poll(() => page.evaluate(() => (window as unknown as E2EWindow).map.isMoving()), {
-        timeout: browserTimeout(10_000),
+        timeout: testTimeout(10_000),
       })
       .toBe(false);
     const revealed = await read(polygon);
@@ -1303,7 +1303,7 @@ describe('WebKit on a narrow map', () => {
 
   beforeAll(async () => {
     webkit = await launchWebKit();
-  }, browserTimeout(120_000));
+  }, testTimeout(120_000));
 
   afterAll(async () => {
     await webkit?.close();

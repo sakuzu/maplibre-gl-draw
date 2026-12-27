@@ -13,7 +13,7 @@
 
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { browserTimeout } from '../test-utils.js';
+import { testTimeout } from '../test-utils.js';
 import {
   type Bundle,
   bundlePage,
@@ -32,7 +32,7 @@ let bundle: Bundle;
 
 beforeAll(async () => {
   [browser, bundle] = await Promise.all([launchBrowser(), bundlePage()]);
-}, browserTimeout(60_000));
+}, testTimeout(60_000));
 
 afterAll(async () => {
   await browser?.close();
@@ -365,7 +365,7 @@ describe('the table input on a real map', () => {
 
   for (const kind of ['points', 'lines', 'polygons', 'mixed'] as const) {
     it(`${kind}: the same pixels and the same clicked row as the features`, {
-      timeout: browserTimeout(90_000),
+      timeout: testTimeout(90_000),
     }, async () => {
       const page = await openMapPage(browser, bundle, CAMERA);
       await installRows(page);

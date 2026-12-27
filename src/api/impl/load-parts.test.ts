@@ -31,7 +31,7 @@ vi.mock('../../shared/utils/image', async (importOriginal) => ({
 
 import { createStore } from '../../store/built-in/create-store.js';
 import type { NewRows, Store } from '../../store/built-in/types.js';
-import { createMapStub, expectNotProportional } from '../../test-utils.js';
+import { createMapStub, expectNotProportional, testTimeout } from '../../test-utils.js';
 import type { Draw } from '../draw.js';
 import type { DocumentChange } from '../events.js';
 import type { DrawDocument, LoadResult } from '../model.js';
@@ -933,7 +933,7 @@ describe('loadMany with a replacement after the first item', () => {
 });
 
 describe('the rows of the largest part of a load', () => {
-  it('do not grow with the number of features', async () => {
+  it('do not grow with the number of features', { timeout: testTimeout(60_000) }, async () => {
     const largest = async (count: number): Promise<number> => {
       const { draw, parts } = instance();
       parts.length = 0;
@@ -952,5 +952,5 @@ describe('the rows of the largest part of a load', () => {
       } as never,
     );
     // Loading 100,000 features takes seconds in Node; the scene checks the rows of a part, not the time
-  }, 60_000);
+  });
 });

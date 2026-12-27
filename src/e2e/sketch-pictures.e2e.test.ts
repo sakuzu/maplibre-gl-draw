@@ -24,7 +24,7 @@
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DrawDocument, Feature, FeaturePatch, SketchInput } from '../index.js';
-import { browserTimeout } from '../test-utils.js';
+import { testTimeout } from '../test-utils.js';
 import {
   difference,
   type Picture,
@@ -244,7 +244,7 @@ let bundle: Bundle;
 
 beforeAll(async () => {
   [browser, bundle] = await Promise.all([launchBrowser(), bundlePage()]);
-}, browserTimeout(60_000));
+}, testTimeout(60_000));
 
 afterAll(async () => {
   await browser?.close();
@@ -356,7 +356,7 @@ for (const map of MAPS) {
 
     beforeAll(async () => {
       page = await openPage(map);
-    }, browserTimeout(90_000));
+    }, testTimeout(90_000));
 
     afterAll(async () => {
       await page?.close();
@@ -364,7 +364,7 @@ for (const map of MAPS) {
 
     for (const scene of scenesOf(map)) {
       it(`${scene.name}: the sketches draw the features as the writes leave them`, {
-        timeout: browserTimeout(60_000),
+        timeout: testTimeout(60_000),
       }, async () => {
         await page.evaluate(async (document) => {
           const { draw } = window as unknown as E2EWindow;
@@ -572,14 +572,14 @@ describe('the pictures of a move of many features on the flat map', () => {
 
   beforeAll(async () => {
     page = await openPage('flat');
-  }, browserTimeout(90_000));
+  }, testTimeout(90_000));
 
   afterAll(async () => {
     await page?.close();
   });
 
   it('are the same moved by a set of motion as drawn by the sketch, with the frames of the rows', {
-    timeout: browserTimeout(120_000),
+    timeout: testTimeout(120_000),
   }, async () => {
     const at = placesOf('flat');
     const move: SketchInput = {

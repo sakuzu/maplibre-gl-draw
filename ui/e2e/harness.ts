@@ -26,7 +26,7 @@ import { type Browser, chromium, type Page, webkit } from 'playwright-core';
 import { build } from 'vite';
 import { scopeKata } from '../build/scope-css.ts';
 import type { DrawUI } from '../src/index.ts';
-import { browserTimeout } from './timeout.js';
+import { testTimeout } from './timeout.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const UI = join(here, '..');
@@ -170,7 +170,7 @@ export async function openPage(
   viewport: { width: number; height: number } = VIEWPORT,
 ): Promise<Page> {
   const page = await browser.newPage({ viewport });
-  page.setDefaultTimeout(browserTimeout(10_000));
+  page.setDefaultTimeout(testTimeout(10_000));
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(String(error)));
   await page.route('**/*', (route) => {
@@ -262,7 +262,7 @@ export async function openPage(
     w.ids = { point: point.id, line: line.id, polygon: polygon.id };
     w.layerId = polygon.layerId;
     w.ui = createDrawUI(draw, { theme: 'dark' });
-  }, browserTimeout(15_000));
+  }, testTimeout(15_000));
   await settle(page);
   if (errors.length > 0) throw new Error(`The page failed: ${errors.join('\n')}`);
   return page;

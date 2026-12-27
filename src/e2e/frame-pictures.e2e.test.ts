@@ -30,7 +30,7 @@
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DrawDocument, Feature, Scaling, SketchInput } from '../index.js';
-import { browserTimeout } from '../test-utils.js';
+import { testTimeout } from '../test-utils.js';
 import { type Picture, writePicture } from './compare-pictures.js';
 import {
   type Bundle,
@@ -69,7 +69,7 @@ let bundle: Bundle;
 
 beforeAll(async () => {
   [browser, bundle] = await Promise.all([launchBrowser(), bundlePage()]);
-}, browserTimeout(60_000));
+}, testTimeout(60_000));
 
 afterAll(async () => {
   await browser?.close();
@@ -315,14 +315,14 @@ describe('the pictures of the frames of a selection moved by a sketch on the fla
 
   beforeAll(async () => {
     page = await openMapPage(browser, bundle, MAP_SETUPS.flat.camera);
-  }, browserTimeout(90_000));
+  }, testTimeout(90_000));
 
   afterAll(async () => {
     await page?.close();
   });
 
   it('are the same within a pixel drawn by the program of the frames and on the CPU, and lean', {
-    timeout: browserTimeout(120_000),
+    timeout: testTimeout(120_000),
   }, async () => {
     const turn: SketchInput = {
       id: 'turn',
@@ -378,14 +378,14 @@ describe('the pictures of the frames of a selection scaled by a sketch without a
 
   beforeAll(async () => {
     page = await openMapPage(browser, bundle, SCALE_CAMERA);
-  }, browserTimeout(90_000));
+  }, testTimeout(90_000));
 
   afterAll(async () => {
     await page?.close();
   });
 
   it('are the level boxes of the squares written, on the CPU and by the program of the frames', {
-    timeout: browserTimeout(120_000),
+    timeout: testTimeout(120_000),
   }, async () => {
     // Scaled by 1.3 along the east about a center 30 degrees west of the view, the grid placed so
     // that it lands in the middle of the view

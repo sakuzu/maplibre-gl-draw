@@ -17,7 +17,7 @@
 
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { browserTimeout } from '../test-utils.js';
+import { testTimeout } from '../test-utils.js';
 import { unmatchedBetweenNeighbours, writePicture } from './compare-pictures.js';
 import { type Bundle, bundlePage, launchBrowser } from './harness.js';
 import {
@@ -51,7 +51,7 @@ let page: Page;
 beforeAll(async () => {
   [browser, bundle] = await Promise.all([launchBrowser(), bundlePage()]);
   page = await openSurfacePage(browser, bundle, 'globe');
-}, browserTimeout(90_000));
+}, testTimeout(90_000));
 
 afterAll(async () => {
   await browser?.close();
@@ -61,7 +61,7 @@ describe('the pictures of many features moved, turned and scaled on the globe', 
   for (const [scene, kinds] of SCENES) {
     for (const [name, operation] of operationsOf('globe')) {
       it(`are the same moved with a set of motion as without, ${scene}: ${name}`, {
-        timeout: browserTimeout(180_000),
+        timeout: testTimeout(180_000),
       }, async () => {
         const document = motionDocument('globe', kinds);
         const { move, fillers } = sketchesOf('globe', operation);

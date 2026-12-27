@@ -13,7 +13,7 @@
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { PluginContext } from '../index.js';
-import { browserTimeout } from '../test-utils.js';
+import { testTimeout } from '../test-utils.js';
 import {
   type Bundle,
   bundlePage,
@@ -52,7 +52,7 @@ let bundle: Bundle;
 
 beforeAll(async () => {
   [browser, bundle] = await Promise.all([launchBrowser(), bundlePage()]);
-}, browserTimeout(60_000));
+}, testTimeout(60_000));
 
 afterAll(async () => {
   await browser?.close();
@@ -137,7 +137,7 @@ describe('a point on a globe with terrain', () => {
   // The globe alone, then the mix with the flat map, from the side, where a height shows
   for (const zoom of [10, 11.5]) {
     it(`is drawn and hit on the ground at zoom ${zoom}`, {
-      timeout: browserTimeout(90_000),
+      timeout: testTimeout(90_000),
     }, async () => {
       const page = await openGlobe(zoom, 60);
       for (const lngLat of POINTS) {

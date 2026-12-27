@@ -23,7 +23,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { makeIdSet } from '../../api/impl/id-set.js';
 import type { Feature, FeatureValues, TransformOperation } from '../../index.js';
 import { drawnRowsOf } from '../../store/built-in/drawn-rows.js';
-import { createCountedInstance, createSyntheticDrag, gridPoints } from '../../test-utils.js';
+import {
+  createCountedInstance,
+  createSyntheticDrag,
+  gridPoints,
+  testTimeout,
+} from '../../test-utils.js';
 
 type Instance = ReturnType<typeof createCountedInstance>;
 
@@ -94,7 +99,9 @@ function rowPositionsOf(instance: Instance, id: string): { drawn: unknown; held:
 const POINT = { type: 'Point' as const, geometry: { type: 'Point' as const, coordinates: [0, 0] } };
 
 describe('the question whether a sketch names a row', () => {
-  it('reads no ID over a drag of a layer of 100,000 points, nor with a sketch of 3 IDs over it', () => {
+  it('reads no ID over a drag of a layer of 100,000 points, nor with a sketch of 3 IDs over it', {
+    timeout: testTimeout(120_000),
+  }, () => {
     const instance = counted();
     const { draw } = instance;
     draw.features.createMany(gridPoints(SIZE));
@@ -137,9 +144,11 @@ describe('the question whether a sketch names a row', () => {
       expect(named).toBe(SIZE);
     }
     drag.end([at[0] + 0.01, at[1]]);
-  }, 120_000);
+  });
 
-  it('reads, for a sketch of a set of 100,000 IDs, as many IDs as rows a change created', () => {
+  it('reads, for a sketch of a set of 100,000 IDs, as many IDs as rows a change created', {
+    timeout: testTimeout(120_000),
+  }, () => {
     const instance = counted();
     const { draw } = instance;
     draw.features.createMany(gridPoints(SIZE));
@@ -166,7 +175,7 @@ describe('the question whether a sketch names a row', () => {
     expect(named).toBe(SIZE);
     // Asked again, nothing changed: no ID
     expect(idsReadDuring(instance, () => askEveryRow(instance, every))).toBe(0);
-  }, 120_000);
+  });
 
   for (const form of ['an array', 'a set'] as const) {
     it(`draws moved a feature created with an ID that ${form} of IDs names`, () => {

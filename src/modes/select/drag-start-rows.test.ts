@@ -40,6 +40,7 @@ import {
   type DragRowChange,
   fillDragRowDocument,
   gridPoints,
+  testTimeout,
 } from '../../test-utils.js';
 
 /** The points of the document: more than a selection of rows drawn one by one holds, by half */
@@ -56,6 +57,9 @@ const SELECTIONS = {
     ),
 } as const;
 type SelectionName = keyof typeof SELECTIONS;
+
+/** The method itself: a test makes several scenes, and each puts its spy in place of the last */
+const rowsDeleted = RowIdSet.prototype.rowsDeleted;
 
 /** The reads of IDs and of one row, counted */
 interface Reads {
@@ -77,7 +81,6 @@ function scene(selection: SelectionName, size: number) {
   for (let frame = 0; frame < 20 && draw.hasPendingWork(); frame++) instance.map.render();
   const ids = () => storeWork.calls.get('getRowId') ?? 0;
   let copied = 0;
-  const rowsDeleted = RowIdSet.prototype.rowsDeleted;
   vi.spyOn(RowIdSet.prototype, 'rowsDeleted').mockImplementation(function (
     this: RowIdSet,
     ...args: Parameters<typeof rowsDeleted>
@@ -167,14 +170,16 @@ describe('the reads of the rows a drag of the selection starts with', () => {
     });
 
     for (const change of Object.keys(DRAG_ROW_CHANGES) as DragRowChange[]) {
-      it(`of ${selection}, after a change that ${change}`, async () => {
+      it(`of ${selection}, after a change that ${change}`, {
+        timeout: testTimeout(30_000),
+      }, async () => {
         // What the drag adds does not grow with the rows (the rows a restore brings back, read
         // one by one, are the same at both sizes)
         const small = await readsOfDrag(selection, change, SIZE);
         const large = await readsOfDrag(selection, change, SIZE * 2);
         expect(large.ids).toBeLessThanOrEqual(Math.max(0, small.ids));
         expect(large.rows).toBeLessThanOrEqual(Math.max(0, small.rows));
-      }, 30_000);
+      });
     }
   }
 });

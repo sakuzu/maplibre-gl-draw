@@ -19,6 +19,7 @@ import {
   createCountedInstance,
   createSyntheticDrag,
   gridPoints,
+  testTimeout,
   WORK_SCENES,
 } from '../../test-utils.js';
 import { BulkFramesRenderer } from '../../view/ui/bulk-frames.js';
@@ -238,25 +239,31 @@ async function measure(selected: Selected, size: number): Promise<PartWork> {
 
 for (const selected of ['feature', 'group'] as const) {
   describe(`${WORK_SCENES.releasePart}: the features kept selected, selected by ${selected}`, () => {
-    it('writes as many rows in a part, in more parts for more features', async () => {
+    it('writes as many rows in a part, in more parts for more features', {
+      timeout: testTimeout(120_000),
+    }, async () => {
       const small = await releaseKeptSelected(selected, SMALL);
       const large = await releaseKeptSelected(selected, LARGE);
       expect(large.parts).toBeGreaterThan(small.parts);
       expectLessThanTwice(small.rowsWritten, large.rowsWritten, 'the rows written in a part');
-    }, 120_000);
+    });
 
-    it('reads as many rows, looks up as many places and makes as many objects in a part and the frame after it', async () => {
+    it('reads as many rows, looks up as many places and makes as many objects in a part and the frame after it', {
+      timeout: testTimeout(120_000),
+    }, async () => {
       const small = await releaseKeptSelected(selected, SMALL);
       const large = await releaseKeptSelected(selected, LARGE);
       for (const key of ['rowsTouched', 'objectsCreated', 'placesRead'] as const) {
         expectLessThanTwice(small[key], large[key], key);
       }
-    }, 120_000);
+    });
 
-    it('makes the frames of the row groups a part wrote again, not those of every group selected', async () => {
+    it('makes the frames of the row groups a part wrote again, not those of every group selected', {
+      timeout: testTimeout(120_000),
+    }, async () => {
       const work = await releaseKeptSelected(selected, LARGE);
       expect(work.groupsFramed, 'the groups framed again in a part').toBeGreaterThan(0);
       expect(work.groupsFramed, 'the groups framed again in a part').toBeLessThanOrEqual(2);
-    }, 120_000);
+    });
   });
 }

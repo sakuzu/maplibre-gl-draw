@@ -71,7 +71,7 @@ import type {
   Translation,
 } from '../index.js';
 import { applyBuiltInTransform } from '../shared/math/enu-transform.js';
-import { browserTimeout } from '../test-utils.js';
+import { testTimeout } from '../test-utils.js';
 import { type Picture, unmatchedBetweenNeighbours, writePicture } from './compare-pictures.js';
 import { type Bundle, bundlePage, type E2EWindow, launchBrowser, openMapPage } from './harness.js';
 import {
@@ -307,7 +307,7 @@ let page: Page;
 beforeAll(async () => {
   [browser, bundle] = await Promise.all([launchBrowser(), bundlePage()]);
   page = await openMapPage(browser, bundle, CAMERA);
-}, browserTimeout(90_000));
+}, testTimeout(90_000));
 
 afterAll(async () => {
   await page?.close();
@@ -522,7 +522,7 @@ function sketchesOf(operation: TransformOperation): { move: SketchInput; fillers
 describe('the pictures of many features moved, turned and scaled on the flat map', () => {
   for (const [name, operation] of OPERATIONS) {
     it(`are the same moved by a set of motion as drawn by the sketch, and as written: ${name}`, {
-      timeout: browserTimeout(180_000),
+      timeout: testTimeout(180_000),
     }, async () => {
       const document = motionDocument(SOLID_KINDS);
       const { move, fillers } = sketchesOf(operation);
@@ -545,7 +545,7 @@ describe('the pictures of many features moved, turned and scaled on the flat map
 
   for (const [name, operation, slides] of OPERATIONS) {
     it(`draw the dashes moved by a set of motion on the rows drawn by the sketch: ${name}`, {
-      timeout: browserTimeout(180_000),
+      timeout: testTimeout(180_000),
     }, async () => {
       const document = motionDocument(DASHED_KINDS);
       const { move, fillers } = sketchesOf(operation);
@@ -733,7 +733,7 @@ describe('the pictures of rows moved far from the center of the camera on the fl
   });
 
   it('are the same moved by a set of motion as drawn by the sketch, and as written', {
-    timeout: browserTimeout(180_000),
+    timeout: testTimeout(180_000),
   }, async () => {
     const operation: TransformOperation = { kind: 'translate', from: [0, 0], to: [3, -2] };
     const document = worldDocument();
@@ -754,7 +754,7 @@ describe('the pictures of rows moved far from the center of the camera on the fl
   });
 
   it('are the same turned about a center far from the center of the camera, and as written', {
-    timeout: browserTimeout(180_000),
+    timeout: testTimeout(180_000),
   }, async () => {
     // A third of a turn about a point 40 degrees west of the center of the camera: the center of
     // the camera is moved from 63 degrees west and 34 south, and the write takes the longitude of
@@ -979,7 +979,7 @@ describe('the pictures of the whole world after the antimeridian', () => {
   });
 
   it('are those of the document opened on the whole world, still and moved by a set', {
-    timeout: browserTimeout(180_000),
+    timeout: testTimeout(180_000),
   }, async () => {
     await jump(WORLD);
     await take(document, []);
@@ -1011,7 +1011,7 @@ describe('the pictures of the whole world after the antimeridian', () => {
   });
 
   it('frame the rows moved where the write puts them, on both sides of it', {
-    timeout: browserTimeout(180_000),
+    timeout: testTimeout(180_000),
   }, async () => {
     const ids = document.features.map((f) => f.id);
     await jump(WORLD);

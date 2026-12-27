@@ -19,7 +19,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createStore } from '../../../store/built-in/create-store.js';
 import type { InstanceDocument } from '../../../store/document-access.js';
 import type { Feature, Layer } from '../../../store/types.js';
-import { compareWork, countsOf, createResourceDeps, WORK_SIZES } from '../../../test-utils.js';
+import {
+  compareWork,
+  countsOf,
+  createResourceDeps,
+  testTimeout,
+  WORK_SIZES,
+} from '../../../test-utils.js';
 import type { DocumentResource } from '../../document.js';
 import { DrawError } from '../../errors.js';
 import { createBulkEdits } from '../bulk-edits.js';
@@ -241,7 +247,7 @@ describe('the parts joined', () => {
     ]);
   });
 
-  it('write a layer of 100,000 items in parts', { timeout: 60_000 }, async () => {
+  it('write a layer of 100,000 items in parts', { timeout: testTimeout(60_000) }, async () => {
     stopClock();
     const parts = instance();
     parts.store.createLayer(layer('l1'));
@@ -518,7 +524,9 @@ describe('the largest part', () => {
     ).toBeLessThan(2);
   };
 
-  it('holds no more features with ten times the features', { timeout: 120_000 }, async () => {
+  it('holds no more features with ten times the features', {
+    timeout: testTimeout(120_000),
+  }, async () => {
     for (const format of ['native', 'geojson'] as const) {
       const largest = async (size: number): Promise<number> => {
         const parts = instance();
@@ -535,7 +543,9 @@ describe('the largest part', () => {
     }
   });
 
-  it('does no more work in a task with ten times the features', { timeout: 120_000 }, async () => {
+  it('does no more work in a task with ten times the features', {
+    timeout: testTimeout(120_000),
+  }, async () => {
     for (const format of ['native', 'geojson'] as const) {
       /**
        * The most rows read and objects made, as the Store counts them, in one task (with the

@@ -25,7 +25,7 @@ import type { Geometry } from 'geojson';
 import { describe, expect, it } from 'vitest';
 import type { Layer } from '../../api/model.js';
 import { DrawError } from '../../shared/errors.js';
-import { countsOf, expectNotProportional, workDuring } from '../../test-utils.js';
+import { countsOf, expectNotProportional, testTimeout, workDuring } from '../../test-utils.js';
 import { storeOf } from './create-store.js';
 import { openDocument } from './document.js';
 import { createRowPageBuilder, getRowPageTransferList, mergeRowPages } from './pages.js';
@@ -618,7 +618,9 @@ describe('taking pages in', () => {
     }, 'the objects of the Store a creation of rows from pages makes');
   });
 
-  it('opens a million points built in a Worker, a few pages at a time in the parts of one operation', () => {
+  it('opens a million points built in a Worker, a few pages at a time in the parts of one operation', {
+    timeout: testTimeout(60_000),
+  }, () => {
     const count = 1_000_000;
     const { store, changes } = newStore();
     const pages = pointPages(count);
@@ -646,5 +648,5 @@ describe('taking pages in', () => {
       139 + (123_456 % 1000) * 1e-4,
       35 + Math.floor(123_456 / 1000) * 1e-4,
     ]);
-  }, 60_000);
+  });
 });

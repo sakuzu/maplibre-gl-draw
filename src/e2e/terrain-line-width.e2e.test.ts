@@ -15,7 +15,7 @@
 
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { browserTimeout } from '../test-utils.js';
+import { testTimeout } from '../test-utils.js';
 import {
   type Bundle,
   bundlePage,
@@ -72,7 +72,7 @@ let bundle: Bundle;
 
 beforeAll(async () => {
   [browser, bundle] = await Promise.all([launchBrowser(), bundlePage()]);
-}, browserTimeout(90_000));
+}, testTimeout(90_000));
 
 afterAll(async () => {
   await browser?.close();
@@ -227,7 +227,7 @@ describe('a solid line on the terrain at a device pixel ratio of 1', () => {
   beforeAll(async () => {
     page = await openPage(1);
     await addFlatTerrain(page);
-  }, browserTimeout(90_000));
+  }, testTimeout(90_000));
 
   it('is as thick between its vertices as at them', async () => {
     const line = await drawLine(page);
@@ -251,7 +251,7 @@ describe('a solid line at a device pixel ratio of 2', () => {
 
   beforeAll(async () => {
     page = await openPage(2);
-  }, browserTimeout(90_000));
+  }, testTimeout(90_000));
 
   it('is twice as thick in device pixels without the terrain', async () => {
     const line = await drawLine(page);

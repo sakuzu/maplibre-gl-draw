@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 import type { Browser, Page } from 'playwright-core';
 import { build } from 'vite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { browserTimeout } from '../test-utils.js';
+import { testTimeout } from '../test-utils.js';
 import { launchBrowser } from './harness.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -35,7 +35,7 @@ const CONTENT_TYPES: Record<string, string> = {
 const COUNT = 3_000;
 
 /** The limit of a scene of the page, preparation included (ms) */
-const SCENE_LIMIT_MS = browserTimeout(60_000);
+const SCENE_LIMIT_MS = testTimeout(60_000);
 
 /** The scenes of the bulk edits, each written in parts */
 const SCENES = ['translateAll', 'rotateAll', 'scaleAll', 'translateLayer'];
@@ -89,7 +89,7 @@ beforeAll(async () => {
   // No time to run a scene once it is prepared: the edit is stopped before its first part
   await page.goto(`${ORIGIN}/edit.html?n=${COUNT}&limit=${SCENE_LIMIT_MS}&run=0`);
   await page.evaluate(() => (window as unknown as BenchWindow).editReady);
-}, browserTimeout(120_000));
+}, testTimeout(120_000));
 
 afterAll(async () => {
   await browser?.close();
@@ -103,7 +103,7 @@ function run(name: string): Promise<SceneResult> {
 describe(`the editing benchmark with ${COUNT.toLocaleString('en')} features`, () => {
   for (const scene of SCENES) {
     it(`${scene} stops when its time runs out and gives its result`, {
-      timeout: browserTimeout(120_000),
+      timeout: testTimeout(120_000),
     }, async () => {
       const started = Date.now();
       const result = await run(scene);
@@ -123,7 +123,7 @@ describe(`the editing benchmark with ${COUNT.toLocaleString('en')} features`, ()
   }
 
   it('the page is writable after the last of them', {
-    timeout: browserTimeout(120_000),
+    timeout: testTimeout(120_000),
   }, async () => {
     // Refused if the scene before had left the page read-only. The load is stopped in its turn
     const result = await run('open');
@@ -132,7 +132,7 @@ describe(`the editing benchmark with ${COUNT.toLocaleString('en')} features`, ()
   });
 
   it('a scene after a load that was stopped starts from the whole document', {
-    timeout: browserTimeout(120_000),
+    timeout: testTimeout(120_000),
   }, async () => {
     expect((await run('open')).completed).toBe(false);
     // It selects every feature by its ID, and is refused when one of them is not there

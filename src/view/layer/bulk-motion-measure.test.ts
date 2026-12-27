@@ -43,7 +43,12 @@ import { DEFAULT_SELECTION_CONFIG } from '../../shared/config/selection.js';
 import { applyMarginToBoundingBox } from '../../shared/math/index.js';
 import { createStore } from '../../store/built-in/create-store.js';
 import type { Store as RowStore } from '../../store/built-in/types.js';
-import { createCountingGL, createDrawingMapStub, createSyntheticDrag } from '../../test-utils.js';
+import {
+  createCountingGL,
+  createDrawingMapStub,
+  createSyntheticDrag,
+  testTimeout,
+} from '../../test-utils.js';
 import { Sketches } from '../sketch/sketches.js';
 import { BulkFramesRenderer } from '../ui/bulk-frames.js';
 import { SelectedRows } from '../ui/bulk-selection.js';
@@ -825,7 +830,7 @@ describe('the time of a drag of a layer selected (recorded)', () => {
     });
   }
   for (const scene of scenes) {
-    it(`${scene.kind} of ${scene.n} features`, async () => {
+    it(`${scene.kind} of ${scene.n} features`, { timeout: testTimeout(120_000) }, async () => {
       guard.peak = process.memoryUsage.rss();
       guard.started = performance.now();
       const run = {
@@ -845,6 +850,6 @@ describe('the time of a drag of a layer selected (recorded)', () => {
       await run(scene.n);
       const max = process.resourceUsage().maxRSS * 1024;
       log(`${scene.kind} n=${scene.n}: max rss of the process ${mb(max)} MB`);
-    }, 120_000);
+    });
   }
 });

@@ -32,7 +32,7 @@ import {
   metersToDegreesLng,
 } from '../../shared/math/index.js';
 import type { BoundingBox } from '../../store/types.js';
-import { createCountedInstance, rowWrites } from '../../test-utils.js';
+import { createCountedInstance, rowWrites, testTimeout } from '../../test-utils.js';
 import { computeQuadVertices } from '../shaders/quad.js';
 import { circleSizeOf, imageSizeOf, sizeOf, widthOf } from './drawn-bend.js';
 import { inversePositions, inverseRegion, movedPositions } from './drawn-inverse.js';
@@ -822,7 +822,9 @@ describe('the candidates of the shapes as they are drawn, half of them long', ()
 
   for (const place of HALF_PLACES) {
     for (const move of HALF_MOVES) {
-      it(`hold every feature drawn, half of them long: ${move}, ${place}`, () => {
+      it(`hold every feature drawn, half of them long: ${move}, ${place}`, {
+        timeout: testTimeout(30_000),
+      }, () => {
         // Every other position of the grid holds a long feature, of each shape in turn
         const features = positionsOf(place).map((position, k) => {
           if (k % 2 === 0) return featureAt(k, position);
@@ -842,7 +844,7 @@ describe('the candidates of the shapes as they are drawn, half of them long', ()
           null,
         );
         // Some thousands of probes: more than the default time under load
-      }, 30_000);
+      });
     }
   }
 });

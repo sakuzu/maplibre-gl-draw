@@ -11,7 +11,7 @@
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { DatasetOptions } from '../index.js';
-import { browserTimeout } from '../test-utils.js';
+import { testTimeout } from '../test-utils.js';
 import {
   type Bundle,
   bundlePage,
@@ -24,7 +24,7 @@ import {
 const CAMERA: Camera = { center: [138.73, 35.36], zoom: 14, pitch: 45 };
 
 // A test shows several stacks, each drawn until its index is settled
-vi.setConfig({ testTimeout: browserTimeout(120_000) });
+vi.setConfig({ testTimeout: testTimeout(120_000) });
 
 const RED = '#ff0000';
 const BLUE = '#0000ff';
@@ -58,7 +58,7 @@ beforeAll(async () => {
     );
     await w.e2e.terrain.addTestTerrain(w.map, 1, { flat: true });
   });
-}, browserTimeout(90_000));
+}, testTimeout(90_000));
 
 afterAll(async () => {
   await browser?.close();

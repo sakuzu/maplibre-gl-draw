@@ -129,14 +129,14 @@ import { createSelectionScope } from './view/ui/selection-scope.js';
 import { createSelectionExtensionRegistry } from './view/ui/selection-ui/extension-registry.js';
 
 /**
- * Scales a time limit of a test that runs a browser
+ * Scales a time limit of a test
  *
- * The browser tests render on software WebGL, which is several times slower on a CI runner
- * than on a development machine. The CI workflow sets `BROWSER_TEST_TIMEOUT_SCALE`; without it
- * the limit is used as written.
+ * A CI runner is several times slower than a development machine, most of all at the software
+ * WebGL the browser tests render on. The CI workflow sets `TEST_TIMEOUT_SCALE`; without it the
+ * limit is used as written.
  */
-export function browserTimeout(ms: number): number {
-  const scale = Number(process.env.BROWSER_TEST_TIMEOUT_SCALE ?? '1');
+export function testTimeout(ms: number): number {
+  const scale = Number(process.env.TEST_TIMEOUT_SCALE ?? '1');
   return Number.isFinite(scale) && scale > 0 ? ms * scale : ms;
 }
 

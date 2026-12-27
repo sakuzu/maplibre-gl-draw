@@ -18,7 +18,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createStore } from '../../store/built-in/create-store.js';
 import type { FeatureRowField, RowValues, Store, StoreChange } from '../../store/built-in/types.js';
-import { createMapStub } from '../../test-utils.js';
+import { createMapStub, testTimeout } from '../../test-utils.js';
 import type { Draw } from '../draw.js';
 import type { DocumentChange } from '../events.js';
 import type { EditCounts } from '../features.js';
@@ -179,7 +179,9 @@ const largest = new Map<string, number>();
 
 describe('the parts of a move and of its writing back', () => {
   for (const count of [1_000, 10_000, 100_000]) {
-    it(`take no more than twice the budget, the first a batch at most, with ${count} features`, async () => {
+    it(`take no more than twice the budget, the first a batch at most, with ${count} features`, {
+      timeout: testTimeout(120_000),
+    }, async () => {
       const { move, back } = await moveAndBack(count);
       for (const [name, edit] of [
         ['move', move],
@@ -194,7 +196,7 @@ describe('the parts of a move and of its writing back', () => {
         ).toBeLessThanOrEqual(BULK_PART_BUDGET_MS * 2);
         largest.set(`${name} ${count}`, Math.max(...edit.map((part) => part.rows)));
       }
-    }, 120_000);
+    });
   }
 
   it('write less than twice the rows in the largest part with 100,000 features as with 10,000', () => {

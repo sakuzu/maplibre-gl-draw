@@ -17,6 +17,7 @@ import {
   createCountedInstance,
   createSyntheticDrag,
   gridPoints,
+  testTimeout,
   WORK_SCENES,
 } from '../../test-utils.js';
 
@@ -67,12 +68,14 @@ async function dragStart(size: number): Promise<{ rowsAlone: number; moved: numb
 }
 
 describe(`${WORK_SCENES.dragFrame}: the start of a drag of many features selected by their IDs`, () => {
-  it('asks no row alone whether it is a row of the layer, at both sizes, and the drag is written', async () => {
+  it('asks no row alone whether it is a row of the layer, at both sizes, and the drag is written', {
+    timeout: testTimeout(60_000),
+  }, async () => {
     const small = await dragStart(2_000);
     const large = await dragStart(16_000);
     expect(small.rowsAlone, 'rows asked alone at 2,000').toBe(0);
     expect(large.rowsAlone, 'rows asked alone at 16,000').toBe(0);
     expect(small.moved).toBeCloseTo(0.5, 1);
     expect(large.moved).toBeCloseTo(0.5, 1);
-  }, 60_000);
+  });
 });

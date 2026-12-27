@@ -21,7 +21,7 @@ import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DrawDocument, Feature } from '../index.js';
 import { DEFAULT_SELECTION_CONFIG } from '../shared/config/selection.js';
-import { browserTimeout } from '../test-utils.js';
+import { testTimeout } from '../test-utils.js';
 import { TERRAIN_GHOST_OPACITY } from '../view/terrain/occlusion.js';
 import { rowFrameCorners } from '../view/ui/bulk-frames.js';
 import {
@@ -112,7 +112,7 @@ let bundle: Bundle;
 
 beforeAll(async () => {
   [browser, bundle] = await Promise.all([launchBrowser(), bundlePage()]);
-}, browserTimeout(60_000));
+}, testTimeout(60_000));
 
 afterAll(async () => {
   await browser?.close();
@@ -356,7 +356,7 @@ for (const map of MAPS) {
 
     beforeAll(async () => {
       page = await openPage(map);
-    }, browserTimeout(90_000));
+    }, testTimeout(90_000));
 
     afterAll(async () => {
       await page?.close();
@@ -371,7 +371,7 @@ for (const map of MAPS) {
     }
 
     it('every scene taken again, after the others, gives the same picture', {
-      timeout: browserTimeout(300_000),
+      timeout: testTimeout(300_000),
     }, async () => {
       const again = new Map<string, Picture>();
       for (const scene of scenes) again.set(scene.name, await take(page, scene));
@@ -496,7 +496,7 @@ for (const map of MAPS) {
 
     beforeAll(async () => {
       page = await openPage(map);
-    }, browserTimeout(90_000));
+    }, testTimeout(90_000));
 
     afterAll(async () => {
       await page?.close();
@@ -623,7 +623,7 @@ for (const map of MAPS) {
         const box = await pixelBoxAround(page, [handle.position], HANDLE_PAD_PX);
         boxes.set(`handle ${i}`, box);
       }
-    }, browserTimeout(90_000));
+    }, testTimeout(90_000));
 
     afterAll(async () => {
       await page?.close();
@@ -671,7 +671,7 @@ describe('the pictures of a selection of many features across the antimeridian',
 
   beforeAll(async () => {
     page = await openMapPage(browser, bundle, DATELINE_CAMERA);
-  }, browserTimeout(90_000));
+  }, testTimeout(90_000));
 
   afterAll(async () => {
     await page?.close();
@@ -738,7 +738,7 @@ describe('the pictures of shapes across the antimeridian', () => {
 
   beforeAll(async () => {
     page = await openMapPage(browser, bundle, ACROSS_SCENES[0].camera);
-  }, browserTimeout(90_000));
+  }, testTimeout(90_000));
 
   afterAll(async () => {
     await page?.close();
@@ -746,7 +746,7 @@ describe('the pictures of shapes across the antimeridian', () => {
 
   for (const name of ACROSS_NAMES) {
     it(`across/${name}: are those of the same shapes at 0 degrees`, {
-      timeout: browserTimeout(60_000),
+      timeout: testTimeout(60_000),
     }, async () => {
       const taken = new Map<string, Picture>();
       for (const scene of ACROSS_SCENES.filter((each) => each.scene === name)) {
@@ -783,14 +783,14 @@ describe('the picture of a line across the antimeridian on the terrain', () => {
       const w = window as unknown as PicturesWindow;
       await w.e2e.terrain.addTestTerrain(w.map, exaggeration, { flat: true });
     }, TERRAIN_EXAGGERATION);
-  }, browserTimeout(90_000));
+  }, testTimeout(90_000));
 
   afterAll(async () => {
     await page?.close();
   });
 
   it(`${ACROSS_TERRAIN_SCENE.name}: has the line on the antimeridian and on both sides of it`, {
-    timeout: browserTimeout(60_000),
+    timeout: testTimeout(60_000),
   }, async () => {
     const { name, document } = ACROSS_TERRAIN_SCENE;
     await watchRowsDraws(page);
@@ -869,7 +869,7 @@ describe('the pictures of the points behind the peak', () => {
       const w = window as unknown as PicturesWindow;
       await w.e2e.terrain.addTestTerrain(w.map, exaggeration);
     }, TERRAIN_EXAGGERATION);
-  }, browserTimeout(90_000));
+  }, testTimeout(90_000));
 
   afterAll(async () => {
     await page?.close();
@@ -933,7 +933,7 @@ for (const map of MAPS) {
 
     beforeAll(async () => {
       page = await openPage(map);
-    }, browserTimeout(90_000));
+    }, testTimeout(90_000));
 
     afterAll(async () => {
       await page?.close();
@@ -948,7 +948,7 @@ for (const map of MAPS) {
     }
 
     it('every scene taken again, after the others, gives the same picture', {
-      timeout: browserTimeout(300_000),
+      timeout: testTimeout(300_000),
     }, async () => {
       const again = new Map<string, Picture>();
       for (const scene of scenes) again.set(scene.name, await take(page, scene));
@@ -1326,7 +1326,7 @@ for (const map of DRAG_MAPS) {
 
     beforeAll(async () => {
       page = await openDragPage(map);
-    }, browserTimeout(90_000));
+    }, testTimeout(90_000));
 
     afterAll(async () => {
       await page?.close();
@@ -1334,7 +1334,7 @@ for (const map of DRAG_MAPS) {
 
     for (const scene of DRAG_SCENES.filter((s) => s.map === map)) {
       it(`${scene.name}: the feature is drawn where its write lands it, while it is dragged`, {
-        timeout: browserTimeout(60_000),
+        timeout: testTimeout(60_000),
       }, async () => {
         /** Selects, drags and lets go: the pictures and the changes during and after */
         const dragOnce = async () => {
@@ -1405,7 +1405,7 @@ for (const map of VERTEX_DRAG_MAPS) {
 
     beforeAll(async () => {
       page = await openDragPage(map);
-    }, browserTimeout(90_000));
+    }, testTimeout(90_000));
 
     afterAll(async () => {
       await page?.close();
@@ -1413,7 +1413,7 @@ for (const map of VERTEX_DRAG_MAPS) {
 
     for (const scene of VERTEX_DRAG_SCENES.filter((s) => s.map === map)) {
       it(`${scene.name}: the vertices are drawn where their write lands them, while dragged`, {
-        timeout: browserTimeout(60_000),
+        timeout: testTimeout(60_000),
       }, async () => {
         const still = await take(page, { document: scene.document, calls: [] });
         await page.evaluate((selected) => {
@@ -1488,7 +1488,7 @@ for (const map of VERTEX_DRAG_MAPS) {
 
     beforeAll(async () => {
       page = await openDragPage(map);
-    }, browserTimeout(90_000));
+    }, testTimeout(90_000));
 
     afterAll(async () => {
       await page?.close();
@@ -1496,7 +1496,7 @@ for (const map of VERTEX_DRAG_MAPS) {
 
     for (const scene of HANDLE_DRAG_SCENES.filter((s) => s.map === map)) {
       it(`${scene.name}: the feature is drawn as its write lands it, while the handle is dragged`, {
-        timeout: browserTimeout(60_000),
+        timeout: testTimeout(60_000),
       }, async () => {
         const still = await take(page, { document: scene.document, calls: [] });
         await page.evaluate((selected) => {
@@ -1697,7 +1697,7 @@ for (const map of DRAG_MAPS) {
 
     beforeAll(async () => {
       page = await openDragPage(map);
-    }, browserTimeout(90_000));
+    }, testTimeout(90_000));
 
     afterAll(async () => {
       await page?.close();
@@ -1705,7 +1705,7 @@ for (const map of DRAG_MAPS) {
 
     for (const scene of TRANSFORM_SCENES.filter((s) => s.map === map)) {
       it(`${scene.name}: the features are drawn where the write lands them, while it is dragged`, {
-        timeout: browserTimeout(60_000),
+        timeout: testTimeout(60_000),
       }, async () => {
         // While it turns, the frames of the selection are the boxes of the document with their
         // corners turned, and once written the boxes of the features turned, which differ: the
@@ -1785,7 +1785,7 @@ for (const map of DRAG_MAPS) {
 
     for (const scene of LOCK_SCENES.filter((s) => s.map === map)) {
       it(`${scene.name}: the locked feature stays where it is, and the others are drawn where the write lands them`, {
-        timeout: browserTimeout(60_000),
+        timeout: testTimeout(60_000),
       }, async () => {
         // The frame and the handles are drawn with nothing: the frame holds the locked feature,
         // and only the features are compared

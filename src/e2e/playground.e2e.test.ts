@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
 import { build } from 'vite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { browserTimeout } from '../test-utils.js';
+import { testTimeout } from '../test-utils.js';
 import { type E2EWindow, launchBrowser, settle } from './harness.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -55,7 +55,7 @@ beforeAll(async () => {
       files.set(file.fileName, file.type === 'chunk' ? file.code : file.source);
     }
   }
-}, browserTimeout(120_000));
+}, testTimeout(120_000));
 
 afterAll(async () => {
   await browser?.close();
@@ -89,7 +89,7 @@ async function open(
   await page.waitForFunction(
     () => (window as unknown as Partial<E2EWindow>).map?.isStyleLoaded() === true,
     undefined,
-    { timeout: browserTimeout(30_000) },
+    { timeout: testTimeout(30_000) },
   );
   await settle(page);
   return { page, context, errors };
@@ -104,7 +104,7 @@ describe('the playground', () => {
       () => document.documentElement.dataset.showcase === 'ready',
       undefined,
       {
-        timeout: browserTimeout(30_000),
+        timeout: testTimeout(30_000),
       },
     );
     const drawing = await page.evaluate(() => {
@@ -167,7 +167,7 @@ describe('the playground', () => {
     await expect
       .poll(
         () => lists.evaluateAll((items) => items.map((item) => item.getAttribute('aria-label'))),
-        { timeout: browserTimeout(5_000) },
+        { timeout: testTimeout(5_000) },
       )
       .toEqual(['Land use', 'Density']);
     const entries = (name: string) =>
@@ -283,7 +283,7 @@ describe('the playground', () => {
             return r.left > window.innerWidth / 2 && r.height > window.innerHeight / 2;
           }),
         undefined,
-        { timeout: browserTimeout(10_000) },
+        { timeout: testTimeout(10_000) },
       );
       await check('with a feature selected');
       await context.close();
@@ -355,7 +355,7 @@ describe('the playground', () => {
       await page.waitForFunction(
         () => (window as unknown as E2EWindow).draw.features.count() === 4,
         undefined,
-        { timeout: browserTimeout(10_000) },
+        { timeout: testTimeout(10_000) },
       );
       const selected = await page.evaluate(() =>
         (window as unknown as E2EWindow).draw.selection.get().ids.toArray(),
@@ -369,7 +369,7 @@ describe('the playground', () => {
           return wanted.every((id) => draw.features.get(id)?.style.fillColor === '#f08c00');
         },
         ids,
-        { timeout: browserTimeout(10_000) },
+        { timeout: testTimeout(10_000) },
       );
       await context.close();
       expect(errors).toEqual([]);
@@ -407,7 +407,7 @@ describe('the playground', () => {
     await page.waitForFunction(
       (wanted) => (window as unknown as E2EWindow).draw.selection.get().ids.count() === wanted,
       made,
-      { timeout: browserTimeout(10_000) },
+      { timeout: testTimeout(10_000) },
     );
     expect(await count.textContent()).toBe(`${made} selected`);
     await context.close();
@@ -466,14 +466,14 @@ describe('the playground', () => {
       (feature) =>
         (window as unknown as E2EWindow).draw.features.get(feature)?.properties.name === 'one',
       id,
-      { timeout: browserTimeout(10_000) },
+      { timeout: testTimeout(10_000) },
     );
     expect(await button.textContent()).toBe('Take back (1)');
     await button.click();
     await page.waitForFunction(
       () => (window as unknown as E2EWindow).draw.features.count() === 0,
       undefined,
-      { timeout: browserTimeout(10_000) },
+      { timeout: testTimeout(10_000) },
     );
     expect(await button.textContent()).toBe('Take back (0)');
     expect(await button.isDisabled()).toBe(true);

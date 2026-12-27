@@ -18,7 +18,7 @@
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DatasetRow, FeatureInput } from '../index.js';
-import { browserTimeout } from '../test-utils.js';
+import { testTimeout } from '../test-utils.js';
 import {
   type Bundle,
   bundlePage,
@@ -85,7 +85,7 @@ beforeAll(async () => {
     await w.e2e.terrain.addTestTerrain(w.map, exaggeration);
   }, EXAGGERATION);
   await settle(page);
-}, browserTimeout(90_000));
+}, testTimeout(90_000));
 
 afterAll(async () => {
   await browser?.close();
