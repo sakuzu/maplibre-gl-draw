@@ -1428,6 +1428,12 @@ describe('the extents of the rows moved across the antimeridian', () => {
       const frame = (): Promise<void> =>
         new Promise((resolve) => requestAnimationFrame(() => resolve()));
       const runs = () => w.rowExtents()?.passRuns.edge ?? 0;
+      // The extents are read back some frames after the picture, as soon as the GPU is done
+      const gl = w.map.getCanvas().getContext('webgl2') as WebGL2RenderingContext;
+      for (let i = 0; i < 5; i++) {
+        gl.finish();
+        await frame();
+      }
       let renders = 0;
       const count = () => {
         renders++;

@@ -8,9 +8,10 @@
  * The values that come are those the target of the aggregates holds (`readMotionExtents`, which
  * reads it at once), they come within 5 frames of the gathering pass, with nothing but the drawing
  * itself asking for frames, and the boxes made of them hold the shapes as drawn, worked out in
- * float64. The drawing asks for no frame once they came. Nothing of the readback is held before the
- * sketch, nor after it, and a context lost drops what was read: it is read again once the context
- * is back.
+ * float64. The drawing asks for no frame once they came. The frames are counted with the GPU done
+ * with each before the next (`gpuDone`): how far it lags behind is that of the machine. Nothing of
+ * the readback is held before the sketch, nor after it, and a context lost drops what was read: it
+ * is read again once the context is back.
  *
  * With `RECORD_EXTENTS` set, the frames each reading took and the counts of the passes are printed.
  */
@@ -84,6 +85,8 @@ interface PageWindow {
   gpuLedger: () => { snapshot(): { bytes: number; byPart: Record<string, number> } };
   /** Draws frames until nothing is left to do */
   settled: () => Promise<void>;
+  /** Waits for the GPU to be done with what was drawn, then for the next frame */
+  gpuDone: () => Promise<void>;
   /** Puts the sketch that moves features, in place of the one before */
   move: (ids: readonly string[], operation: TransformOperation) => void;
 }
@@ -112,6 +115,10 @@ beforeAll(async () => {
     };
     const frame = (): Promise<void> =>
       new Promise((resolve) => requestAnimationFrame(() => resolve()));
+    w.gpuDone = () => {
+      (w.map.getCanvas().getContext('webgl2') as WebGL2RenderingContext).finish();
+      return frame();
+    };
     w.settled = async () => {
       for (let i = 0; i < 4 || w.draw.hasPendingWork() || !w.map.loaded(); i++) {
         if (i >= most) throw new Error('the drawing did not finish');
@@ -217,14 +224,12 @@ async function watch(ids: readonly string[], operation: TransformOperation): Pro
   const watched = await page.evaluate(
     async ({ ids, operation, most }) => {
       const w = window as unknown as PageWindow;
-      const { map } = w;
+      const { map, gpuDone } = w;
       let drawn = 0;
       const count = (): void => {
         drawn++;
       };
       map.on('render', count);
-      const frame = (): Promise<void> =>
-        new Promise((resolve) => requestAnimationFrame(() => resolve()));
       const runs = (): PassCounts => {
         const { passRuns } = w.rowExtents() ?? {};
         return { ...(passRuns ?? { edge: 0, gather: 0, compact: 0 }) };
@@ -235,7 +240,7 @@ async function watch(ids: readonly string[], operation: TransformOperation): Pro
       let gatheredAt = -1;
       let cameAt = -1;
       for (let i = 0; i < most && cameAt < 0; i++) {
-        await frame();
+        await gpuDone();
         if (gatheredAt < 0 && runs().gather > before.gather) gatheredAt = drawn;
         const back = w.readBack();
         if (gatheredAt >= 0 && back && JSON.stringify(back) !== JSON.stringify(was)) cameAt = drawn;
@@ -243,9 +248,9 @@ async function watch(ids: readonly string[], operation: TransformOperation): Pro
       if (cameAt < 0) throw new Error('the values did not come');
       const passRuns = runs();
       // With nothing asking for a frame the map draws no more, within a frame or two
-      for (let i = 0; i < 5; i++) await frame();
+      for (let i = 0; i < 5; i++) await gpuDone();
       const still = drawn;
-      for (let i = 0; i < 20; i++) await frame();
+      for (let i = 0; i < 20; i++) await gpuDone();
       map.off('render', count);
       return {
         frames: cameAt - gatheredAt,
@@ -346,9 +351,7 @@ describe('change 202: the extents of the aggregates read back', () => {
           await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
         }
         w.move(ids, last);
-        for (let i = 0; i < 20; i++) {
-          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-        }
+        for (let i = 0; i < 20; i++) await w.gpuDone();
         const after = { ...(w.rowExtents()?.passRuns as PassCounts) };
         return { before, after };
       },
