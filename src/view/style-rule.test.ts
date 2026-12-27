@@ -194,6 +194,21 @@ describe('evaluateStyleRule continuous', () => {
     expect(evaluateStyleRule(rule, { ratio: 1000 })).toBe('#ffffff');
   });
 
+  it('a range with no finite length gives the first color below max, and the last from it', () => {
+    const ranges = [
+      [-Infinity, 0],
+      [-Infinity, 1.7e308],
+      [-1.7e308, 1.7e308],
+    ];
+    for (const [min, max] of ranges) {
+      const wide: StyleRule = { ...rule, min, max };
+      expect(evaluateStyleRule(wide, { ratio: -5 })).toBe('#000000');
+      expect(evaluateStyleRule(wide, { ratio: max })).toBe('#ffffff');
+    }
+    const endless: StyleRule = { ...rule, min: -Infinity, max: Infinity };
+    expect(evaluateStyleRule(endless, { ratio: 5 })).toBe('#000000');
+  });
+
   it('interpolation across hues is also done per OKLab component', () => {
     // The value obtained by inverse-transforming the midpoint (0.53998, 0.09620, -0.09284)
     // of red OKLab(0.62796, 0.22486, 0.12585) and blue OKLab(0.45201, -0.03246, -0.31153)

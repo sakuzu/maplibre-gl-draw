@@ -64,6 +64,9 @@ the project follows semantic versioning.
 - `datasets.add` and `setStyleRule` of a dataset refuse with `invalidInput`
   a style rule that is not usable, and take the usable part of one with a
   part missing. The drawing could throw on such a rule.
+- A `continuous` rule whose range has no finite length, such as one with a
+  `min` of `-Infinity`, gives the first color of its ramp below `max`. The
+  rows were not visible.
 - A `categorical` rule gives `other` for an attribute such as
   `constructor`, which is not a key of its `map`.
 
