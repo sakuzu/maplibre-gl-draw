@@ -400,7 +400,11 @@ describe.each(SURFACES)('a line on the %s written longer than its run', (surface
       render();
       for (const id of watched) expectOnGpu(instance, id, mirrors, `frame ${frame}`);
       if (chunk.job === null && !chunk.stale) landed = frame;
-      else expect(rowOf(instance, watched[0]).set, `frame ${frame}: its set`).not.toBe(0);
+      else {
+        expect(rowOf(instance, watched[0]).set, `frame ${frame}: its set`).not.toBe(0);
+        // The map draws no other frame unless it is asked for one
+        expect(instance.draw.hasPendingWork(), `frame ${frame}: asks for a frame`).toBe(true);
+      }
     }
     expect(landed, 'built').toBeGreaterThanOrEqual(0);
     // Drawn at its new length from the frame the chunk built is

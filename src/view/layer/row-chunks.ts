@@ -844,6 +844,8 @@ export class RowChunks<G extends object, S extends RowSet<G>> {
           rows.disposeChunk(result);
           result = null;
           chunk.stale = true;
+          // Nothing else asks for the frame that starts it again
+          this.left = true;
         }
         chunk.written = null;
         return true;

@@ -557,6 +557,10 @@ describe('a row written while its chunk is re-packed that no longer fits the pla
       instance.map.render();
       landed = chunk.job === null && !(chunk as { stale?: boolean }).stale;
       expectWritten(3, `frame ${frame}${landed ? ', landed' : ''}`);
+      // The map draws no other frame unless it is asked for one
+      if (!landed) {
+        expect(instance.draw.hasPendingWork(), `frame ${frame}: asks for a frame`).toBe(true);
+      }
     }
     expect(landed, 'the build landed').toBe(true);
     expect(counts.starts, 'the builds started').toBe(2);
