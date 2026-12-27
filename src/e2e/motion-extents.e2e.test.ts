@@ -1431,7 +1431,11 @@ describe('the extents of the rows moved across the antimeridian', () => {
       // The extents are read back some frames after the picture, as soon as the GPU is done
       const gl = w.map.getCanvas().getContext('webgl2') as WebGL2RenderingContext;
       for (let i = 0; i < 5; i++) {
-        gl.finish();
+        // Reading a pixel waits for what was drawn before it; Chromium makes a flush of `finish`
+        const bound = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, bound);
         await frame();
       }
       let renders = 0;
