@@ -131,10 +131,10 @@ export interface VertexSelection {
 /**
  * The style a feature carries in `Feature.style`, overriding the defaults key by key
  *
- * Every key is optional. A color key left unset takes the color of the layer's style rule
- * ({@link StyleRule}) when the layer has one, and any other key left unset takes the value of the
- * layer's base style ({@link LayerBaseStyle}) or the default of the `style` option
- * ({@link FeatureStyleConfig}). The precedence is "the feature's own key > the layer's style rule
+ * Every key is optional. The color key of the channel of the type ({@link getStyleRuleChannel})
+ * left unset takes the color of the layer's style rule ({@link StyleRule}) when the layer has one,
+ * and any other key left unset takes the value of the layer's base style ({@link LayerBaseStyle})
+ * or the default of the `style` option ({@link FeatureStyleConfig}). The precedence is "the feature's own key > the layer's style rule
  * > the layer's base style > the default". Colors are CSS colors.
  *
  * Each feature type reads its own keys:

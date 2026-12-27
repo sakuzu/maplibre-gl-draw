@@ -96,9 +96,9 @@ draw.features.update(featureId, {
 
 ## Defaults
 
-The look of a feature with no style of its own is set for the instance
-with the option `style`, one `FeatureStyle` per kind: `point`, `line`,
-`polygon`, `circle` and `image`. A key left out keeps the built-in
+The keys that neither a feature nor its layer gives are set for the
+instance with the option `style`, one `FeatureStyle` per kind: `point`,
+`line`, `polygon`, `circle` and `image`. A key left out keeps the built-in
 default.
 
 ```ts

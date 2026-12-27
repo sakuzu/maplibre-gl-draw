@@ -367,9 +367,11 @@ const attributes = Object.entries(feature.properties).filter(
 `feature.style` is a
 [`FeatureStyle`](../api/maplibre-gl-draw/interfaces/FeatureStyle.md), `{}`
 when the feature has no look of its own. A key that is not set takes the
-color of the style rule of its layer, the value of the `baseStyle` of its
-layer, or the default of the instance (the `style` option), the first of
-them there is. Which keys apply depends on the type.
+value of the `baseStyle` of its layer, or the default of the instance (the
+`style` option) when the layer gives none. The style rule of the layer goes
+over both for one key: `pointColor` of a point, `strokeColor` of a line and
+`fillColor` of an area. An Image and a feature of a custom type take no
+`baseStyle`. Which keys apply depends on the type.
 
 - Point and MultiPoint: `pointColor`, `pointRadius`, `pointShape`,
   `pointOpacity`, `pointStrokeColor` and `pointStrokeWidth` (the outline

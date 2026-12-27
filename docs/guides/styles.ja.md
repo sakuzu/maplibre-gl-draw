@@ -95,7 +95,7 @@ draw.features.update(featureId, {
 
 ## 既定値
 
-自分のスタイルを持たない地物の見た目は、インスタンスのオプション
+地物もレイヤーも決めていないキーの見た目は、インスタンスのオプション
 `style` で設定します。種類ごとに 1 つの `FeatureStyle` を渡します。
 種類は `point`、`line`、`polygon`、`circle`、`image` です。省略した
 キーは組み込みの既定値のままです。
