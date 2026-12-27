@@ -11,7 +11,7 @@
  * kept.
  */
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import {
   createCountedInstance,
   expectNotProportional,
@@ -25,7 +25,6 @@ import type { DrawDocument, Feature, Group } from '../model.js';
 const instances: ReturnType<typeof createCountedInstance>[] = [];
 
 afterEach(() => {
-  vi.restoreAllMocks();
   for (const instance of instances.splice(0)) instance.draw.destroy();
 });
 
@@ -327,8 +326,6 @@ describe('a document of the library loaded', () => {
   ])(
     'with $what writes and reads as much per item at both sizes',
     async ({ alternate }) => {
-      // The clock stopped: the load is not cut into parts by the time the machine takes
-      vi.spyOn(performance, 'now').mockReturnValue(0);
       const small = await loadWork(SIZES[0], alternate);
       const large = await loadWork(SIZES[1], alternate);
       expect(large.writes / small.writes).toBeLessThan(2);

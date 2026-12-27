@@ -25,6 +25,7 @@ import type { Geometry } from 'geojson';
 import { describe, expect, it } from 'vitest';
 import type { Layer } from '../../api/model.js';
 import { DrawError } from '../../shared/errors.js';
+import { runClock } from '../../test-support/clock.js';
 import { countsOf, expectNotProportional, testTimeout, workDuring } from '../../test-utils.js';
 import { storeOf } from './create-store.js';
 import { openDocument } from './document.js';
@@ -40,6 +41,9 @@ import type {
   StoreChange,
   StoreGroup,
 } from './types.js';
+
+// It takes the time of the machine
+runClock();
 
 // ---------------------------------------------------------------------------------------------
 // What the tests write

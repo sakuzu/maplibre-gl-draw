@@ -7,6 +7,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import { runClock } from '../test-support/clock.js';
 import {
   addBoxTurns,
   addRegionTurns,
@@ -16,6 +17,9 @@ import {
 import { rangeRebasedOrigin } from './shaders/retained-origin.js';
 import type { InverseRegion } from './sketch/drawn-inverse.js';
 import { copyShares, turnReach, type ViewRange } from './viewport.js';
+
+// It takes the time of the machine
+runClock();
 
 /** A frame of the flat map with a view narrower than the world */
 function viewOf(west: number, east: number): ViewRange {

@@ -10,6 +10,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { Coordinate } from '../../../store/types.js';
+import { runClock } from '../../../test-support/clock.js';
 import {
   DRAPE_DASH_TEXEL,
   DRAPE_SELECTION_TEXEL,
@@ -19,6 +20,9 @@ import {
 } from './bin-store.js';
 import { binTile, type DrapeElement, type DrapeTile, drapeSelectionKey } from './binning.js';
 import { buildDrapeGeometry } from './geometry.js';
+
+// It takes the time of the machine
+runClock();
 
 /** Derives the bounding box from a geometry (test helper) */
 function geometryBounds(geometry: ReturnType<typeof buildDrapeGeometry>) {

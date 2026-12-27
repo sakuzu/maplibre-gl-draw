@@ -25,6 +25,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createStore } from '../../store/built-in/create-store.js';
 import { tableReadsOf } from '../../store/built-in/feature-tables.js';
 import type { Store as RowStore } from '../../store/built-in/types.js';
+import { runClock } from '../../test-support/clock.js';
 import {
   createCountedInstance,
   createCountingGL,
@@ -40,6 +41,9 @@ import type { ContainerPosition, Feature, ItemFilter } from '../model.js';
 import { createDrawOnEngine } from './create-draw.js';
 import { createEngine, type Engine } from './engine.js';
 import { checkDrawOptions, toEngineOptions } from './options.js';
+
+// It takes the time of the machine
+runClock();
 
 const VISIBLE: ItemFilter = { visible: true };
 

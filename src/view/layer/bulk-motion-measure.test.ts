@@ -43,6 +43,7 @@ import { DEFAULT_SELECTION_CONFIG } from '../../shared/config/selection.js';
 import { applyMarginToBoundingBox } from '../../shared/math/index.js';
 import { createStore } from '../../store/built-in/create-store.js';
 import type { Store as RowStore } from '../../store/built-in/types.js';
+import { runClock } from '../../test-support/clock.js';
 import {
   createCountingGL,
   createDrawingMapStub,
@@ -54,6 +55,9 @@ import { BulkFramesRenderer } from '../ui/bulk-frames.js';
 import { SelectedRows } from '../ui/bulk-selection.js';
 import { computeResizeHandles, computeRotateHandle } from '../ui/handles.js';
 import type { BoundingBoxCoords } from '../ui/selection-ui/index.js';
+
+// It takes the time of the machine
+runClock();
 
 /** The radius of a Circle, in its properties */
 const RADIUS_KEY = 'maplibre-gl-draw:radiusMeters';

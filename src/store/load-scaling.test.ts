@@ -29,9 +29,13 @@ import { connectStoreEvents, createEventHub } from '../api/impl/events.js';
 import type { DocumentGroup, DocumentLayer } from '../api/model.js';
 import type { FeatureCoordinates } from '../shared/types/model.js';
 import { geometryFromCoordinates } from '../shared/utils/coordinates.js';
+import { runClock } from '../test-support/clock.js';
 import { createResourceDeps, createTestDocument, testTimeout } from '../test-utils.js';
 import { createStore } from './built-in/create-store.js';
 import type { Data, Feature } from './types.js';
+
+// It takes the time of the machine
+runClock();
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;

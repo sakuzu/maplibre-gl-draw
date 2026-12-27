@@ -15,6 +15,7 @@
 import { describe, expect, it } from 'vitest';
 import { coordinatesOf } from '../shared/utils/coordinates.js';
 import type { BoundingBox, Coordinate, Feature } from '../store/types.js';
+import { runClock } from '../test-support/clock.js';
 import { datasetFrame, drawDatasets } from '../test-support/datasets.js';
 import { toRow } from '../test-utils.js';
 import type { DisplayBatchTarget } from './dataset.js';
@@ -35,6 +36,9 @@ import {
 } from './thinning.js';
 import type { DatasetOptions, DatasetRow } from './types.js';
 import { normalizeDisplayFeature } from './types.js';
+
+// It takes the time of the machine
+runClock();
 
 /** Viewport covering the whole globe */
 const WORLD: BoundingBox = { minX: -180, minY: -85, maxX: 180, maxY: 85 };

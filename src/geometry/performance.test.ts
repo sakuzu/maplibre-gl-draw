@@ -19,6 +19,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import { runClock } from '../test-support/clock.js';
 import { intersection, unionAll } from './boolean.js';
 import { buffer } from './buffer.js';
 import { toMultiPolygonCoordinates } from './coords.js';
@@ -29,6 +30,9 @@ import type {
   MultiPolygonCoordinates,
   PolygonCoordinates,
 } from './types.js';
+
+// It takes the time of the machine
+runClock();
 
 // ---------------------------------------------------------------------------
 // Thresholds (3 times the design values)

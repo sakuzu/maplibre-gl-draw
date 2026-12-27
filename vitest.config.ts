@@ -8,8 +8,11 @@ export default defineConfig({
   test: {
     globals: true,
     environment: 'node',
+    // The clock is stopped: a slow machine runs the same parts and frames as a fast one
+    setupFiles: ['./src/test-support/stopped-clock.ts'],
     testTimeout: testTimeout(5_000),
-    hookTimeout: testTimeout(10_000),
+    // Closing a browser takes long while every core is at work
+    hookTimeout: testTimeout(30_000),
     // The tests of the gates of scripts/gates/ run with the library's
     include: ['src/**/*.test.ts', 'scripts/gates/**/*.test.mjs'],
     // The end-to-end tests start a browser and run separately (`npm run test:e2e`)

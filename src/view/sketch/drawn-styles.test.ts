@@ -17,7 +17,7 @@
  *   with the same look in a new object tells nothing of the looks
  */
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { Draw, FeatureStyle, SketchEdit } from '../../index.js';
 import { mergedRecord } from '../../shared/utils/feature-patch.js';
 import type { DrawnRows, InPlaceRowWrite } from '../../store/built-in/drawn-rows.js';
@@ -29,7 +29,6 @@ type Instance = ReturnType<typeof createCountedInstance>;
 const instances: Instance[] = [];
 
 afterEach(() => {
-  vi.restoreAllMocks();
   for (const instance of instances.splice(0)) instance.draw.destroy();
 });
 
@@ -456,8 +455,6 @@ describe('the work of a look put over one row of many', () => {
   it('rewrites that row alone, and nothing of the looks when the look is the same', {
     timeout: testTimeout(60_000),
   }, () => {
-    // The clock stopped: the frames that draw the rows first do not depend on the machine
-    vi.spyOn(performance, 'now').mockReturnValue(0);
     const small = told(1_000);
     const large = told(100_000);
     for (const work of [small, large]) {
