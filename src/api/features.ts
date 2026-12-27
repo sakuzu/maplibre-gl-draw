@@ -564,7 +564,7 @@ export interface FeaturesCollection {
    * @param values - The values, in the order their changes arrived
    * @param options - Where the writes come from (`'local'` when left out; an extension that
    *   writes back the edits of the user names its own source), whether they ignore the
-   *   locks, and the keys of the attributes it leaves as they are
+   *   locks, and the keys of the attributes, the features and the groups it leaves as they are
    * @returns The counts of the edit, or `null` when it is refused (read-only, or every feature
    *   is locked)
    * Values are used up by what is written back of them. A `restore` that stopped
@@ -650,6 +650,16 @@ export interface RestoreOptions extends EditOptions {
    * when left out.
    */
   exceptProperties?: readonly string[];
+  /**
+   * The IDs of features and groups the restore writes nothing of: each stays as it is now,
+   * there or deleted, for a caller whose change of them was already taken back another way
+   * (a change a server refused, say). The features of a group named here are written unless
+   * they are named too; one that would go back into the group while it is not there goes into
+   * the layer. What is named is counted nowhere, and its values are used up with the rest once
+   * the restore is over: give the same IDs again to go on with one that stopped. An ID the
+   * values do not hold changes nothing. None when left out.
+   */
+  exceptIds?: readonly string[];
 }
 
 /** The options of `features.duplicate`. */

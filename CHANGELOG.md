@@ -25,6 +25,9 @@ the project follows semantic versioning.
 - `FeatureStyleSample.layerId`: the function given to `features.updateAll`
   is told the layer of the features, and is called for each layer of
   features that look the same.
+- `RestoreOptions.exceptIds`, the features and the groups `features.restore`
+  writes nothing of, for an extension that takes a step back of which a
+  part was already taken back another way.
 
 ### Changed in 3.1.0
 

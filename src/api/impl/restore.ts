@@ -39,7 +39,6 @@
  */
 
 import type { BulkRowWork } from '../../operations/bulk-work.js';
-import { axesField } from '../../shared/utils/position-axes.js';
 import { sameValue } from '../../shared/utils/same-value.js';
 import {
   compareRings,
@@ -49,7 +48,6 @@ import {
 } from '../../shared/utils/vertex-changes.js';
 import { countWork, type WorkCounts } from '../../shared/work-counts.js';
 import { NO_GEOMETRY_TYPE } from '../../store/built-in/geometry-column.js';
-import type { RowGeometries } from '../../store/built-in/row-geometries.js';
 import type {
   FeatureRowField,
   FeatureTables,
@@ -71,6 +69,7 @@ import {
   sharedValuesOf,
   type ValueRows,
 } from './feature-values.js';
+import { GeometryBuilder } from './geometry-builder.js';
 import {
   groupLocked,
   invalidInput,
@@ -109,105 +108,19 @@ const NOT_GIVEN: unique symbol = Symbol('not given');
 /** No key left as it is */
 const NO_FIELDS: ReadonlySet<FeatureRowField> = new Set();
 
+/** No feature and no group left as it is */
+const NO_IDS: ReadonlySet<string> = new Set();
+
+/** What a `restore` leaves as it is */
+interface Excepted {
+  /** The fields left as they are on the rows that are there (`exceptProperties`) */
+  readonly fields: ReadonlySet<FeatureRowField>;
+  /** The IDs of the features and the groups nothing is written of (`exceptIds`) */
+  readonly ids: ReadonlySet<string>;
+}
+
 /** The index of the geometry of a row that is not one of the geometries before (`GeometryBuilder`) */
 const NO_SOURCE = -1;
-
-/** Geometries put together as one column */
-class GeometryBuilder {
-  types: Uint8Array;
-  partStarts: Int32Array;
-  ringStarts: Int32Array;
-  positionStarts: Int32Array;
-  coordinates: Float64Array;
-  rows = 0;
-  parts = 0;
-  rings = 0;
-  positions = 0;
-  readonly valuesPerPosition: number;
-  /** The axes of each row, made with the first row that has some */
-  axes: (VertexGeometry['axes'] | undefined)[] | undefined;
-
-  constructor(rows: number, valuesPerPosition: number) {
-    this.valuesPerPosition = valuesPerPosition;
-    this.types = new Uint8Array(rows);
-    this.partStarts = new Int32Array(rows + 1);
-    this.ringStarts = new Int32Array(rows + 1);
-    this.positionStarts = new Int32Array(rows + 1);
-    this.coordinates = new Float64Array(rows * valuesPerPosition * 4);
-  }
-
-  /** Room for `count` more entries in an array of starts */
-  static #grown(array: Int32Array, needed: number): Int32Array {
-    if (needed <= array.length) return array;
-    const out = new Int32Array(Math.max(needed, array.length * 2));
-    out.set(array);
-    return out;
-  }
-
-  /**
-   * Adds a geometry: the rows of a column read in place, or one of its own, with its axes. A
-   * value its column does not hold is not there (NaN)
-   */
-  add(g: VertexGeometry, type: number): void {
-    const n = this.valuesPerPosition;
-    const stride = g.valuesPerPosition;
-    const width = Math.min(stride, n);
-    const parts = g.ringStarts.length - 1;
-    const firstRing = parts >= 0 ? g.ringStarts[0] : 0;
-    const ringCount = parts >= 0 ? g.ringStarts[parts] - firstRing : 0;
-    const firstPosition = g.positionStarts[firstRing] ?? 0;
-    const positionCount =
-      (g.positionStarts[firstRing + ringCount] ?? firstPosition) - firstPosition;
-    this.types[this.rows] = type;
-    if (g.axes !== undefined) {
-      this.axes ??= new Array<VertexGeometry['axes'] | undefined>(this.types.length).fill(
-        undefined,
-      );
-      this.axes[this.rows] = g.axes;
-    }
-    this.ringStarts = GeometryBuilder.#grown(this.ringStarts, this.parts + parts + 1);
-    for (let p = 1; p <= parts; p++) {
-      this.ringStarts[this.parts + p] = this.rings + (g.ringStarts[p] - firstRing);
-    }
-    this.positionStarts = GeometryBuilder.#grown(this.positionStarts, this.rings + ringCount + 1);
-    for (let r = 1; r <= ringCount; r++) {
-      this.positionStarts[this.rings + r] =
-        this.positions + (g.positionStarts[firstRing + r] - firstPosition);
-    }
-    const needed = (this.positions + positionCount) * n;
-    if (needed > this.coordinates.length) {
-      const out = new Float64Array(Math.max(needed, this.coordinates.length * 2));
-      out.set(this.coordinates);
-      this.coordinates = out;
-    }
-    for (let q = 0; q < positionCount; q++) {
-      const from = (firstPosition + q) * stride;
-      const to = (this.positions + q) * n;
-      for (let v = 0; v < n; v++) {
-        this.coordinates[to + v] = v < width ? g.coordinates[from + v] : Number.NaN;
-      }
-    }
-    this.parts += Math.max(parts, 0);
-    this.rings += ringCount;
-    this.positions += positionCount;
-    this.rows += 1;
-    this.partStarts[this.rows] = this.parts;
-  }
-
-  /** The column */
-  build(): GeometryColumn {
-    const column: RowGeometries = {
-      types: this.types.subarray(0, this.rows),
-      ...axesField(this.axes?.slice(0, this.rows)),
-      coordinates: this.coordinates.subarray(0, this.positions * this.valuesPerPosition),
-      valuesPerPosition: this.valuesPerPosition,
-      partStarts: this.partStarts.subarray(0, this.rows + 1),
-      ringStarts: this.ringStarts.subarray(0, this.parts + 1),
-      positionStarts: this.positionStarts.subarray(0, this.rings + 1),
-    };
-    return column as GeometryColumn;
-  }
-}
 
 /**
  * The fields of the keys of `properties` a `restore` leaves as they are on the rows that are
@@ -221,6 +134,19 @@ function exceptedFields(options: unknown): ReadonlySet<FeatureRowField> {
   }
   if (keys.length === 0) return NO_FIELDS;
   return new Set(keys.map((key) => `properties:${key as string}` as const));
+}
+
+/**
+ * The IDs of the features and the groups a `restore` writes nothing of (`exceptIds`); throws
+ * `invalidInput` unless they are an array of strings
+ */
+function exceptedIds(options: unknown): ReadonlySet<string> {
+  if (!isRecord(options) || options.exceptIds === undefined) return NO_IDS;
+  const ids: unknown = options.exceptIds;
+  if (!Array.isArray(ids) || ids.some((id) => typeof id !== 'string')) {
+    throw invalidInput('restore: exceptIds must be an array of strings');
+  }
+  return ids.length === 0 ? NO_IDS : new Set(ids as string[]);
 }
 
 /** Throws unless the values can be written back */
@@ -270,8 +196,8 @@ export function startRestore(
 ): Promise<EditCounts | null> {
   const { layer, edits, keeper } = { ...deps, keeper: deps.values };
   if (!Array.isArray(values)) throw invalidInput('restore: the values must be an array');
-  // Read once: the keys of this call, whatever the caller does with its array meanwhile
-  const except = exceptedFields(options);
+  // Read once: those of this call, whatever the caller does with its arrays meanwhile
+  const except: Excepted = { fields: exceptedFields(options), ids: exceptedIds(options) };
   // Each value once, in the order given
   const given: Given[] = [];
   const seen = new Set<object>();
@@ -303,7 +229,10 @@ export function startRestore(
         const slot = rows.start + i;
         if (written[slot] === 1) continue;
         const ref = rows.rows[i];
-        if (tables.getRowId(ref) !== shared.ids[slot]) continue;
+        const id = shared.ids[slot];
+        if (tables.getRowId(ref) !== id) continue;
+        // One left as it is is no part of the edit: neither written nor counted, locked or not
+        if (except.ids.size > 0 && except.ids.has(id)) continue;
         target[count++] = ref;
       }
     }
@@ -311,7 +240,7 @@ export function startRestore(
   countWork(deps.counts, 'objectsCreated', 2);
   const list = given.map(({ value }) => value);
   keeper.hold(list);
-  const emptied = emptiedGroupsOf(given);
+  const emptied = emptiedGroupsOf(given, except.ids);
   const unwatch = layer.watchGroupsDeleted((id, place) => {
     if (place) emptied.set(id, place);
     else emptied.delete(id);
@@ -340,9 +269,13 @@ export function startRestore(
 /**
  * The groups a `restore` puts back with the rows left to go into them, by their IDs: those a write
  * of this client takes the last feature out of until it ends, and, for one that goes on with the
- * rest of the values after another stopped, those the values put back already
+ * rest of the values after another stopped, those the values put back already. What the values hold
+ * of the groups left as they are (`exceptIds`) is not taken
  */
-function emptiedGroupsOf(given: readonly Given[]): Map<string, GroupPlace> {
+function emptiedGroupsOf(
+  given: readonly Given[],
+  except: ReadonlySet<string>,
+): Map<string, GroupPlace> {
   const out = new Map<string, GroupPlace>();
   // From the last value to the first, as `writeGroups` wrote them
   for (let v = given.length - 1; v >= 0; v--) {
@@ -350,11 +283,15 @@ function emptiedGroupsOf(given: readonly Given[]): Map<string, GroupPlace> {
     if (!marks.groupsWritten) continue;
     for (const place of shared.groups.deleted) {
       // One whose layer was gone stays deleted, also when its layer is there again
-      if (marks.groupsPassedOver.has(place.group.id)) continue;
+      if (marks.groupsPassedOver.has(place.group.id) || except.has(place.group.id)) continue;
       if (!out.has(place.group.id)) out.set(place.group.id, place);
     }
-    for (const { id, layerId, key } of shared.groups.moved) moveEmptied(out, id, layerId, key);
-    for (const { id, patch } of shared.groups.updated) updateEmptied(out, id, patch);
+    for (const { id, layerId, key } of shared.groups.moved) {
+      if (!except.has(id)) moveEmptied(out, id, layerId, key);
+    }
+    for (const { id, patch } of shared.groups.updated) {
+      if (!except.has(id)) updateEmptied(out, id, patch);
+    }
   }
   return out;
 }
@@ -382,13 +319,13 @@ function updateEmptied(
 
 /**
  * The work of a `restore`: writes the rows of its batches, with the groups first and last, and
- * leaves the fields `except` names as they are on the rows that are there
+ * leaves what `except` names as it is
  */
 function restoreWork(
   deps: RestoreDeps,
   given: readonly Given[],
   ignoreLocks: boolean,
-  except: ReadonlySet<FeatureRowField>,
+  except: Excepted,
   emptied: Map<string, GroupPlace>,
 ): BulkRowWork {
   const { layer } = deps;
@@ -418,13 +355,14 @@ function restoreWork(
       marks.groupsWritten = true;
       const { groups } = shared;
       for (const { group, layerId, key } of groups.deleted) {
-        if (layer.getGroup(group.id)) continue;
+        if (except.ids.has(group.id) || layer.getGroup(group.id)) continue;
         const target = layer.getLayer(layerId);
         if (!target) marks.groupsPassedOver.add(group.id);
         if (!target || layerLocked(layer, target)) continue;
         layer.placeGroup(group, layerId, key);
       }
       for (const { id, layerId, key } of groups.moved) {
+        if (except.ids.has(id)) continue;
         const group = layer.getGroup(id);
         const target = layer.getLayer(layerId);
         const there = group ?? emptied.get(id)?.group;
@@ -433,6 +371,7 @@ function restoreWork(
         else moveEmptied(emptied, id, layerId, key);
       }
       for (const { id, patch } of groups.updated) {
+        if (except.ids.has(id)) continue;
         const group = layer.getGroup(id);
         const there = group ?? emptied.get(id)?.group;
         if (!there) continue;
@@ -447,6 +386,7 @@ function restoreWork(
   const deleteCreatedGroups = (): void => {
     for (let v = given.length - 1; v >= 0; v--) {
       for (const id of given[v].shared.groups.created) {
+        if (except.ids.has(id)) continue;
         const group = layer.getGroup(id);
         if (!group || groupLocked(layer, group)) continue;
         layer.deleteGroup(id);
@@ -672,7 +612,7 @@ function restoreWork(
         deletedAfter[k] = deletedNow[k];
         let geometryWritten = false;
         // The keys left as they are, on a row that is there (one that comes back has every key)
-        const leaves = except.size > 0 && deletedNow[k] === 0;
+        const leaves = except.fields.size > 0 && deletedNow[k] === 0;
         let fieldGiven = false;
         for (let h = 0; h < holderCount[k]; h++) {
           const v = holders[k * valueCount + h];
@@ -704,7 +644,7 @@ function restoreWork(
               fieldGiven = true;
               continue;
             }
-            if (leaves && except.has(field)) continue;
+            if (leaves && except.fields.has(field)) continue;
             if ((field === 'parent' || field === 'orderKey') && staysInPlace[k] === 1) continue;
             // A position among the items of a layer that is gone says nothing in another one
             if (
