@@ -369,11 +369,11 @@ again, so the new rows appear without moving the map.
 ## Style
 
 `styleRule` takes the same rule as a layer (`single`, `categorical`,
-`graduated`, `continuous`; see [styles](styles.md)). A rule decides only
-the color. The width, the line style, the opacity and the point size come
-from `baseStyle`, one partial `FeatureStyle` for each part a rule colors.
-`datasets.add` and `setStyleRule` throw `invalidInput` for a rule that is
-not usable:
+`graduated`, `continuous`; see [styles](styles.md)). `datasets.add` and
+`setStyleRule` throw `invalidInput` for a rule that is not usable. A rule
+decides only the color. The width, the line style, the opacity and the
+point size come from `baseStyle`, one partial `FeatureStyle` for each part
+a rule colors:
 
 <!-- docs-check: with datasets -->
 

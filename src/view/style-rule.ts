@@ -200,9 +200,11 @@ function ruleColorOf(rule: StyleRule, value: unknown): string {
   // (out-of-range values are clamped; the end points are the colors of the ramp)
   const [from, to] = rule.ramp;
   if (!(rule.max > rule.min)) return from;
-  const t = Math.min(1, Math.max(0, (numeric - rule.min) / (rule.max - rule.min)));
-  if (t === 0) return from;
-  if (t === 1) return to;
+  if (numeric >= rule.max) return to;
+  // Not a number when the range is too long to have a length, as from -Infinity
+  const t = (numeric - rule.min) / (rule.max - rule.min);
+  if (!(t > 0)) return from;
+  if (t >= 1) return to;
   return interpolateHexColor(from, to, t);
 }
 
