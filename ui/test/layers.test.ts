@@ -70,6 +70,24 @@ function shape(nodes: readonly TreeNode[]): unknown[] {
   return nodes.map((n) => (n.children ? [n.id, shape(n.children)] : n.id));
 }
 
+/**
+ * What core is asked for a node dropped between the rows, with the child it landed next to as the
+ * tree reports it
+ */
+function planDrop(
+  move: { id: string; parentId: string | null; index: number },
+  nodes: readonly LayerTreeNode[],
+) {
+  const parent = move.parentId === null ? undefined : indexNodes(nodes).get(move.parentId)?.node;
+  const others = (move.parentId === null ? nodes : (parent?.children ?? [])).filter(
+    (node) => node.id !== move.id,
+  );
+  return planMove(
+    { ...move, ref: (others[move.index] ?? others[move.index - 1])?.id ?? null },
+    nodes,
+  );
+}
+
 describe('the nodes of the layer tree', () => {
   it('list the layers, their items and the features of the groups from the front', () => {
     const fake = sample();
@@ -194,7 +212,7 @@ describe('the limit of the features of the layer tree', () => {
   it('takes a feature dropped into a layer that counts to the back of it', () => {
     const nodes = buildNodes(counted().draw, en, { features: true, limit: 4 });
     for (const index of [0, 1]) {
-      expect(planMove({ id: 'd', parentId: 'l1', index }, nodes)).toEqual({
+      expect(planDrop({ id: 'd', parentId: 'l1', index }, nodes)).toEqual({
         kind: 'feature',
         id: 'd',
         to: { layerId: 'l1', index: 0 },
@@ -278,24 +296,24 @@ describe('the datasets in the layer tree', () => {
     expect(canDropInto(places, l2)).toBe(false);
     // The dataset to the front of the layers: the datasets in front of every layer are not
     // entries of the stacking order
-    expect(planMove({ id: 'buildings', parentId: null, index: 0 }, nodes)).toEqual({
+    expect(planDrop({ id: 'buildings', parentId: null, index: 0 }, nodes)).toEqual({
       kind: 'layers',
       order: ['l1', 'l2', 'buildings'],
     });
     // A layer behind the dataset
-    expect(planMove({ id: 'l2', parentId: null, index: 2 }, nodes)).toEqual({
+    expect(planDrop({ id: 'l2', parentId: null, index: 2 }, nodes)).toEqual({
       kind: 'layers',
       order: ['l1', 'l2', 'buildings'],
     });
     // The dataset in front of every layer dropped between the layers: it joins the stacking order
     // there, and goes back to aboveLayers when the reorder is refused
-    expect(planMove({ id: 'places', parentId: null, index: 1 }, nodes)).toEqual({
+    expect(planDrop({ id: 'places', parentId: null, index: 1 }, nodes)).toEqual({
       kind: 'layers',
       order: ['l1', 'buildings', 'places', 'l2'],
       join: { id: 'places', order: 'aboveLayers' },
     });
     // The dataset behind every layer dropped in front of them all
-    expect(planMove({ id: 'roads', parentId: null, index: 0 }, nodes)).toEqual({
+    expect(planDrop({ id: 'roads', parentId: null, index: 0 }, nodes)).toEqual({
       kind: 'layers',
       order: ['l1', 'buildings', 'l2', 'roads'],
       join: { id: 'roads', order: 'belowLayers' },
@@ -427,11 +445,11 @@ describe('dropping in the tree', () => {
   it('reorders the layers from the back', () => {
     const fake = sample();
     const nodes = buildNodes(fake.draw, en);
-    expect(planMove({ id: 'l1', parentId: null, index: 0 }, nodes)).toEqual({
+    expect(planDrop({ id: 'l1', parentId: null, index: 0 }, nodes)).toEqual({
       kind: 'layers',
       order: ['l2', 'l1'],
     });
-    expect(planMove({ id: 'l2', parentId: null, index: 1 }, nodes)).toEqual({
+    expect(planDrop({ id: 'l2', parentId: null, index: 1 }, nodes)).toEqual({
       kind: 'layers',
       order: ['l2', 'l1'],
     });
@@ -452,7 +470,7 @@ describe('dropping in the tree', () => {
   for (const [what, move, children] of drops) {
     it(`moves ${what}`, () => {
       const fake = sample();
-      const plan = planMove(move, buildNodes(fake.draw, en));
+      const plan = planDrop(move, buildNodes(fake.draw, en));
       if (plan?.kind === 'feature') fake.draw.features.move(plan.id, plan.to);
       else if (plan?.kind === 'group') fake.draw.groups.move(plan.id, plan.to);
       else throw new Error('no plan');
@@ -463,7 +481,7 @@ describe('dropping in the tree', () => {
 
   it('moves a feature into a group, at the place it was dropped', () => {
     const fake = sample();
-    const plan = planMove({ id: 'a', parentId: 'g1', index: 1 }, buildNodes(fake.draw, en));
+    const plan = planDrop({ id: 'a', parentId: 'g1', index: 1 }, buildNodes(fake.draw, en));
     expect(plan).toEqual({ kind: 'feature', id: 'a', to: { groupId: 'g1', index: 1 } });
     fake.draw.features.move('a', { groupId: 'g1', index: 1 });
     const g1 = buildNodes(fake.draw, en)[1].children?.find((n) => n.id === 'g1');
@@ -472,22 +490,22 @@ describe('dropping in the tree', () => {
 
   it('moves a feature out of its group into another layer', () => {
     const fake = sample();
-    const plan = planMove({ id: 'c', parentId: 'l2', index: 0 }, buildNodes(fake.draw, en));
+    const plan = planDrop({ id: 'c', parentId: 'l2', index: 0 }, buildNodes(fake.draw, en));
     expect(plan).toEqual({ kind: 'feature', id: 'c', to: { layerId: 'l2', index: 1 } });
   });
 
   it('moves a group into another layer', () => {
     const fake = sample();
-    const plan = planMove({ id: 'g1', parentId: 'l2', index: 1 }, buildNodes(fake.draw, en));
+    const plan = planDrop({ id: 'g1', parentId: 'l2', index: 1 }, buildNodes(fake.draw, en));
     expect(plan).toEqual({ kind: 'group', id: 'g1', to: { layerId: 'l2', index: 0 } });
   });
 
   it('refuses a drop the tree does not allow', () => {
     const nodes = buildNodes(sample().draw, en);
-    expect(planMove({ id: 'a', parentId: null, index: 0 }, nodes)).toBeNull();
-    expect(planMove({ id: 'g1', parentId: 'g1', index: 0 }, nodes)).toBeNull();
-    expect(planMove({ id: 'l1', parentId: 'l2', index: 0 }, nodes)).toBeNull();
-    expect(planMove({ id: 'gone', parentId: 'l1', index: 0 }, nodes)).toBeNull();
+    expect(planDrop({ id: 'a', parentId: null, index: 0 }, nodes)).toBeNull();
+    expect(planDrop({ id: 'g1', parentId: 'g1', index: 0 }, nodes)).toBeNull();
+    expect(planDrop({ id: 'l1', parentId: 'l2', index: 0 }, nodes)).toBeNull();
+    expect(planDrop({ id: 'gone', parentId: 'l1', index: 0 }, nodes)).toBeNull();
   });
 
   it('counts the items the tree does not show', () => {
@@ -501,8 +519,22 @@ describe('dropping in the tree', () => {
     // Without the features, the tree shows g2 and g1 alone; g1 dropped on top goes in front of g2
     const nodes = buildNodes(fake.draw, en, { features: false });
     expect(shape(nodes)).toEqual([['l1', ['g2', 'g1']]]);
-    const plan = planMove({ id: 'g1', parentId: 'l1', index: 0 }, nodes);
+    const plan = planDrop({ id: 'g1', parentId: 'l1', index: 0 }, nodes);
     expect(plan).toEqual({ kind: 'group', id: 'g1', to: { layerId: 'l1', index: 3 } });
+  });
+
+  it('puts a node dropped on a layer itself in front of the items the tree does not show', () => {
+    const fake = fakeDraw({
+      doc: {
+        layers: [layer('l1', ['g1']), layer('l2', ['a', 'g2', 'b']), layer('l3', ['c'])],
+        groups: [group('g1', 'l1', []), group('g2', 'l2', [])],
+        features: [feature('a', 'l2'), feature('b', 'l2'), feature('c', 'l3')],
+      },
+    });
+    const nodes = buildNodes(fake.draw, en, { features: false });
+    const into = (parentId: string) => planMove({ id: 'g1', parentId, index: 0, ref: null }, nodes);
+    expect(into('l2')).toEqual({ kind: 'group', id: 'g1', to: { layerId: 'l2', index: 3 } });
+    expect(into('l3')).toEqual({ kind: 'group', id: 'g1', to: { layerId: 'l3', index: 1 } });
   });
 });
 

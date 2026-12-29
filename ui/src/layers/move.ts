@@ -9,7 +9,8 @@
 // features of a layer when the tree shows only the groups). So the index is not mirrored by arithmetic: the node is
 // placed just in front of the node that is behind it in the tree (the one below it after the
 // move), at that node's position in core's list plus one, or at the back (0) when nothing in the
-// tree is behind it.
+// tree is behind it. A node dropped on its new parent itself (a closed layer or group: `ref` is
+// null) goes to the front of core's list, in front of what the tree does not show too.
 //
 // - a layer, or a dataset placed among the layers (`layerOrder`): `layers.reorder` with the
 //   layers and those datasets in their new order from the back. The rows of the root that are
@@ -68,11 +69,15 @@ export function coreIndex(
  * The call of core for a drop in the tree
  *
  * @param move - What the tree reported: the node, its new parent (null for the root) and its
- *   index among the parent's children after the move, from the front
+ *   index among the parent's children after the move, from the front, and the child it landed
+ *   next to (null when it was dropped on the parent itself)
  * @param nodes - The nodes the tree showed when the node was dropped
  * @returns The call, or null when the drop is not one the tree allows
  */
-export function planMove(move: TreeMove, nodes: readonly LayerTreeNode[]): MovePlan | null {
+export function planMove(
+  move: Omit<TreeMove, 'side'>,
+  nodes: readonly LayerTreeNode[],
+): MovePlan | null {
   const index = indexNodes(nodes);
   const at = index.get(move.id);
   if (!at) return null;
@@ -103,9 +108,14 @@ export function planMove(move: TreeMove, nodes: readonly LayerTreeNode[]): MoveP
     move.index,
   );
   const behind = shown[shown.indexOf(move.id) + 1];
+  const order = parent.order ?? [];
+  const position =
+    move.ref === null
+      ? order.filter((id) => id !== move.id).length
+      : coreIndex(order, move.id, behind);
   if (parent.kind === 'layer') {
     const layer = parent.data as Layer;
-    const to = { layerId: layer.id, index: coreIndex(parent.order ?? [], move.id, behind) };
+    const to = { layerId: layer.id, index: position };
     return at.node.kind === 'group'
       ? { kind: 'group', id: move.id, to }
       : { kind: 'feature', id: move.id, to };
@@ -114,6 +124,6 @@ export function planMove(move: TreeMove, nodes: readonly LayerTreeNode[]): MoveP
   return {
     kind: 'feature',
     id: move.id,
-    to: { groupId: group.id, index: coreIndex(parent.order ?? [], move.id, behind) },
+    to: { groupId: group.id, index: position },
   };
 }

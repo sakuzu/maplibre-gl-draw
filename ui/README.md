@@ -273,10 +273,15 @@ of the layers, their groups and their features, from the front, with
 the eye, the lock, reordering by dragging and an add menu (a new layer,
 a new group from the selected features). A feature is named by its
 `properties.name`, or by its type when it has none; names are changed
-in the head of the inspector, not in the tree. Each row costs its
-drawing, so a layer lists up to 1,000 features, those of its groups
-included: a layer that holds more lists none of them and shows their
-number instead, with a hint to select them on the map, and its own row
+in the head of the inspector, not in the tree. A mouse drags a row from
+anywhere on it but its buttons, a finger or a pen by its grip. A row
+dropped on the middle of a closed layer or group goes to the front of
+it. The layer or the group stays closed, unless the row is selected
+(what is selected always shows) or was held there for a moment, which
+opens it. Each row costs its drawing, so a layer lists up to 1,000
+features, those of its groups included: a layer that holds more lists
+none of them and shows their number instead, with a hint to select them
+on the map. A row dropped into it goes to the back, and its own row
 works as before (the eye, the lock, the active layer). `features` sets
 the limit as a number, and `false` lists no features, only the groups.
 The datasets (`draw.datasets`) are rows of the stack too, in their place

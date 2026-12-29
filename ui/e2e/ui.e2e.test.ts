@@ -572,7 +572,7 @@ describe('the layer panel', () => {
     if (!target) throw new Error('the row of the polygon is not on the page');
     await page.mouse.move(grip.x, grip.y);
     await page.mouse.down();
-    // Past the tolerance of SortableJS (10 px), then over the top of the polygon's row
+    // Past the distance a drag starts at (10 px), then over the top of the polygon's row
     await page.mouse.move(grip.x, grip.y - 15, { steps: 4 });
     await page.mouse.move(grip.x, target.y + 3, { steps: 12 });
     await page.waitForTimeout(200);
@@ -609,7 +609,7 @@ describe('the layer panel', () => {
     if (!target) throw new Error('the row of the layer is not on the page');
     await page.mouse.move(grip.x, grip.y);
     await page.mouse.down();
-    // Past the tolerance of SortableJS (10 px), then over the top of the layer's row
+    // Past the distance a drag starts at (10 px), then over the top of the layer's row
     await page.mouse.move(grip.x, grip.y - 15, { steps: 4 });
     await page.mouse.move(grip.x, target.y + 3, { steps: 12 });
     await page.waitForTimeout(200);
@@ -635,6 +635,80 @@ describe('the layer panel', () => {
       () => roots.evaluateAll((els) => els.map((el) => el.getAttribute('data-node'))),
       ['roads', layerId, 'parcels'],
     );
+  });
+});
+
+describe('a drop on a closed layer', () => {
+  /** Drags a row by its name onto the middle of the row of a closed layer */
+  async function dropOnClosed(id: string, target: string): Promise<void> {
+    const panel = page.locator('[data-role="layer-panel"]');
+    // From the name of the row, not its grip: a mouse drags a row from anywhere on it
+    const from = await centerOf(
+      panel.locator(`[role="treeitem"][data-node="${id}"] [data-role="list-item"]`),
+    );
+    const to = await centerOf(panel.locator(`[role="treeitem"][data-node="${target}"]`));
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x, from.y - 15, { steps: 4 });
+    await page.mouse.move(from.x, to.y, { steps: 6 });
+    await page.mouse.up();
+  }
+
+  it('puts the row at the front, and the layer opens only for a row that is selected', async () => {
+    page = await openPage(browser, site);
+    const { point, line } = await ids();
+    const closed = await page.evaluate(() => {
+      const { draw } = window as unknown as E2EWindow;
+      const layer = draw.layers.create({ name: 'Closed' });
+      if (!layer) throw new Error('the layer was not created');
+      draw.features.create({
+        type: 'Point',
+        layerId: layer.id,
+        geometry: { type: 'Point', coordinates: [139.7, 35.6] },
+      });
+      draw.selection.clear();
+      return layer.id;
+    });
+    const row = page.locator(`[role="treeitem"][data-node="${closed}"]`);
+    await row.getByRole('button', { name: 'Collapse', exact: true }).click();
+    const front = () =>
+      page.evaluate((layerId) => {
+        const { draw } = window as unknown as E2EWindow;
+        const count = draw.layers.countItems(layerId);
+        return draw.layers.listItemIds(layerId, { start: count - 1, end: count })[0];
+      }, closed);
+
+    await dropOnClosed(point, closed);
+    await until(front, point);
+    expect(await row.getAttribute('aria-expanded')).toBe('false');
+
+    await page.evaluate((id) => {
+      (window as unknown as E2EWindow).draw.selection.set('feature', [id]);
+    }, line);
+    await dropOnClosed(line, closed);
+    await until(front, line);
+    await until(() => row.getAttribute('aria-expanded'), 'true');
+  });
+});
+
+describe('the layer panel beside the toolbar', () => {
+  it('ends above the toolbar on a map too narrow for both', async () => {
+    page = await openPage(browser, site, { width: 800, height: 700 });
+    // Enough layers that the panel would take the whole height
+    await page.evaluate(() => {
+      const { draw } = window as unknown as E2EWindow;
+      for (let i = 0; i < 40; i++) draw.layers.create({ name: `Layer ${i}` });
+    });
+    await settle(page);
+    const pane = await page
+      .locator('[data-role="floating"]:has(> [data-region="left"])')
+      .boundingBox();
+    const bar = await page.locator('[data-role="drawbar"]').boundingBox();
+    if (!pane || !bar) throw new Error('missing the panel or the toolbar');
+    // The two meet across, so the panel is above
+    expect(pane.x + pane.width).toBeGreaterThan(bar.x);
+    expect(pane.height).toBeGreaterThan(300);
+    expect(pane.y + pane.height).toBeLessThanOrEqual(bar.y);
   });
 });
 

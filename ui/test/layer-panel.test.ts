@@ -310,7 +310,9 @@ describe('the limit of the features of the layer panel', () => {
     // The count is no item: no eye, no lock, no grip, and a press selects nothing
     const count = row(fake.container, countId('l1'));
     expect(count.querySelectorAll('button')).toHaveLength(0);
-    expect(count.querySelector('[data-fixed]')).not.toBeNull();
+    const item = (id: string) => row(fake.container, id).closest('[role="treeitem"]');
+    expect(item(countId('l1'))?.querySelector('[data-grip]')).toBeNull();
+    expect(item('l1')?.querySelector('[data-grip]')).not.toBeNull();
     count.click();
     expect(fake.draw.selection.set).not.toHaveBeenCalled();
     expect(fake.draw.selection.clear).not.toHaveBeenCalled();
@@ -459,7 +461,7 @@ describe('the datasets of the layer panel', () => {
     // The one in front of every layer too: neither is a fixed row, and both show the grip
     for (const id of ['places', 'buildings']) {
       const item = row(fake.container, id).closest('[role="treeitem"]');
-      expect(item?.querySelector('[data-fixed]')).toBeNull();
+      expect(item?.hasAttribute('data-fixed')).toBe(false);
       expect(item?.querySelector('[data-grip]')).not.toBeNull();
     }
   });

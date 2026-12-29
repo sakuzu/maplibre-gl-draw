@@ -60,10 +60,24 @@
 }
 
 /* The layer panel floating at the left ends gap-md above the card of the actions at the bottom
- * left, which sets the room it takes (--mgd-ui-actions-reserve) while it shows. kata's Shell
- * keeps a floating pane gap-md from the top and the bottom of the stage */
+ * left, which sets the room it takes (--mgd-ui-actions-reserve) while it shows. The first height is
+ * that of kata's Shell, which this rule replaces: gap-md from the top and the bottom of the stage,
+ * and gap-md above the toolbar where the pane reaches it across (--kata-shell-clear), but at least
+ * three toolbars high */
 .mgd-ui[data-overlay] [data-role="floating"]:has(> [data-region="left"]) {
-  max-height: calc(100% - var(--kata-gap-md) * 2 - var(--mgd-ui-actions-reserve, 0px));
+  max-height: min(
+    max(
+      min(100% - var(--kata-gap-md) * 2, var(--kata-height-toolbar) * 3),
+      100% -
+      var(--kata-shell-clear, 0px) -
+      var(--kata-gap-md) *
+      2
+    ),
+    100% -
+    var(--mgd-ui-actions-reserve, 0px) -
+    var(--kata-gap-md) *
+    2
+  );
 }
 
 /* The rules outside the root: the bottom corners of maplibre-gl's controls (the scale, the

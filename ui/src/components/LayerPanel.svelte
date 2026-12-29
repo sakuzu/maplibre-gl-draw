@@ -305,7 +305,7 @@
     <Text clamp>{own.name}</Text>
   {:else if own.kind === 'count'}
     <!-- The features a layer holds when it lists none: not pressed, not dragged -->
-    <span class="many" data-fixed><Text muted clamp>{own.name}</Text></span>
+    <span class="many"><Text muted clamp>{own.name}</Text></span>
   {:else}
     {#if own.icon}
       <Markbox>
@@ -398,10 +398,5 @@
   .many {
     display: flex;
     min-width: 0;
-  }
-  /* A row that is not dragged shows no grip (kata's TreeRow shows it on every row of a tree that
-     is reordered) */
-  .layer-panel :global([role='treeitem']:has([data-fixed]) [data-grip]) {
-    display: none;
   }
 </style>

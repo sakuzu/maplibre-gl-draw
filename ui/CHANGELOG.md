@@ -7,6 +7,43 @@ follows semantic versioning.
 
 ## [Unreleased]
 
+Built with kata 2.0.0. The API is the same.
+
+### Changed
+
+- A row of the layer panel is dragged by its grip only with a finger or a
+  pen, so that a swipe on a row scrolls the panel and a tap selects. A
+  mouse drags a row from anywhere on it but its buttons, as before. The
+  grips always show on a device with a touch screen.
+- While a row is dragged, the others stay in place: a line shows where the
+  row would land, the layer or the group it would go into is outlined, and
+  the panel scrolls near its edges. Escape stops the drag.
+- A row dropped on the middle of a closed layer or group goes to the front
+  of it, and the layer or the group stays closed, unless the row is
+  selected or was held there for a moment. Into a layer that shows only
+  the number of its features, it goes to the back, as before.
+- The elements with the role `group` around the rows inside a layer or a
+  group are gone: the rows of the panel are one list, and `aria-level`
+  gives the depth.
+
+### Fixed
+
+- Enter and Space on the eye or the lock of a row press the button. They
+  pressed the row instead.
+- With `features: false`, a group dropped on a layer itself (closed, or
+  with no groups) goes in front of its features, which do not show. It
+  went behind them in a layer with no groups.
+- The row that shows the number of features of a layer cannot be picked up
+  by dragging anywhere on it. Only its text refused a drag.
+- A press on something under a description being edited in the inspector
+  makes its click. It had to be pressed twice.
+- The color picker shows a color changed from outside while it is open,
+  such as by an undo.
+- The Delete buttons of the inspector turn red under the pointer again,
+  and the button that runs a buffer keeps its fill.
+- On a map too narrow for the whole toolbar between the panes, a pane
+  over a part of it ends above it instead of covering its tools.
+
 ## [2.0.0] - 2026-12-27
 
 Any number of features selected: the inspector, the layer panel and the

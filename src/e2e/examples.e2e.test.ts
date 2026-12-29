@@ -914,7 +914,7 @@ describe('the examples', () => {
     // The layer panel lists the stack from the front: the places and the points over every
     // layer, the buildings between the two layers and the cells behind them
     const rows = page.locator(
-      '[data-role="layer-panel"] [data-container="root"] > [data-sortable-item]',
+      '[data-role="layer-panel"] [role="treeitem"][data-node][aria-level="1"]',
     );
     expect(
       await rows.evaluateAll((items) => items.map((item) => item.getAttribute('data-id'))),

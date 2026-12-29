@@ -149,7 +149,7 @@ describe('the playground', () => {
     await page.getByRole('button', { name: 'Route', exact: true }).waitFor();
     // The stack lists the layers from the front, and the dataset under them
     const rows = page.locator(
-      '[data-role="layer-panel"] [data-container="root"] > [data-sortable-item]',
+      '[data-role="layer-panel"] [role="treeitem"][data-node][aria-level="1"]',
     );
     expect(
       await rows.evaluateAll((items) => items.map((item) => item.getAttribute('data-id'))),

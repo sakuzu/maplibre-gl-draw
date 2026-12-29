@@ -272,6 +272,7 @@ function countNode(layerId: string, count: number, m: Messages): LayerTreeNode {
     name: fillWord(m.manyFeatures, { count: formatCount(count) }),
     visible: true,
     locked: false,
+    draggable: false,
     count,
     data: null,
   };
