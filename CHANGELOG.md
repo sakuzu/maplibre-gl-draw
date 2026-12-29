@@ -6,6 +6,13 @@ the project follows semantic versioning.
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-29
+
+A layer has a base style, the look its features share, which changes the
+look of a layer of any size in one write. Taking back edits brings back
+more of what they changed, and a style rule of the wrong form no longer
+stops the drawing. Code written for 3.0 works as it is.
+
 ### Added in 3.1.0
 
 - `Layer.baseStyle`, the look the features of a layer share, for each part
@@ -24,8 +31,7 @@ the project follows semantic versioning.
   a base style that came from outside, for a layer written to the Store, and
   `sanitizeStyleRule(value)` that of a style rule.
 - `FeatureStyleSample.layerId`: the function given to `features.updateAll`
-  is told the layer of the features, and is called for each layer of
-  features that look the same.
+  is told the layer of the features.
 - `RestoreOptions.exceptIds`, the features and the groups `features.restore`
   writes nothing of, for an extension that takes a step back of which a
   part was already taken back another way.
@@ -34,6 +40,9 @@ the project follows semantic versioning.
 
 ### Changed in 3.1.0
 
+- The function given to `features.updateAll` is called once more for each
+  further layer that has features of the same type, style and created zoom.
+  It was called once for all the layers.
 - `document.toJSON()` writes the native format 4.1.0, which adds the
   `baseStyle` of a layer. Data of 4.0.0 loads as it is. The library 3.0
   loads data of 4.1.0 with a warning on the console and draws the layers
@@ -49,7 +58,9 @@ the project follows semantic versioning.
 - `features.restore` takes back changes of one geometry given one after the
   other, the last first. A vertex deleted before the
   one after it was deleted too stayed away, one added and then deleted came
-  back for good, and one moved before a hole was added stayed moved.
+  back for good, and one moved before a hole was added stayed moved. A
+  vertex whose place cannot be told any more still stays as it is, and is
+  counted in `skippedVertexCount`.
 - Several places of a line or a ring changed at once: a vertex between them
   is followed by its position, and one moved is followed by those beside it
   (`VertexRef`). They were let go of when the number of vertices changed: a
@@ -74,7 +85,9 @@ the project follows semantic versioning.
   placed the last vertex counts as a click on that vertex, also when
   snapping put it up to the snapping tolerance away. A double click could
   add one more vertex there, and a click on the end of a line did not
-  finish it.
+  finish it. A click that snaps exactly onto the vertex that finishes the
+  shape, the first one of a polygon, finishes it from any distance: with a
+  `tolerancePx` of the snapping above 10 it added a vertex there.
 
 ## [3.0.0] - 2026-12-27
 
@@ -1814,7 +1827,8 @@ available from Kasika, Inc.
 - A read-only mode and an interaction lock.
 - Plugins, custom modes and custom feature types.
 
-[Unreleased]: https://github.com/sakuzu/maplibre-gl-draw/compare/v3.0.0...HEAD
+[Unreleased]: https://github.com/sakuzu/maplibre-gl-draw/compare/v3.1.0...HEAD
+[3.1.0]: https://github.com/sakuzu/maplibre-gl-draw/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/sakuzu/maplibre-gl-draw/compare/v2.2.0...v3.0.0
 [2.2.0]: https://github.com/sakuzu/maplibre-gl-draw/compare/v2.1.4...v2.2.0
 [2.1.4]: https://github.com/sakuzu/maplibre-gl-draw/compare/v2.1.3...v2.1.4

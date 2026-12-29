@@ -543,7 +543,9 @@ export interface FeaturesCollection {
    *
    * The layers are not written back here: the change carries their values before as objects
    * (`layers` of {@link DocumentChange}), and the caller writes them back with `draw.layers`
-   * (a layer created again, its values, the stacking order). A layer the change deleted is
+   * (a layer created again, its values, the stacking order). A layer without a base style has no
+   * key `baseStyle`, and `layers.update` leaves a value it is not given as it is: to take back a
+   * base style that was added, give `baseStyle: undefined`. A layer the change deleted is
    * created again by the caller first, with `layers.create` and the `index` it had in the
    * stacking order (`layers.orderChanged.previous` of the change). The metadata, which is
    * neither a feature, a group nor a layer, is not written back here either: the caller
