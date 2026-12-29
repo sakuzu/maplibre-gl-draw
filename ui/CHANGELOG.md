@@ -7,9 +7,13 @@ follows semantic versioning.
 
 ## [Unreleased]
 
-Built with kata 2.0.0. The API is the same.
+## [2.1.0] - 2026-12-29
 
-### Changed
+Built with kata 2.0.0: the rows of the layer panel are dragged in a new
+way, and buttons and fields that lost a press or a key take it. The API
+is the same.
+
+### Changed in 2.1.0
 
 - A row of the layer panel is dragged by its grip only with a finger or a
   pen, so that a swipe on a row scrolls the panel and a tap selects. A
@@ -26,7 +30,7 @@ Built with kata 2.0.0. The API is the same.
   group are gone: the rows of the panel are one list, and `aria-level`
   gives the depth.
 
-### Fixed
+### Fixed in 2.1.0
 
 - Enter and Space on the eye or the lock of a row press the button. They
   pressed the row instead.
