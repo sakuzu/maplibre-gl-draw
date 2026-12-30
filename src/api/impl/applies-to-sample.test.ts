@@ -96,7 +96,7 @@ function pointsIn(instance: Instance, size: number, every: number): string[] {
 const isSpecial = (feature: FeatureCandidate) => feature.getProperty('kind') === 'special';
 
 describe('what appliesTo is given', () => {
-  it('is the type, the style and the attributes alone, wherever it is asked', async () => {
+  it('is the type, the layer, the style and the attributes alone, wherever it is asked', async () => {
     const instance = instanceOf();
     const { draw } = instance;
     const ids = pointsIn(instance, 20, 4);
@@ -106,7 +106,7 @@ describe('what appliesTo is given', () => {
       await ask();
       expect(asked).toHaveBeenCalled();
       for (const [given] of asked.mock.calls) {
-        expect(Object.keys(given).sort()).toEqual(['getProperty', 'style', 'type']);
+        expect(Object.keys(given).sort()).toEqual(['getProperty', 'layerId', 'style', 'type']);
         expect(given.type).toBe('Point');
         expect(given.style).toBeTypeOf('object');
       }

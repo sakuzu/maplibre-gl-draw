@@ -97,7 +97,7 @@ function readHolders({ draw }: Instance): string[] {
 }
 
 describe('what has is given', () => {
-  it('is the type, the style and the attributes alone, wherever it is asked', () => {
+  it('is the type, the layer, the style and the attributes alone, wherever it is asked', () => {
     const instance = instanceOf();
     const { draw } = instance;
     const ids = pointsIn(instance, 20, 4);
@@ -107,7 +107,7 @@ describe('what has is given', () => {
       ask();
       expect(asked).toHaveBeenCalled();
       for (const [given] of asked.mock.calls) {
-        expect(Object.keys(given).sort()).toEqual(['getProperty', 'style', 'type']);
+        expect(Object.keys(given).sort()).toEqual(['getProperty', 'layerId', 'style', 'type']);
         expect(given.type).toBe('Point');
         expect(given.style).toBeTypeOf('object');
       }
