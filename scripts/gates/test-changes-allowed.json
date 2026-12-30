@@ -1905,6 +1905,26 @@
       "path": "src/view/ui/set-box-writes.test.ts",
       "change": "the functions of the geometry are taken from the package they moved to (the imports only)",
       "unit": "the package of the geometry (3.2.0)"
+    },
+    {
+      "path": "src/api/impl/applies-to-sample.test.ts",
+      "change": "layerId joins the fields appliesTo is given (the title of the test names it too)",
+      "unit": "the pictures of the points of the layers (layer-point-icons)"
+    },
+    {
+      "path": "src/api/impl/companion-sample.test.ts",
+      "change": "layerId joins the fields has is given (the title of the test names it too)",
+      "unit": "the pictures of the points of the layers (layer-point-icons)"
+    },
+    {
+      "path": "src/index.test.ts",
+      "change": "LayerPicturePicker, LayerPicturesApi and LayerPointPictures join the list of the public names",
+      "unit": "the pictures of the points of the layers (layer-point-icons)"
+    },
+    {
+      "path": "src/view/layer/row-chunks.test.ts",
+      "change": "one test added: the pictures of the chunks borrowed from the other side; the tests that were there do not change",
+      "unit": "the pictures of the points of the layers (layer-point-icons)"
     }
   ]
 }
