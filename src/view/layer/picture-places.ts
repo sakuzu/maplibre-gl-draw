@@ -67,9 +67,9 @@ export interface PicturesAsked {
  */
 export class PicturePlaces {
   private table: RowsPictures | null = null;
-  /** The pictures that could be drawn once, by their numbers: their shape is known from then on */
-  private readonly known = new Set<number>();
-  /** Advances when the shape of a picture becomes known */
+  /** The width by the height each picture had when it was last asked for (0: not drawn), by number */
+  private readonly aspects = new Map<number, number>();
+  /** Advances when the shape points are drawn in changes: a picture came, went or is another one */
   arrived = 0;
   /** The height of each picture in view (CSS px), by its number */
   private readonly heights = new Map<number, number>();
@@ -100,26 +100,32 @@ export class PicturePlaces {
     const places = this.ask(source, numbers, asked);
     if (!places) {
       this.table?.clear();
+      this.noteShapes(numbers, null);
       return;
     }
     this.table ??= new RowsPictures(asked.gl, asked.ledger, ROWS_PART);
     this.table.write(places.texture, numbers, places.places);
-    this.noteArrivals(numbers, places.places);
+    this.noteShapes(numbers, places.places);
   }
 
   /** Releases the table (it is made again by the next draw with a picture) */
   release(): void {
     this.table?.dispose();
     this.table = null;
-    this.known.clear();
+    this.aspects.clear();
   }
 
-  private noteArrivals(numbers: readonly number[], places: Float32Array): void {
-    const { size } = this.known;
+  /** Notes the shapes given for the pictures asked for (null: none of them is drawn) */
+  private noteShapes(numbers: readonly number[], places: Float32Array | null): void {
+    const { aspects } = this;
+    let changed = false;
     numbers.forEach((number, i) => {
-      if (places[(i + 1) * PLACE_VALUES - 1] > 0) this.known.add(number);
+      const aspect = places?.[(i + 1) * PLACE_VALUES - 1] ?? 0;
+      if ((aspects.get(number) ?? 0) === aspect) return;
+      aspects.set(number, aspect);
+      changed = true;
     });
-    if (this.known.size > size) this.arrived++;
+    if (changed) this.arrived++;
   }
 
   private ask(

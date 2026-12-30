@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * When the shape of a picture becomes known (`PicturePlaces.arrived`): the frames made before are of
+ * When the shape of a picture changes (`PicturePlaces.arrived`): the frames made before are of
  * another
  */
 
@@ -18,7 +18,7 @@ const chunkOf = (...numbers: number[]) =>
   }) as unknown as RowsChunk;
 
 describe('the shapes of the pictures', () => {
-  it('are known once each, whether a picture is late, or first asked for after the others', () => {
+  it('are told of when they change alone, whether a picture is late, new or dropped for a while', () => {
     const { gl } = createCountingGL();
     const places = new PicturePlaces((error) => {
       throw error;
@@ -48,9 +48,17 @@ describe('the shapes of the pictures', () => {
     expect(draw({ 1: 2 })).toBe(1);
     expect(draw({ 1: 2 })).toBe(0);
     expect(draw({ 1: 2, 2: 1, 3: 1 })).toBe(1);
-    // Away for a while: its shape stays the one it had
-    expect(draw({ 1: 0, 2: 1 })).toBe(0);
+    // Out of view for a while
+    expect(draw({ 2: 1 })).toBe(0);
     expect(draw({ 1: 2, 2: 1 })).toBe(0);
+    // Dropped for a while: the frames made meanwhile are of the shape of the point
+    expect(draw({ 1: 0, 2: 1 })).toBe(1);
+    expect(draw({ 1: 0, 2: 1 })).toBe(0);
+    expect(draw({ 1: 2, 2: 1 })).toBe(1);
+    expect(draw(null)).toBe(1);
+    expect(draw({ 1: 2 })).toBe(1);
+    // Another picture under the same name
+    expect(draw({ 1: 3 })).toBe(1);
     places.release();
     expect(draw({ 1: 2 })).toBe(1);
     places.release();

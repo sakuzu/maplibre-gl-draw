@@ -407,13 +407,15 @@ left out.
 
 `pickerOf` gives what picks the pictures of a layer, or `null` for a layer
 without any. It is asked when the layer is first drawn, when its base style
-changes, when the definition of a type is added or removed, and at `set`. When
-it follows from something else, such as a setting of the application, take
-the pictures out and set them again. The picture of a point follows from the style the point holds
-itself and from the value of one attribute, whose key is `property`: a write
-of that attribute picks the picture again, and a write of another does not.
-`getPicture` returns `null` for a point drawn in its shape. `source` holds
-the pictures in one texture, as that of
+changes, when the definition of a type is added or removed, and at `set`; it
+may be asked at other times too. When it follows from something else, such as
+a setting of the application, take the pictures out and set them again.
+
+The picture of a point follows from the style the point holds itself and from
+the value of one attribute, whose key is `property`: a write of that attribute
+picks the picture again, and a write of another does not. `getPicture` returns
+`null` for a point drawn in its shape. `source` holds the pictures in one
+texture, as that of
 [a dataset](large-data.md#drawing-points-with-pictures) does, and the two can
 share one.
 

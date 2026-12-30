@@ -90,7 +90,7 @@ export class LayerPictures {
     return this.places.drawn;
   }
 
-  /** Advances when the shape of a picture becomes known: a frame made before may be of another */
+  /** Advances when the shape of a picture changes: a frame made before may be of another */
   get arrived(): number {
     return this.places.arrived;
   }
