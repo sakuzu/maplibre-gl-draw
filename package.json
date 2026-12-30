@@ -93,7 +93,7 @@
     "lint:fix": "biome check --write src shapes examples playground bench ui",
     "format": "biome format --write src shapes examples playground bench ui",
     "test": "npm run shapes:build && vitest run",
-    "test:e2e": "node scripts/need-ui.mjs && vitest run --config src/e2e/vitest.config.ts",
+    "test:e2e": "npm run shapes:build && node scripts/need-ui.mjs && vitest run --config src/e2e/vitest.config.ts",
     "pictures:take": "vitest run --config src/e2e/vitest.config.ts src/e2e/pictures.e2e.test.ts",
     "pictures:compare": "node src/e2e/compare-pictures.ts",
     "test:watch": "vitest",

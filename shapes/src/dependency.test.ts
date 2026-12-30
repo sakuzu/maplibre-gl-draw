@@ -32,17 +32,22 @@ const TYPE_IMPORT_PATTERN = /\bimport\s+type\s+\{[^}]*\}\s+from\s+'([^']+)';?/g;
 /** Regular expression that picks up the from clause of an import / export statement */
 const MODULE_SPECIFIER_PATTERN = /\bfrom\s+'([^']+)'/g;
 
+/** Regular expression that picks up an import for its effects alone */
+const EFFECT_IMPORT_PATTERN = /\bimport\s+'([^']+)'/g;
+
 /** Regular expression that picks up a dynamic import */
 const DYNAMIC_IMPORT_PATTERN = /\bimport\s*\(\s*'([^']+)'/g;
 
-/**
- * Lists the names of the source files, excluding tests
- */
-function listSourceFiles(): string[] {
+/** Lists the names of the files, of the sources or of the tests */
+function listFiles(ofTests: boolean): string[] {
   return readdirSync(SOURCES)
-    .filter((name) => name.endsWith('.ts') && !name.endsWith('.test.ts'))
+    .filter((name) => name.endsWith('.ts') && name.endsWith('.test.ts') === ofTests)
     .sort();
 }
+
+/** Whether a specifier is of a file beside the one that has it */
+const isBeside = (specifier: string): boolean =>
+  specifier.startsWith('./') && !specifier.slice(2).includes('/');
 
 /** Regular expression that picks up a block comment (the TSDoc examples contain imports) */
 const BLOCK_COMMENT_PATTERN = /\/\*[\s\S]*?\*\//g;
@@ -57,7 +62,7 @@ function listModuleSpecifiers(fileName: string): string[] {
       ALLOWED_TYPE_PACKAGES.includes(specifier) ? '' : statement,
     );
   const specifiers: string[] = [];
-  for (const pattern of [MODULE_SPECIFIER_PATTERN, DYNAMIC_IMPORT_PATTERN]) {
+  for (const pattern of [MODULE_SPECIFIER_PATTERN, EFFECT_IMPORT_PATTERN, DYNAMIC_IMPORT_PATTERN]) {
     pattern.lastIndex = 0;
     let match = pattern.exec(source);
     while (match !== null) {
@@ -69,7 +74,7 @@ function listModuleSpecifiers(fileName: string): string[] {
 }
 
 describe('dependencies of the package', () => {
-  const files = listSourceFiles();
+  const files = listFiles(false);
 
   it('has sources to check', () => {
     expect(files.length).toBeGreaterThan(0);
@@ -84,13 +89,24 @@ describe('dependencies of the package', () => {
           continue;
         }
         // Allow only relative imports at the same level
-        if (specifier.startsWith('./') && !specifier.slice(2).includes('/')) {
+        if (isBeside(specifier)) {
           continue;
         }
         violations.push(`${file}: ${specifier}`);
       }
     }
 
+    expect(violations).toEqual([]);
+  });
+
+  it('has tests that reference nothing of the library either', () => {
+    const violations = listFiles(true).flatMap((file) =>
+      listModuleSpecifiers(file)
+        .filter(
+          (specifier) => !isBeside(specifier) && !/^(vitest|geojson|node:\w+)$/.test(specifier),
+        )
+        .map((specifier) => `${file}: ${specifier}`),
+    );
     expect(violations).toEqual([]);
   });
 

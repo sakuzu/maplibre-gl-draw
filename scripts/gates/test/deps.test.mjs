@@ -35,6 +35,18 @@ describe('the gate of the dependencies', () => {
     );
   });
 
+  it('fails on a dependency of the package of the geometry that is not listed', () => {
+    const files = (dependencies) => ({
+      'package.json': { dependencies: {} },
+      'shapes/package.json': { dependencies },
+      'scripts/gates/deps-allowed.json': realList('deps-allowed.json'),
+    });
+    expect(check({ root: tree(files({ 'polygon-clipping': '1' })) }).errors).toEqual([]);
+    expect(check({ root: tree(files({ earcut: '1' })) }).errors.join('\n')).toContain(
+      'dependencies of shapes/package.json has earcut',
+    );
+  });
+
   it('fails on a peer dependency or an optional one that is not listed', () => {
     const root = pkg({ peerDependencies: { react: '1' }, optionalDependencies: { yjs: '1' } });
     const e = check({ root }).errors.join('\n');

@@ -64,6 +64,7 @@ const EXPECTED_TYPES = ['BBox', 'GeometryErrorCode'];
 /** The values of the entry of coordinates */
 const EXPECTED_OF_COORDINATES = [
   'EARTH_RADIUS_METERS',
+  'GeometryError',
   'bufferCoordinates',
   'circleBoundingBox',
   'destinationPoint',
@@ -82,15 +83,34 @@ const EXPECTED_OF_COORDINATES = [
   'unionAll',
 ];
 
-/** The names in the export statements of the entry, types included */
-function exportedNames(): string[] {
-  const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'index.ts'), 'utf8');
+/** The types of the entry of coordinates */
+const EXPECTED_TYPES_OF_COORDINATES = [
+  'AreaCoordinates',
+  'BBox',
+  'BufferOptions',
+  'Coordinate',
+  'GeometryErrorCode',
+  'GeometryInput',
+  'LineStringGeometry',
+  'MultiLineStringGeometry',
+  'MultiPointGeometry',
+  'MultiPolygonCoordinates',
+  'MultiPolygonGeometry',
+  'PointGeometry',
+  'PolygonCoordinates',
+  'PolygonGeometry',
+  'Ring',
+];
+
+/** The names in the export statements of an entry, types included */
+function exportedNames(entry: string): string[] {
+  const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), entry), 'utf8');
   const names: string[] = [];
   for (const match of source.matchAll(/^export (?:type )?\{([^}]*)\} from/gm)) {
     names.push(
       ...match[1]
         .split(',')
-        .map((name) => name.trim())
+        .map((name) => name.trim().replace(/^type /, ''))
         .filter((name) => name.length > 0),
     );
   }
@@ -104,12 +124,14 @@ describe('public surface of the package', () => {
 
   it('exports exactly the public names, types included', () => {
     const expected = [...EXPECTED_VALUES, ...EXPECTED_TYPES].sort();
-    expect(exportedNames().sort()).toEqual(expected);
+    expect(exportedNames('index.ts').sort()).toEqual(expected);
     expect(expected).toHaveLength(31);
   });
 
-  it('exports exactly the values of coordinates, none of them another thing of the same name', () => {
+  it('exports exactly the names of coordinates, none of them another thing of the same name', () => {
     expect(Object.keys(coordinates).sort()).toEqual([...EXPECTED_OF_COORDINATES].sort());
+    const named = [...EXPECTED_OF_COORDINATES, ...EXPECTED_TYPES_OF_COORDINATES].sort();
+    expect(exportedNames('coordinates.ts').sort()).toEqual(named);
     const values: Record<string, unknown> = geometry;
     for (const [name, value] of Object.entries(coordinates)) {
       expect(values[name] ?? value).toBe(value);

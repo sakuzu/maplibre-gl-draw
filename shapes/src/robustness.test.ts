@@ -704,7 +704,8 @@ describe('robustness: fusion of many inputs', () => {
     }
 
     const parts = centers.map(
-      (center) => bufferCoordinates({ type: 'Point', coordinates: center }, 900) as MultiPolygonCoordinates,
+      (center) =>
+        bufferCoordinates({ type: 'Point', coordinates: center }, 900) as MultiPolygonCoordinates,
     );
 
     let result: MultiPolygonCoordinates = [];
@@ -805,7 +806,9 @@ describe('robustness: buffer', () => {
   it('makes a positive buffer of a polygon with a hole increase the area and keep the inner ring', () => {
     const district = lakeDistrict();
     const before = resolvedArea(district);
-    const result = bufferCoordinates({ type: 'Polygon', coordinates: district }, 300, { segments: 12 });
+    const result = bufferCoordinates({ type: 'Polygon', coordinates: district }, 300, {
+      segments: 12,
+    });
 
     expect(result).not.toBeNull();
     const value = result as MultiPolygonCoordinates;
@@ -822,7 +825,9 @@ describe('robustness: buffer', () => {
 
     let result: MultiPolygonCoordinates | null = null;
     expect(() => {
-      result = bufferCoordinates({ type: 'Polygon', coordinates: district }, -300, { segments: 12 });
+      result = bufferCoordinates({ type: 'Polygon', coordinates: district }, -300, {
+        segments: 12,
+      });
     }).not.toThrow();
 
     expect(result).not.toBeNull();
@@ -834,7 +839,9 @@ describe('robustness: buffer', () => {
 
   it('makes the buffer of a polygon with exclaves keep the parts', () => {
     const district = exclaveDistrict();
-    const result = bufferCoordinates({ type: 'MultiPolygon', coordinates: district }, 500, { segments: 12 });
+    const result = bufferCoordinates({ type: 'MultiPolygon', coordinates: district }, 500, {
+      segments: 12,
+    });
 
     expect(result).not.toBeNull();
     const value = result as MultiPolygonCoordinates;

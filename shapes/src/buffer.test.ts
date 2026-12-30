@@ -251,7 +251,10 @@ describe('buffer (polygon)', () => {
 
   it('returns the normalized polygon as it is for 0', () => {
     const polygon = rectPolygon(0, 0, 0.01, 0.01);
-    const result = bufferCoordinates({ type: 'Polygon', coordinates: polygon }, 0) as MultiPolygonCoordinates;
+    const result = bufferCoordinates(
+      { type: 'Polygon', coordinates: polygon },
+      0,
+    ) as MultiPolygonCoordinates;
     expect(result).toHaveLength(1);
     expect(sphericalArea(result) / sphericalArea(polygon)).toBeCloseTo(1, 6);
   });
@@ -272,7 +275,9 @@ describe('buffer (polygon)', () => {
 describe('buffer (common)', () => {
   it('returns null for a non-finite distance', () => {
     expect(bufferCoordinates({ type: 'Point', coordinates: [0, 0] }, Number.NaN)).toBeNull();
-    expect(bufferCoordinates({ type: 'Point', coordinates: [0, 0] }, Number.POSITIVE_INFINITY)).toBeNull();
+    expect(
+      bufferCoordinates({ type: 'Point', coordinates: [0, 0] }, Number.POSITIVE_INFINITY),
+    ).toBeNull();
   });
 
   it('produces the same output for the same input', () => {

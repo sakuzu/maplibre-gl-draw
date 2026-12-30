@@ -82,7 +82,7 @@ export function initialBearingDegrees(from: Coordinate, to: Coordinate): number 
  * stays one continuous ring. A great circle through a pole comes back on the far meridian
  * (origin longitude ± 180 degrees).
  *
- * Circles ({@link generateCirclePolygon}) and buffers ({@link buffer}) place their vertices
+ * Circles ({@link generateCirclePolygon}) and buffers (`bufferCoordinates`) place their vertices
  * with it. No input is rejected; non-finite arguments give non-finite coordinates.
  *
  * @param origin The start `[lng, lat]` in degrees

@@ -7,7 +7,7 @@
     "src/store/index.ts",
     "src/webgl/index.ts"
   ],
-  "tsconfig": "tsconfig.build.json",
+  "tsconfig": "tsconfig.docs.json",
   "out": "docs/reference/api",
   "name": "@sakuzu/maplibre-gl-draw",
   "readme": "docs/api-index.md",

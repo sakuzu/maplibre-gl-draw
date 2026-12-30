@@ -63,7 +63,13 @@ export default {
   typedoc: { config: 'typedoc.site.json' },
 
   snippets: {
-    include: ['README.md', 'README.ja.md', 'docs/getting-started*.md', 'docs/guides/**/*.md'],
+    include: [
+      'README.md',
+      'README.ja.md',
+      'shapes/README.md',
+      'docs/getting-started*.md',
+      'docs/guides/**/*.md',
+    ],
     exclude: [],
     // Declared for every block: the map, the instance and the ids a guide takes as given.
     // A block that declares the same name shadows it.

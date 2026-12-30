@@ -41,7 +41,7 @@ export type MultiPolygonCoordinates = PolygonCoordinates[];
  * Either Polygon coordinates or MultiPolygon coordinates.
  *
  * The functions that take polygons accept both shapes (Ring[] and Ring[][]) and tell them
- * apart with {@link isMultiPolygonCoordinates}, so the caller does not need to normalize
+ * apart by their depth, so the caller does not need to normalize
  * them. The functions that return polygons always return MultiPolygon coordinates.
  */
 export type AreaCoordinates = PolygonCoordinates | MultiPolygonCoordinates;
@@ -102,7 +102,7 @@ export interface MultiPolygonGeometry {
 }
 
 /**
- * A whole geometry, as taken by {@link buffer}.
+ * A whole geometry, as taken by `bufferCoordinates`.
  *
  * The GeoJSON Geometry types without `bbox` and without GeometryCollection. The
  * coordinates of a Point, LineString or Polygon feature have the same shape, so they can

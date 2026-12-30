@@ -102,7 +102,9 @@ describe('GeometryError from the boolean operations', () => {
 
   it('reaches the caller of the buffer as a GeometryError', () => {
     failure.message = 'Unable to complete output ring starting at [0, 0].';
-    const error = captureError(() => bufferCoordinates({ type: 'Polygon', coordinates: square }, 1000));
+    const error = captureError(() =>
+      bufferCoordinates({ type: 'Polygon', coordinates: square }, 1000),
+    );
     expect(error).toBeInstanceOf(GeometryError);
   });
 

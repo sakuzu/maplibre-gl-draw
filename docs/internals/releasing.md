@@ -126,6 +126,14 @@ published files to the tagged commit.
    npm run docs:check -- --base vW.V.U   # the previous release
    ```
 
+   The version of `@sakuzu/geo-shapes` in `shapes/` has to be on npm
+   first, or nobody can install the release. The release workflow stops
+   without it. See [Releasing the geometry](#releasing-the-geometry).
+
+   ```sh
+   node scripts/check-shapes-published.mjs
+   ```
+
 2. Set the new version without committing yet (`major`, `minor` or
    `patch`, as the first sentence of the `## [Unreleased]` section
    names it).

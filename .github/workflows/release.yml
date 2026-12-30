@@ -46,6 +46,8 @@ jobs:
           if npm view "$spec" version >/dev/null 2>&1; then
             echo "$spec is already on npm; skipping the publish step"
           else
+            # The gates take the geometry from shapes/, and users from npm: it has to be there first
+            node scripts/check-shapes-published.mjs
             npm publish --provenance --access public
           fi
       - name: GitHub release

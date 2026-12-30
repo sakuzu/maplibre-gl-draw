@@ -136,8 +136,7 @@ export function normalizeArea(coordinates: AreaCoordinates): MultiPolygonCoordin
  * Returns the union of two polygons.
  *
  * The operation is topological and runs on the lng/lat plane as it is. Rings that cannot
- * bound an area are dropped first (see {@link normalizeArea}), so an input with no area
- * leaves the other input normalized.
+ * bound an area are dropped first, so an input with no area leaves the other input normalized.
  *
  * @param a Polygon or MultiPolygon coordinates in degrees
  * @param b Polygon or MultiPolygon coordinates in degrees

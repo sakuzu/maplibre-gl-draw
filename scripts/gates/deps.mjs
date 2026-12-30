@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The gate of the dependencies: every package of `dependencies`, `optionalDependencies` and
-// `peerDependencies` of package.json is one of scripts/gates/deps-allowed.json.
+// `peerDependencies` of package.json, and of shapes/package.json, is one of
+// scripts/gates/deps-allowed.json.
 
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readList, result } from './lib/files.mjs';
 
@@ -14,21 +15,28 @@ export const name = 'deps';
 export function check(ctx) {
   const { root } = ctx;
   const out = result(name);
-  const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
   const allowed = readList(root, 'deps-allowed.json');
-  const lists = [
-    ['dependencies', allowed.dependencies],
-    ['optionalDependencies', allowed.dependencies],
-    ['peerDependencies', allowed.peerDependencies],
-  ];
-  for (const [field, names] of lists) {
-    for (const dep of Object.keys(pkg[field] ?? {})) {
-      if (!names.includes(dep)) {
-        out.errors.push(
-          `${field} of package.json has ${dep}, which scripts/gates/deps-allowed.json does not list`,
-        );
+  const checkFile = (file, dependencies, peerDependencies) => {
+    const pkg = JSON.parse(readFileSync(join(root, file), 'utf8'));
+    const lists = [
+      ['dependencies', dependencies],
+      ['optionalDependencies', dependencies],
+      ['peerDependencies', peerDependencies],
+    ];
+    for (const [field, names] of lists) {
+      for (const dep of Object.keys(pkg[field] ?? {})) {
+        if (!names.includes(dep)) {
+          out.errors.push(
+            `${field} of ${file} has ${dep}, which scripts/gates/deps-allowed.json does not list`,
+          );
+        }
       }
     }
+  };
+  checkFile('package.json', allowed.dependencies, allowed.peerDependencies);
+  // The package of the geometry, whose dependencies the users of the library get too
+  if (existsSync(join(root, 'shapes/package.json'))) {
+    checkFile('shapes/package.json', allowed.shapes, []);
   }
   return out;
 }

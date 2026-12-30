@@ -28,7 +28,7 @@ const stop = { type: 'Point' as const, coordinates: [139.767, 35.681] };
 const near = buffer(stop, 300); // the area within 300 m
 if (near) {
   console.log(Math.round(area(near))); // in square meters
-  const rest = difference(near, buffer(stop, 100) ?? near); // a ring
+  const rest = difference(near, [buffer(stop, 100) ?? near]); // a ring
   console.log(rest?.type);
 }
 ```

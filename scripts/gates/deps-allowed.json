@@ -1,5 +1,5 @@
 {
-  "description": "The packages the library may depend on. A package of dependencies, peerDependencies or optionalDependencies of package.json that is not listed fails the gate. A package is added to the list only after the user accepted it (its license, maturity and risks); `@sakuzu/geo-shapes` is the package of shapes/ in this repository, and `@sakuzu/kasane` is listed for the Store that holds the rows, and is added to package.json with that Store.",
+  "description": "The packages the library may depend on. A package of dependencies, peerDependencies or optionalDependencies of package.json that is not listed fails the gate. A package is added to the list only after the user accepted it (its license, maturity and risks); `@sakuzu/geo-shapes` is the package of shapes/ in this repository, whose own dependencies are under `shapes`, and `@sakuzu/kasane` is listed for the Store that holds the rows, and is added to package.json with that Store.",
   "dependencies": [
     "@sakuzu/geo-shapes",
     "@sakuzu/kasane",
@@ -8,5 +8,6 @@
     "rbush",
     "ulid"
   ],
-  "peerDependencies": ["maplibre-gl"]
+  "peerDependencies": ["maplibre-gl"],
+  "shapes": ["@types/geojson", "polygon-clipping"]
 }

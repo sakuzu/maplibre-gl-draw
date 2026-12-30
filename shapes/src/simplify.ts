@@ -155,7 +155,7 @@ export function normalizeRingOrientation(ring: Ring, clockwise: boolean): Ring {
  * counter-clockwise and the holes clockwise.
  *
  * Only the orientation changes; self-intersections and degenerate rings are left as they
- * are (use {@link normalizeArea} for those).
+ * are (use `makeValid` of `@sakuzu/geo-shapes` for those).
  *
  * @param polygon Polygon coordinates in degrees
  * @returns New Polygon coordinates; rings already in the orientation are reused

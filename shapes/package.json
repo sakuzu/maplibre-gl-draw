@@ -46,6 +46,7 @@
   },
   "files": [
     "dist",
+    "!dist/*.tsbuildinfo",
     "README.md",
     "LICENSE",
     "CHANGELOG.md"
@@ -57,7 +58,7 @@
     "build": "tsc -b tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "prepack": "rm -rf dist tsconfig.build.tsbuildinfo && npm run build"
+    "prepack": "rm -rf dist && npm run build"
   },
   "dependencies": {
     "@types/geojson": "^7946.0.16",

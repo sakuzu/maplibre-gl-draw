@@ -33,6 +33,9 @@ export { type BufferOptions, bufferCoordinates } from './buffer.js';
 export { normalizeMultiPolygonOrientation, normalizePolygonOrientation } from './simplify.js';
 export { segmentIntersection, splitArea } from './split.js';
 
+// Errors
+export { GeometryError, type GeometryErrorCode } from './errors.js';
+
 // Units
 export { EARTH_RADIUS_METERS, toDegrees, toRadians } from './units.js';
 

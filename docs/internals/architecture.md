@@ -709,8 +709,9 @@ that cannot take the license of the library can use it.
   The library gives them again as `@sakuzu/maplibre-gl-draw/geometry`
 - The entry `./coordinates` has the functions underneath that the library
   uses. They work on coordinate arrays, so that what is calculated in every
-  frame of a drag is not wrapped into GeoJSON and back. Only what the library
-  uses is there, and no name of `.` means another thing there
+  frame of a drag is not wrapped into GeoJSON and back. Only the functions the
+  library uses are there, with the types they take and give, and no name of
+  `.` means another thing there
 
 The package is a workspace. `npm run build`, `npm test` and
 `npm run typecheck` build it first, and the tests, the examples, the
