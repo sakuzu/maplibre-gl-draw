@@ -673,10 +673,17 @@ export class TableLayerRenderer {
    * type the analytic drape draws
    */
   private drawnAtOnceIn(groupCache: GroupCache, row: number): boolean {
-    for (const chunk of groupCache.chunks ?? []) {
-      if (row >= chunk.range.from && row < chunk.range.to) return chunk.type === 'immediate';
+    // The ranges of a cut are in the order of the rows and do not overlap
+    const chunks = groupCache.chunks ?? [];
+    let low = 0;
+    let high = chunks.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (chunks[middle].range.to <= row) low = middle + 1;
+      else high = middle;
     }
-    return false;
+    const chunk = chunks[low];
+    return chunk !== undefined && chunk.range.from <= row && chunk.type === 'immediate';
   }
 
   /**

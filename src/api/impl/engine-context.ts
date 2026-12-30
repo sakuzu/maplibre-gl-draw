@@ -59,7 +59,7 @@ import type { Store } from '../../store/built-in/types.js';
 import type { InstanceDocument } from '../../store/document-access.js';
 import { isFeatureLocked } from '../../store/lock.js';
 import { StoreSpatialIndex } from '../../store/spatial/store-spatial-index.js';
-import type { Layer, Mode } from '../../store/types.js';
+import type { Feature, Layer, Mode } from '../../store/types.js';
 import { resolveWritableLayerId } from '../../store/writable-layer.js';
 import { pointMarkerReachPx } from '../../view/renderers/point/point-style.js';
 import { createDrawnIndex, type DrawnIndex } from '../../view/sketch/drawn-hits.js';
@@ -383,6 +383,14 @@ export function createContext(
     fieldsOf,
     fieldsReader,
   });
+  /** How far the marker of a point reaches from its position, as the built-in type draws it */
+  const builtInMarkerReachPx = (feature: Feature): number => {
+    const layer = store.getLayer(feature.layerId);
+    const style = resolveLayerStyle(feature.style, layer, feature.type);
+    return pointMarkerReachPx(style, featureStyle.point.point);
+  };
+  const extentOfReach = (reach: number) =>
+    reach > 0 ? { halfWidth: reach, halfHeight: reach } : null;
   // Hit testing for symbols (points) is done in screen space while terrain is enabled.
   // What is injected is the anchor projection of this instance, identical to the one the
   // rendering uses. When terrain is disabled, project returns null and the conventional
@@ -402,11 +410,7 @@ export function createContext(
     // as the largest marker the points or the base styles of the layers name, or that of the style
     // option when it is larger
     pointMarker: {
-      reachPx: (feature) => {
-        const layer = store.getLayer(feature.layerId);
-        const style = resolveLayerStyle(feature.style, layer, feature.type);
-        return pointMarkerReachPx(style, featureStyle.point.point);
-      },
+      reachPx: builtInMarkerReachPx,
       maxReachPx: () => {
         const largest = store.largestPointMarker();
         const defaults = featureStyle.point.point;
@@ -446,10 +450,14 @@ export function createContext(
     // The frame of a point spans its marker, as far as a click on it hits it (the reach of the
     // built-in type, or of an override of it for the points it keeps): a plain point has a
     // 16 px frame before the margin, and a larger marker a larger one
-    defaultPointFrameExtent: (feature) => {
-      const reach = hitTestService.getStrategy?.(feature.type)?.reachPx?.(feature) ?? 0;
-      return reach > 0 ? { halfWidth: reach, halfHeight: reach } : null;
-    },
+    defaultPointFrameExtent: (feature) =>
+      extentOfReach(hitTestService.getStrategy?.(feature.type)?.reachPx?.(feature) ?? 0),
+    builtInPointFrameExtent: (feature) =>
+      extentOfReach(
+        feature.type === 'Point' || feature.type === 'MultiPoint'
+          ? builtInMarkerReachPx(feature)
+          : 0,
+      ),
   });
   const snapTargets = createSnapTargetsRegistry();
   // The messages table belongs to this instance as well

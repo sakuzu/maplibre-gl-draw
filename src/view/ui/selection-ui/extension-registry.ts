@@ -69,6 +69,11 @@ export interface SelectionExtensionRegistry {
    * is not broken while the actual size on the extension side is not yet determined).
    */
   resolvePointFrameExtent(feature: Feature): PointFrameExtent;
+  /**
+   * The half width and half height of the selection box of a zero-area point as the built-in types
+   * draw it, whatever is registered for the type
+   */
+  resolveBuiltInPointFrameExtent(feature: Feature): PointFrameExtent;
 
   /** Registers the outline of the selection frame of a point-like feature type */
   registerPointFrameOutline(type: string, provider: PointFrameOutlineProvider): () => void;
@@ -110,10 +115,13 @@ function registerIn<T>(map: Map<string, T>, type: string, value: T): () => void 
  * @param defaultPointFrameExtent - The extent of the frame of a point whose type registers
  *   none, or whose provider gives none; without it (or when it returns null) the frame is the
  *   square of DEFAULT_POINT_FRAME_SIZE
+ * @param builtInPointFrameExtent - The extent of the frame of a point as the built-in type draws
+ *   it, which asks nothing registered for the type; without it the default extent is taken
  * @returns A new registry with no registration
  */
 export function createSelectionExtensionRegistry(
   defaultPointFrameExtent?: PointFrameExtentProvider,
+  builtInPointFrameExtent = defaultPointFrameExtent,
 ): SelectionExtensionRegistry {
   const boundingBoxes = new Map<string, CustomBoundingBoxCalculator>();
   const additionalHandles = new Map<string, AdditionalResizeHandlesCalculator>();
@@ -140,6 +148,9 @@ export function createSelectionExtensionRegistry(
     getPointFrameExtentProvider: (type) => pointFrameExtents.get(type),
     resolvePointFrameExtent(feature) {
       return resolvePointFrameExtentWith(extentProviderOf(feature.type), feature);
+    },
+    resolveBuiltInPointFrameExtent(feature) {
+      return resolvePointFrameExtentWith(builtInPointFrameExtent, feature);
     },
 
     registerPointFrameOutline: (type, provider) => registerIn(pointFrameOutlines, type, provider),

@@ -461,12 +461,6 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
     return setRows;
   };
   const extensions = renderScope.selection.extensions;
-  const framing = {
-    framedByFeature: (type: string) =>
-      type === 'Image' ||
-      customRenderers.has(type) ||
-      extensions.getBoundingBoxCalculator(type) !== undefined,
-  };
   const setBoxes = highlights
     ? new SetBoxes({
         sets: highlights,
@@ -474,7 +468,7 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
         drawn,
         rows: rowsOfSets,
         extensions,
-        boxedByFeature: (type) => boxedByFeature(framing, type),
+        boxedByFeature: (type) => boxedByFeature(extensions, type),
         classification: () => `${customRenderers.size},${featureCompanions.generation()}`,
       })
     : null;
@@ -929,7 +923,7 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
       setBoxes,
       boxes: {
         featureOf: (id) => drawn.over(store.getFeature(id)),
-        boxedByFeature: (type) => boxedByFeature(framing, type),
+        boxedByFeature: (type) => boxedByFeature(extensions, type),
         extensions,
       },
     };

@@ -48,12 +48,20 @@ export interface SelectionScope {
  *
  * @param options.defaultPointFrameExtent - The extent of the frame of a point whose type
  *   registers none (see createSelectionExtensionRegistry)
+ * @param options.builtInPointFrameExtent - The extent of the frame of a point as the built-in type
+ *   draws it (see createSelectionExtensionRegistry)
  * @internal
  */
 export function createSelectionScope(
-  options: { defaultPointFrameExtent?: PointFrameExtentProvider } = {},
+  options: {
+    defaultPointFrameExtent?: PointFrameExtentProvider;
+    builtInPointFrameExtent?: PointFrameExtentProvider;
+  } = {},
 ): SelectionScope {
-  const extensions = createSelectionExtensionRegistry(options.defaultPointFrameExtent);
+  const extensions = createSelectionExtensionRegistry(
+    options.defaultPointFrameExtent,
+    options.builtInPointFrameExtent,
+  );
   const auxiliaryHandles = createAuxiliaryHandleRegistry();
   const thinning = new HandleThinningCache();
   return {

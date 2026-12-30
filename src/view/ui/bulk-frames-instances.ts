@@ -17,6 +17,7 @@ import type { DrawnRows, RowGroup } from '../../store/built-in/drawn-rows.js';
 import type { Feature } from '../../store/types.js';
 import { drawnRowBox } from '../layer/table-partition.js';
 import { movedFrameBoxes, type WaitedRows } from './bulk-frames-motion.js';
+import type { SelectionExtensionRegistry } from './selection-ui/extension-registry.js';
 
 /**
  * The floats of the instance of a row: its box from the origin of its group, its row, its marker,
@@ -60,14 +61,14 @@ export interface BulkFrameRows {
    */
   readonly classification?: string;
   /**
-   * Whether the rows of a type are framed from their features (the images, the custom types, a
-   * type whose box is worked out by a calculator registered for it)
+   * Whether every row of a type is framed from its feature: a definition takes the type whole, and
+   * its features are drawn one at a time (but those the analytic drape paints)
    */
   framedByFeature(type: string): boolean;
   /**
-   * The half width and the half height, in CSS px, of the marker of a row of one position of a
-   * type, a style and a position in a layer, whose base style it takes (the extent the frame of a
-   * point spans before the margin)
+   * The half width and the half height, in CSS px, of the marker the built-in types draw for a row
+   * of one position of a type, a style and a position in a layer, whose base style it takes (the
+   * extent the frame of a point spans before the margin)
    */
   pointExtent(
     type: string,
@@ -93,18 +94,24 @@ export interface FramedGroup {
 export type PointHalf = readonly [number, number];
 
 /**
- * Whether the box of a row is that of its feature and not of its row (the types that are not
- * built-in points, lines and areas, and the types whose box a calculator works out)
+ * Whether the box of a row is that of its feature and not of its row: the types that are not
+ * built-in points, lines and areas, and the types whose box a calculator works out. A definition
+ * that overrides a built-in type without a box of its own leaves the box as it is
  *
  * @internal
  */
-export function boxedByFeature(rows: Pick<BulkFrameRows, 'framedByFeature'>, type: string) {
-  return !ROW_DRAWN_TYPES.has(type) || rows.framedByFeature(type);
+export function boxedByFeature(
+  extensions: Pick<SelectionExtensionRegistry, 'getBoundingBoxCalculator'>,
+  type: string,
+): boolean {
+  return !ROW_DRAWN_TYPES.has(type) || extensions.getBoundingBoxCalculator(type) !== undefined;
 }
 
 /**
- * Whether the frame of a row is drawn from its feature (and not by the frames of the rows): its
- * box is that of its feature, or it is drawn one at a time in the frame
+ * Whether the frame of a row is drawn from its feature (and not by the frames of the rows): it is
+ * drawn one at a time in the frame, as every row a definition takes is. A row of an overridden
+ * type drawn in a chunk is one the definition left to the built-in type (`appliesTo`), and is
+ * framed as one
  *
  * @internal
  */
@@ -113,7 +120,7 @@ export function framedByFeature(
   type: string,
   drawnAtOnce: () => boolean,
 ): boolean {
-  return boxedByFeature(rows, type) || drawnAtOnce();
+  return !ROW_DRAWN_TYPES.has(type) || rows.framedByFeature(type) || drawnAtOnce();
 }
 
 /** What the instances of a group read of its rows while they are made */

@@ -14,6 +14,7 @@
 
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import type { FeatureTypeHandler } from '../../extension/index.js';
+import type { FeatureTypeRenderer } from '../../extension/renderers.js';
 import { type AnchorProjector, createCoordinateTransform } from '../../shared/math/index.js';
 import type { DrawnRows, RowGroup } from '../../store/built-in/drawn-rows.js';
 import type { DocumentAccess } from '../../store/document-access.js';
@@ -709,7 +710,7 @@ export function readManySelection(
     reader,
     featureOf: (id) => deps.drawn.over(store.getFeature(id)),
     documentFeatureOf: (id) => store.getFeature(id),
-    boxedByFeature: (type) => boxedByFeature(rows, type),
+    boxedByFeature: (type) => boxedByFeature(extensions, type),
     classification,
     framing,
     extensions,
@@ -764,14 +765,18 @@ export function readDrawnGroups(
     reader,
     revision: `${reader.revision}|${classification}`,
     classification,
-    framedByFeature: (type) =>
-      type === 'Image' ||
-      customRenderers.has(type) ||
-      extensions.getBoundingBoxCalculator(type) !== undefined,
+    framedByFeature: (type) => {
+      const renderer = customRenderers.get(type) as
+        | Pick<FeatureTypeRenderer, 'appliesTo'>
+        | undefined;
+      return renderer !== undefined && !renderer.appliesTo;
+    },
     pointExtent: (type, style, at, layerId) => {
       // The extent of the marker is read from the type, the style and the layer alone, as the
-      // frame of a point reads it from its feature
-      const extent = extensions.resolvePointFrameExtent({
+      // frame of a point reads it from its feature. The rows framed here are drawn in a chunk, so
+      // it is that of the marker of the built-in type: a definition that overrides the type left
+      // them to it, and is not asked
+      const extent = extensions.resolveBuiltInPointFrameExtent({
         id: '',
         type,
         geometry: { type: 'Point', coordinates: at },
@@ -952,7 +957,7 @@ function selectedInView(
     const { group, row } = place;
     if (!reader.hasGeometry(group, row)) return;
     const type = reader.typeOf(group, row);
-    if (boxedByFeature(many.rows, type)) {
+    if (boxedByFeature(extensions, type)) {
       const id = reader.idOf(ref);
       const feature = id === undefined ? undefined : deps.drawn.over(deps.store.getFeature(id));
       const bbox = feature ? computeBoundingBox(feature, extensions) : null;
