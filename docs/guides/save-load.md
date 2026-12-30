@@ -321,10 +321,7 @@ created, never updated.
 - A document of the library becomes the document of the file. Its
   metadata is that of the file: a key of the metadata the file does not
   have is gone after the load. `default-layer` is kept when the file does
-  not have it. A feature of the file may name the kept `default-layer`.
-  When the positions of that layer have three values or more, a feature
-  with positions that names it makes the load rejected with
-  `invalidInput`
+  not have it. A feature of the file may name the kept `default-layer`
 - GeoJSON and an image replace the features and the groups. The layers,
   their order, the metadata and the files are kept: they arrive deleted
   and created again with the same IDs
@@ -534,13 +531,12 @@ document. An ID that comes from elsewhere, such as one of another
 document, can have the same form as yours. An ID your `generateId` may
 make later must not be taken now either: when it is, the generator can
 return an ID the document already has, and its promise to be unique is
-broken. The ID of the `default-layer`, the entries of the
-stacking order that are not layers, the IDs the library makes,
-`features.restore` and the writes to the Store directly are not asked.
-Whatever `acceptsId` says, a document of the library that replaces the
-document gives one of its layers a new ID when the document has a layer
-with that ID whose positions have three values or more, the
-`default-layer` included, which the layer of the file then replaces.
+broken. The entries of the stacking order that are not layers, the IDs
+the library makes, `features.restore` and the writes to the Store directly
+are not asked. Nor is the ID of the `default-layer` of a file while the
+document has a `default-layer`, which the layer of the file then replaces.
+When the document has none, as with `initDefaultLayer: false`, it is asked
+like the ID of any layer.
 `layers.create` takes the ID of a layer of the instance that a change
 deleted without asking, so that the layer can be created again before
 `features.restore` brings its features back. The option is given only

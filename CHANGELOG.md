@@ -6,6 +6,14 @@ the project follows semantic versioning.
 
 ## [Unreleased]
 
+### Fixed in Unreleased
+
+- A load of a document of the library asks `acceptsId` about the ID of the
+  `default-layer` of the file when the document loaded into has none, and
+  gives the layer a new ID when it is not taken. It was kept without
+  asking, so a shared document, whose sync takes only its own IDs, lost the
+  layer with every feature on it, and what it held before the load.
+
 ## [3.1.0] - 2026-12-29
 
 A layer has a base style, the look its features share, which changes the

@@ -183,7 +183,7 @@ export async function prepareNative(
       problem.cause === undefined ? undefined : { cause: problem.cause },
     );
   }
-  // Whether the data has a default-layer, which stands for the document's (it is never renamed)
+  // Whether the data has a default-layer, which stands for the document's (renamed or not)
   const hasDefaultLayer = validated.layers.some((layer) => layer.id === DEFAULT_LAYER_ID);
   const { layers, layerOrder, groups, features, files } = await renameRefused(
     validated,
@@ -316,8 +316,9 @@ export async function prepareNative(
  * ones (`renameNativeIds`), in the slices of the check:
  *
  * a feature, group, layer or file whose ID `acceptsId` does not take. The ID of the
- * `default-layer` is not asked: the document's is written again by a replacement, and the data's
- * stands for it (asked, the data's would be another layer at each load)
+ * `default-layer` is not asked while the document has one: a replacement writes the document's
+ * again, and the data's stands for it (asked, the data's would be another layer at each load).
+ * A document without one (`initDefaultLayer` false, a shared document) is asked as for any layer
  *
  * A new ID is one `generateId` makes, not asked; one the data or the document already has is made
  * again, up to `MAX_ID_ATTEMPTS` times.
@@ -358,10 +359,11 @@ async function renameRefused(
       );
     },
   };
+  const hasDefaultLayer = store.getLayer(DEFAULT_LAYER_ID) !== undefined;
   const { parts } = await renameNativeIds(
     validated,
     (kind, id) => {
-      if (kind === 'layer' && id === DEFAULT_LAYER_ID) return false;
+      if (kind === 'layer' && id === DEFAULT_LAYER_ID && hasDefaultLayer) return false;
       return !acceptsId(id);
     },
     newIds,

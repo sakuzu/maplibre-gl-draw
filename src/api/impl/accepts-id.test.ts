@@ -544,6 +544,81 @@ describe('a load of a document of the library', () => {
     expect(draw.features.list().map((feature) => feature.layerId)).toEqual(['default-layer']);
   });
 
+  it('gives the default-layer of the data a new ID when the document has none', async () => {
+    const data = {
+      ...nativeDocument(),
+      layers: [{ ...docLayer('default-layer', ['bad-g', 'ok-p']), name: 'first' }],
+      layerOrder: ['bad-entry', 'default-layer'],
+      groups: [{ ...nativeDocument().groups[0], layerId: 'default-layer' }],
+      features: [
+        docPoint('bad-p', 'default-layer', { groupId: 'bad-g' }),
+        docPoint('ok-p', 'default-layer'),
+      ],
+      files: undefined,
+    };
+    const asking = (id: string) => {
+      asked.push(id);
+      return id.startsWith('ok');
+    };
+    setup({ initDefaultLayer: false, generateId: generator(), acceptsId: asking });
+    expect(draw.layers.list()).toEqual([]);
+    await loadNative(data);
+    expect(asked).toContain('default-layer');
+    const [layer] = draw.layers.list();
+    expect(layer).toMatchObject({ id: expect.stringMatching(/^new-/), name: 'first' });
+    expect(draw.layers.list()).toHaveLength(1);
+    expect(store.getLayerOrder()).toEqual(['bad-entry', layer.id]);
+    const [group] = draw.groups.list();
+    expect(group.layerId).toBe(layer.id);
+    expect(draw.features.list().map((f) => [f.layerId, f.groupId])).toEqual([
+      [layer.id, group.id],
+      [layer.id, undefined],
+    ]);
+    expect(draw.layers.getActive()?.id).toBe(layer.id);
+
+    // Loaded again, the layer is replaced and none is added
+    await draw.document.load(draw.document.toJSON());
+    expect(draw.layers.list()).toHaveLength(1);
+    expect(draw.features.count()).toBe(2);
+  });
+
+  it('puts a later item of the operation in the default-layer under its new ID', async () => {
+    const asking = (id: string) => id.startsWith('ok');
+    setup({ initDefaultLayer: false, generateId: generator(), acceptsId: asking });
+    const data = {
+      ...nativeDocument(),
+      layers: [docLayer('default-layer', ['ok-p'])],
+      layerOrder: ['default-layer'],
+      groups: [],
+      features: [docPoint('ok-p', 'default-layer')],
+      files: undefined,
+    };
+    const feature = { type: 'Feature', geometry: point().geometry, properties: {} };
+    await draw.document.loadMany([
+      { source: data as unknown as DrawDocument },
+      { source: { type: 'FeatureCollection', features: [feature] } as never },
+    ]);
+    const [layer] = draw.layers.list();
+    expect(layer.id).toMatch(/^new-/);
+    expect(draw.layers.getActive()?.id).toBe(layer.id);
+    expect(draw.features.list().map((f) => f.layerId)).toEqual([layer.id, layer.id]);
+  });
+
+  it('keeps the default-layer of the data that acceptsId takes, when the document has none', async () => {
+    setup({ initDefaultLayer: false, generateId: generator() });
+    const data = {
+      ...nativeDocument(),
+      layers: [docLayer('default-layer', ['ok-p'])],
+      layerOrder: ['default-layer'],
+      groups: [],
+      features: [docPoint('ok-p', 'default-layer')],
+      files: undefined,
+    };
+    await loadNative(data);
+    expect(draw.layers.list().map((layer) => layer.id)).toEqual(['default-layer']);
+    expect(draw.features.get('ok-p')?.layerId).toBe('default-layer');
+  });
+
   it('leaves a reference to the default-layer of the document as it is', async () => {
     const data = {
       ...nativeDocument(),

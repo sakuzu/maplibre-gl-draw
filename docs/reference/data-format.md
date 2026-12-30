@@ -534,9 +534,7 @@ and the document stays as it was.
   boolean `visible` and `locked`. Feature IDs and group IDs are unique
   across both, because `layer.items` mixes them
 - The `layerId` of a feature is a layer of the data (or `default-layer`,
-  when the document has it; when the positions of that layer have three
-  values or more, a feature with positions that names it makes the load
-  rejected with `invalidInput`). A `groupId` is a group of the data
+  when the document has it). A `groupId` is a group of the data
 - Every entry of `files` has an `id` equal to its key and an image that
   passes [Embedded images](#embedded-images)
 - `style` is an object. Its keys are checked one by one as in
