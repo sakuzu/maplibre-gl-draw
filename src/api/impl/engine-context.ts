@@ -389,6 +389,8 @@ export function createContext(
     const style = resolveLayerStyle(feature.style, layer, feature.type);
     return pointMarkerReachPx(style, featureStyle.point.point);
   };
+  // A point drawn with nothing (a radius of 0 without an outline) is framed at the default size: the
+  // frame is then all that shows it is selected
   const extentOfReach = (reach: number) =>
     reach > 0 ? { halfWidth: reach, halfHeight: reach } : null;
   // Hit testing for symbols (points) is done in screen space while terrain is enabled.
