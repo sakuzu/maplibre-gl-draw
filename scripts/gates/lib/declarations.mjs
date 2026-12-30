@@ -35,7 +35,8 @@ export const ENTRIES = [
 /** @param {string} id */
 export const fixedFileOf = (id) => `api/core.${id}.d.ts`;
 
-const OWN_PACKAGE = /^@sakuzu\/maplibre-gl-draw(\/|$)/;
+/** The library, and the package of shapes/, whose functions the entry of the geometry gives */
+const OWN_PACKAGE = /^@sakuzu\/(maplibre-gl-draw|geo-shapes)(\/|$)/;
 
 /** The names a fixed file imports from the other entries of the package */
 export const OWN_IMPORTS = Symbol('own imports');
@@ -394,7 +395,8 @@ export function recordsOfBuild(root) {
   };
   const program = ts.createProgram({ rootNames: Object.values(files), options });
   const checker = program.getTypeChecker();
-  const isLocal = (f) => f.startsWith(`${distDir}/`);
+  const shapesDir = resolve(root, 'shapes/dist');
+  const isLocal = (f) => f.startsWith(`${distDir}/`) || f.startsWith(`${shapesDir}/`);
   const problems = [];
 
   const finalSymbol = (sym) =>

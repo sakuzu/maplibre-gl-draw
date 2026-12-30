@@ -8,9 +8,9 @@
  * It is written to the extension contract, through the `ModeContext` alone.
  */
 
+import { haversineDistanceMeters, initialBearingDegrees } from '@sakuzu/geo-shapes/coordinates';
 import type { Position } from 'geojson';
 import type { ModeFactory } from '../../api/extension/mode.js';
-import { haversineDistanceMeters, initialBearingDegrees } from '../../geometry/distance.js';
 import { drawProperties } from '../../shared/properties.js';
 
 /** Default angle of the radius handle (toward the lower right) */

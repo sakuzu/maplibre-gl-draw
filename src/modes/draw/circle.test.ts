@@ -9,10 +9,10 @@
  * bearing for the handle to land on the pointer.
  */
 
+import { destinationPoint, haversineDistanceMeters } from '@sakuzu/geo-shapes/coordinates';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import { describe, expect, it } from 'vitest';
 import type { DrawPointerEvent } from '../../api/extension/mode.js';
-import { destinationPoint, haversineDistanceMeters } from '../../geometry/distance.js';
 import type { InstanceDocument } from '../../store/document-access.js';
 import type { Coordinate } from '../../store/types.js';
 import { createModeHarness, createTestDocument } from '../../test-utils.js';

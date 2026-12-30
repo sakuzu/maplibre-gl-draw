@@ -9,6 +9,7 @@
  * `BBox` arrays and `Position` arrays. The same dataset always gives the same object.
  */
 
+import type { BBox } from '@sakuzu/geo-shapes/coordinates';
 import type { DatasetManager } from '../../dataset/manager.js';
 import type {
   DatasetClickPayload,
@@ -19,7 +20,6 @@ import type {
   DatasetPointPictures as EngineDatasetPointPictures,
   DatasetRow as EngineDatasetRow,
 } from '../../dataset/types.js';
-import type { BBox } from '../../geometry/types.js';
 import type { EventEmitter } from '../../shared/utils/event-emitter.js';
 import { sanitizeDatasetStyleRule } from '../../store/style-validation.js';
 import type {

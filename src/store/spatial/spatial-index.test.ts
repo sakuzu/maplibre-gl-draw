@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 SAKAIDA Atsushi
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { generateCirclePolygon } from '@sakuzu/geo-shapes/coordinates';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { generateCirclePolygon } from '../../geometry/circle.js';
 import type { Coordinate, Feature } from '../types.js';
 import { getBoundingBox, RBushSpatialIndex } from './spatial-index.js';
 

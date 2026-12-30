@@ -1,10 +1,21 @@
 // SPDX-FileCopyrightText: 2026 SAKAIDA Atsushi
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { fileURLToPath } from 'node:url';
 import { configDefaults, defineConfig } from 'vitest/config';
 import { testTimeout } from './src/test-utils.js';
 
+const shapes = (file: string) => fileURLToPath(new URL(`./shapes/src/${file}`, import.meta.url));
+
 export default defineConfig({
+  resolve: {
+    // The package of the geometry from its sources, so a change shows without a build. Its own
+    // tests are run by `npm run shapes:test`
+    alias: {
+      '@sakuzu/geo-shapes/coordinates': shapes('coordinates.ts'),
+      '@sakuzu/geo-shapes': shapes('index.ts'),
+    },
+  },
   test: {
     globals: true,
     environment: 'node',

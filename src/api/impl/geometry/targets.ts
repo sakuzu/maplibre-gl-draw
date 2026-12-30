@@ -16,7 +16,7 @@ import type {
   AreaCoordinates,
   GeometryInput,
   MultiPolygonCoordinates,
-} from '../../../geometry/types.js';
+} from '@sakuzu/geo-shapes/coordinates';
 import { generateCirclePolygon } from '../../../shared/math/index.js';
 import { coordinatesOf } from '../../../shared/utils/coordinates.js';
 import { isNoGeometry } from '../../../shared/utils/no-geometry.js';

@@ -42,7 +42,7 @@
  * the number of its set. These reads change nothing.
  */
 
-import type { BBox } from '../../geometry/types.js';
+import type { BBox } from '@sakuzu/geo-shapes/coordinates';
 import type { PixelRatioInput } from '../../shared/utils/pixel-ratio.js';
 import type {
   DeltaInsert,

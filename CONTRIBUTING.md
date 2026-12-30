@@ -115,7 +115,12 @@ well enough.
 
 When adding a subpath, prepare at the same time a test that mechanically
 checks how the dependencies are closed (equivalent to
-`src/geometry/dependency.test.ts`).
+`shapes/src/dependency.test.ts`).
+
+The functions of `./geometry` are those of the package
+`@sakuzu/geo-shapes`, which is in `shapes/`. That package is under the
+Apache License 2.0, so that programs under other licenses can use it: code
+of the library is never brought into it, and it imports nothing of `src/`.
 
 Put `types` first among the conditions of `exports`. The node16 family of
 TypeScript resolution looks at the conditions in order from the top, so if

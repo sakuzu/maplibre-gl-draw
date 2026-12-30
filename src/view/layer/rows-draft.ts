@@ -7,7 +7,7 @@
  * starts in them
  */
 
-import type { BBox } from '../../geometry/types.js';
+import type { BBox } from '@sakuzu/geo-shapes/coordinates';
 import {
   ROWS_INSTANCE_FLOATS,
   ROWS_KIND,

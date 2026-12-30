@@ -6,8 +6,8 @@
  * limits, that hold every row once
  */
 
+import type { BBox } from '@sakuzu/geo-shapes/coordinates';
 import { describe, expect, it } from 'vitest';
-import type { BBox } from '../geometry/types.js';
 import {
   CHUNK_TARGET_SIZE,
   CHUNK_TARGET_VERTICES,

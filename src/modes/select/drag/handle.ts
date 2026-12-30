@@ -17,9 +17,9 @@
  * handler of the drag applies them).
  */
 
+import { haversineDistanceMeters, initialBearingDegrees } from '@sakuzu/geo-shapes/coordinates';
 import type { FeaturePatch } from '../../../api/model.js';
 import type { DragNormalizedEvent } from '../../../dispatcher/types.js';
-import { haversineDistanceMeters, initialBearingDegrees } from '../../../geometry/distance.js';
 import { drawProperties } from '../../../shared/properties.js';
 import type { DragState } from '../../../shared/types/model.js';
 import { coordinatesOf } from '../../../shared/utils/coordinates.js';

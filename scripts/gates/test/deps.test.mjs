@@ -17,9 +17,9 @@ describe('the gate of the dependencies', () => {
   it('passes on the dependencies of the published version', () => {
     const root = pkg({
       dependencies: {
+        '@sakuzu/geo-shapes': '1',
         '@types/geojson': '1',
         earcut: '1',
-        'polygon-clipping': '1',
         rbush: '1',
         ulid: '1',
       },

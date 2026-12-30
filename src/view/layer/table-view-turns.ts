@@ -12,7 +12,7 @@
  * wide costs no more than another.
  */
 
-import type { BBox } from '../../geometry/types.js';
+import type { BBox } from '@sakuzu/geo-shapes/coordinates';
 import { type InverseRegion, regionMeets } from '../sketch/drawn-inverse.js';
 import {
   ANTIMERIDIAN_MARGIN,

@@ -7,8 +7,8 @@
  * and the box of the parts on their turns
  */
 
+import { generateCirclePolygon } from '@sakuzu/geo-shapes/coordinates';
 import { afterEach, describe, expect, it } from 'vitest';
-import { generateCirclePolygon } from '../../geometry/circle.js';
 import { DRAW_PROPERTY_PREFIX } from '../../shared/properties.js';
 import { drawnRowsOf } from '../../store/built-in/drawn-rows.js';
 import {

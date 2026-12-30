@@ -5,8 +5,13 @@
  * `draw.features`: the features of the document
  */
 
-import { differenceAll, intersectionAll, unionAll } from '../../geometry/boolean.js';
-import type { AreaCoordinates, MultiPolygonCoordinates } from '../../geometry/types.js';
+import {
+  type AreaCoordinates,
+  differenceAll,
+  intersectionAll,
+  type MultiPolygonCoordinates,
+  unionAll,
+} from '@sakuzu/geo-shapes/coordinates';
 import { startFeatureDeletion } from '../../operations/bulk-deletion.js';
 import { createDuplicateWork } from '../../operations/bulk-duplicate.js';
 import {

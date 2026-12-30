@@ -56,6 +56,14 @@ export default defineConfig({
     // The library is taken from its sources, so a change shows without a build
     alias: [
       {
+        find: /^@sakuzu\/geo-shapes$/,
+        replacement: resolve(root, '../shapes/src/index.ts'),
+      },
+      {
+        find: /^@sakuzu\/geo-shapes\/coordinates$/,
+        replacement: resolve(root, '../shapes/src/coordinates.ts'),
+      },
+      {
         find: /^@sakuzu\/maplibre-gl-draw\/geometry$/,
         replacement: resolve(root, '../src/geometry/index.ts'),
       },

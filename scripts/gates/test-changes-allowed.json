@@ -1735,6 +1735,176 @@
       "path": "src/view/ui/bulk-frames-writes.test.ts",
       "change": "the functions that make the instances of the frames take the row group as it is drawn, with its layer, in place of its rows and a function (the calls only; the assertions do not change)",
       "unit": "the base style of a layer (3.1.0)"
+    },
+    {
+      "path": "scripts/gates/test/deps.test.mjs",
+      "change": "the published version depends on the package of the geometry in place of polygon-clipping",
+      "unit": "the package of the geometry (3.2.0)"
+    },
+    {
+      "path": "src/e2e/motion-extents.e2e.test.ts",
+      "change": "the functions of the geometry are taken from the package they moved to (the imports only)",
+      "unit": "the package of the geometry (3.2.0)"
+    },
+    {
+      "path": "src/e2e/motion-scenes.ts",
+      "change": "the functions of the geometry are taken from the package they moved to (the imports only)",
+      "unit": "the package of the geometry (3.2.0)"
+    },
+    {
+      "path": "src/geometry/boolean.test.ts",
+      "change": "moved to shapes/src/ with what it tests, where the function of buffers has another name",
+      "unit": "the package of the geometry (3.2.0)"
+    },
+    {
+      "path": "src/geometry/buffer.test.ts",
+      "change": "moved to shapes/src/ with what it tests, where the function of buffers has another name",
+      "unit": "the package of the geometry (3.2.0)"
+    },
+    {
+      "path": "src/geometry/coords.test.ts",
+      "change": "moved to shapes/src/ with what it tests, where the function of buffers has another name",
+      "unit": "the package of the geometry (3.2.0)"
+    },
+    {
+      "path": "src/geometry/degenerate-input.test.ts",
+      "change": "moved to shapes/src/ with what it tests, where the function of buffers has another name",
+      "unit": "the package of the geometry (3.2.0)"
+    },
+    {
+      "path": "src/geometry/dependency.test.ts",
+      "change": "moved to shapes/src/ with what it tests, where the function of buffers has another name",
+      "unit": "the package of the geometry (3.2.0)"
+    },
+    {
+      "path": "src/geometry/distance.test.ts",
+      "change": "moved to shapes/src/ with what it tests, where the function of buffers has another name",
+      "unit": "the package of the geometry (3.2.0)"
+    },
+    {
+      "path": "src/geometry/index.test.ts",
+      "change": "moved to shapes/src/, and one that compares the entry with the package put in its place",
+      "unit": "the package of the geometry (3.2.0)"
+    },
+    {
+      "path": "src/geometry/measure.test.ts",
+      "change": "moved to shapes/src/ with what it tests, where the function of buffers has another name",
+      "unit": "the package of the geometry (3.2.0)"
+    },
+    {
+      "path": "src/geometry/performance.test.ts",
+      "change": "moved to shapes/src/ with what it tests, where the function of buffers has another name",
+      "unit": "the package of the geometry (3.2.0)"
+    },
+    {
+      "path": "src/geometry/predicates.test.ts",
+      "change": "moved to shapes/src/ with what it tests, where the function of buffers has another name",
+      "unit": "the package of the geometry (3.2.0)"
+    },
+    {
+      "path": "src/geometry/robustness.test.ts",
+      "change": "moved to shapes/src/ with what it tests, where the function of buffers has another name",
+      "unit": "the package of the geometry (3.2.0)"
+    },
+    {
+      "path": "src/geometry/simplify.test.ts",
+      "change": "moved to shapes/src/ with what it tests, where the function of buffers has another name",
+      "unit": "the package of the geometry (3.2.0)"
+    },
+    {
+      "path": "src/geometry/split.test.ts",
+      "change": "moved to shapes/src/ with what it tests, where the function of buffers has another name",
+      "unit": "the package of the geometry (3.2.0)"
+    },
+    {
+      "path": "src/modes/select/drag-stacked.test.ts",
+      "change": "the functions of the geometry are taken from the package they moved to (the imports only)",
+      "unit": "the package of the geometry (3.2.0)"
+    },
+    {
+      "path": "src/store/spatial/spatial-index.test.ts",
+      "change": "the functions of the geometry are taken from the package they moved to (the imports only)",
+      "unit": "the package of the geometry (3.2.0)"
+    },
+    {
+      "path": "src/table/partition.test.ts",
+      "change": "the functions of the geometry are taken from the package they moved to (the imports only)",
+      "unit": "the package of the geometry (3.2.0)"
+    },
+    {
+      "path": "src/view/layer/row-chunks.test.ts",
+      "change": "the functions of the geometry are taken from the package they moved to (the imports only)",
+      "unit": "the package of the geometry (3.2.0)"
+    },
+    {
+      "path": "src/view/layer/rows-draft-turns.test.ts",
+      "change": "the functions of the geometry are taken from the package they moved to (the imports only)",
+      "unit": "the package of the geometry (3.2.0)"
+    },
+    {
+      "path": "src/view/layer/table-circle-centers.test.ts",
+      "change": "the functions of the geometry are taken from the package they moved to (the imports only)",
+      "unit": "the package of the geometry (3.2.0)"
+    },
+    {
+      "path": "src/view/layer/table-collect-turns.test.ts",
+      "change": "the functions of the geometry are taken from the package they moved to (the imports only)",
+      "unit": "the package of the geometry (3.2.0)"
+    },
+    {
+      "path": "src/view/layer/table-view-turns.test.ts",
+      "change": "the functions of the geometry are taken from the package they moved to (the imports only)",
+      "unit": "the package of the geometry (3.2.0)"
+    },
+    {
+      "path": "src/view/renderers/row-motion-ring-chain.test.ts",
+      "change": "the functions of the geometry are taken from the package they moved to (the imports only)",
+      "unit": "the package of the geometry (3.2.0)"
+    },
+    {
+      "path": "src/view/renderers/row-motion-ring.test.ts",
+      "change": "the functions of the geometry are taken from the package they moved to (the imports only)",
+      "unit": "the package of the geometry (3.2.0)"
+    },
+    {
+      "path": "src/view/renderers/row-motion-shape.test.ts",
+      "change": "the functions of the geometry are taken from the package they moved to (the imports only)",
+      "unit": "the package of the geometry (3.2.0)"
+    },
+    {
+      "path": "src/view/renderers/rows/rows-dash-slide.test.ts",
+      "change": "the functions of the geometry are taken from the package they moved to (the imports only)",
+      "unit": "the package of the geometry (3.2.0)"
+    },
+    {
+      "path": "src/view/retained/chunk-scheduler-settles.test.ts",
+      "change": "the functions of the geometry are taken from the package they moved to (the imports only)",
+      "unit": "the package of the geometry (3.2.0)"
+    },
+    {
+      "path": "src/view/shaders/retained-origin-range.test.ts",
+      "change": "the functions of the geometry are taken from the package they moved to (the imports only)",
+      "unit": "the package of the geometry (3.2.0)"
+    },
+    {
+      "path": "src/view/sketch/drawn-bend.test.ts",
+      "change": "the functions of the geometry are taken from the package they moved to (the imports only)",
+      "unit": "the package of the geometry (3.2.0)"
+    },
+    {
+      "path": "src/view/sketch/drawn-candidates.test.ts",
+      "change": "the functions of the geometry are taken from the package they moved to (the imports only)",
+      "unit": "the package of the geometry (3.2.0)"
+    },
+    {
+      "path": "src/view/ui/handles.test.ts",
+      "change": "the functions of the geometry are taken from the package they moved to (the imports only)",
+      "unit": "the package of the geometry (3.2.0)"
+    },
+    {
+      "path": "src/view/ui/set-box-writes.test.ts",
+      "change": "the functions of the geometry are taken from the package they moved to (the imports only)",
+      "unit": "the package of the geometry (3.2.0)"
     }
   ]
 }

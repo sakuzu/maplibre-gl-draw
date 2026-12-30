@@ -32,7 +32,7 @@
  * @internal
  */
 
-import { EARTH_RADIUS_METERS } from '../../geometry/units.js';
+import { EARTH_RADIUS_METERS } from '@sakuzu/geo-shapes/coordinates';
 import { applyBuiltInTransform } from '../../shared/math/enu-transform.js';
 import type { TransformOperation } from '../../shared/types/model.js';
 

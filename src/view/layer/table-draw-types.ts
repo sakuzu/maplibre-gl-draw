@@ -6,9 +6,9 @@
  * draws; and what the tests read of it: the ranges drawn, the work counted
  */
 
+import type { BBox } from '@sakuzu/geo-shapes/coordinates';
 import type { ProjectionData } from 'maplibre-gl';
 import type { FeatureTypeHandler, FrameDrawContext } from '../../extension/index.js';
-import type { BBox } from '../../geometry/types.js';
 import type { RowGroupHandle } from '../../store/built-in/drawn-rows.js';
 import type { BoundingBox, Feature, Layer } from '../../store/types.js';
 import type { FeatureCompanionRegistry } from '../feature-companion.js';

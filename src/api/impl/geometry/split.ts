@@ -5,8 +5,7 @@
  * The split: cuts a polygon with a line into several features
  */
 
-import { splitArea } from '../../../geometry/split.js';
-import type { MultiPolygonCoordinates } from '../../../geometry/types.js';
+import { type MultiPolygonCoordinates, splitArea } from '@sakuzu/geo-shapes/coordinates';
 import type { Feature, FeatureCoordinates, FeatureType } from '../../../store/types.js';
 import { applyResult } from './apply.js';
 import { toAreaCoordinates, toResultGeometry, toSplitPaths } from './targets.js';

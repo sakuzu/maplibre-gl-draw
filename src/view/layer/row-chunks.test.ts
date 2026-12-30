@@ -8,8 +8,8 @@
  * and the order of the drawing by kind
  */
 
+import type { BBox } from '@sakuzu/geo-shapes/coordinates';
 import { describe, expect, it, vi } from 'vitest';
-import type { BBox } from '../../geometry/types.js';
 import type { Feature } from '../../store/types.js';
 import { GpuLedger } from '../gpu-ledger.js';
 import { NEUTRAL_DRAW_FACTORS } from '../renderers/draw-factors.js';

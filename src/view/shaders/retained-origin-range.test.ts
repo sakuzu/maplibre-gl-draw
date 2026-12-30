@@ -5,8 +5,8 @@
  * Tests for the origin a chunk is built with again, chosen from what the whole frame shows
  */
 
+import type { BBox } from '@sakuzu/geo-shapes/coordinates';
 import { describe, expect, it } from 'vitest';
-import type { BBox } from '../../geometry/types.js';
 import { turnOf } from '../../shared/math/longitude.js';
 import { frameRangeOf, onceRangeOf, type ViewRange } from '../viewport.js';
 import {

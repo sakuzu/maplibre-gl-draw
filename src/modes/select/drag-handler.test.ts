@@ -16,13 +16,13 @@
  * built-in Store + a mock map that maps longitude and latitude linearly).
  */
 
+import { destinationPoint, haversineDistanceMeters } from '@sakuzu/geo-shapes/coordinates';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createBulkEdits } from '../../api/impl/bulk-edits.js';
 import { createDocumentAccess } from '../../api/impl/document-access.js';
 import { createFeatures } from '../../api/impl/features.js';
 import type { IdSet } from '../../api/model.js';
 import type { DragNormalizedEvent } from '../../dispatcher/types.js';
-import { destinationPoint, haversineDistanceMeters } from '../../geometry/distance.js';
 import { DEFAULT_TOPOLOGY_CONFIG } from '../../shared/config/topology.js';
 import { coordinatesOf as featureCoordinates } from '../../shared/utils/coordinates.js';
 import type { SnapDisableKey } from '../../snapping/types.js';

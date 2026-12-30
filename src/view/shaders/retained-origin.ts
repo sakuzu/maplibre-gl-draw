@@ -19,7 +19,7 @@
  * far below a pixel, so this only happens at high zoom, where the region on screen is small.
  */
 
-import type { BBox } from '../../geometry/types.js';
+import type { BBox } from '@sakuzu/geo-shapes/coordinates';
 import { nearestLongitude } from '../../shared/math/longitude.js';
 import type { BoundingBox } from '../../store/types.js';
 import { type CopyShare, copyShares, turnRange, turnReach, type ViewRange } from '../viewport.js';

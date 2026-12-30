@@ -25,6 +25,7 @@
  *   where it put the vertex; the vertex written first, the move takes it along
  */
 
+import { haversineDistanceMeters } from '@sakuzu/geo-shapes/coordinates';
 import type { CustomRenderMethodInput } from 'maplibre-gl';
 import { describe, expect, it, vi } from 'vitest';
 import { createBulkEdits } from '../../api/impl/bulk-edits.js';
@@ -33,7 +34,6 @@ import { connectSketchWrites } from '../../api/impl/engine.js';
 import { createFeaturePatches } from '../../api/impl/feature-patches.js';
 import { createTransformStarter } from '../../api/impl/features.js';
 import type { DragNormalizedEvent } from '../../dispatcher/types.js';
-import { haversineDistanceMeters } from '../../geometry/distance.js';
 import { DEFAULT_TOPOLOGY_CONFIG } from '../../shared/config/topology.js';
 import { sampleOf } from '../../shared/feature-sample.js';
 import { createFieldsResolver, type FieldsResolver } from '../../shared/transform-fields.js';

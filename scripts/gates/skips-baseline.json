@@ -5,7 +5,7 @@
   },
   "notes": {},
   "known": {
-    "src/geometry/robustness.test.ts": 1
+    "shapes/src/robustness.test.ts": 1
   },
   "allowances": {
     "src/e2e/draw.e2e.test.ts:TOLERANCE_DEG": "2e-5",

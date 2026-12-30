@@ -10,8 +10,7 @@
  * store.transact, and all the results are selected at the end.
  */
 
-import { buffer as computeBuffer } from '../../../geometry/buffer.js';
-// buffer is imported under an alias so that the name reads as the geometry module's function.
+import { bufferCoordinates } from '@sakuzu/geo-shapes/coordinates';
 import { drawProperties } from '../../../shared/properties.js';
 import { coordinatesOf } from '../../../shared/utils/coordinates.js';
 import { getCircleRadius } from '../../../shared/utils/property.js';
@@ -64,7 +63,7 @@ function planBuffer(input: Feature, options: BufferOptions): BufferPlan | null {
 
   // null means "the operation is not defined for that input" (a negative value on a point or
   // a line), [] means the result is empty.
-  const parts = computeBuffer(geometryInput, distanceMeters, { segments });
+  const parts = bufferCoordinates(geometryInput, distanceMeters, { segments });
   if (parts === null) return null;
 
   const geometry = toResultGeometry(parts);

@@ -28,6 +28,7 @@ const SCAN = [
   'CHANGELOG.md',
   'docs',
   'src',
+  'shapes',
   'examples',
   'scripts',
   'ui',

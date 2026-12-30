@@ -305,6 +305,34 @@ git push origin ui-v1.0.0
 `1.0.0` of the UI carries no provenance statement; every later version
 does.
 
+## Releasing the geometry
+
+The functions of the geometry, `@sakuzu/geo-shapes` in `shapes/`, are a
+package of their own under the Apache License 2.0. Its version is in
+`shapes/package.json` and its changelog is `shapes/CHANGELOG.md`, which
+follows the same rules. Its public API is what `shapes/src/index.ts` and
+`shapes/src/coordinates.ts` export.
+
+Core depends on it with `~`. So a minor release of it that core needs is
+published before core, whose dependency is moved to it in the same work.
+
+Each release is tagged `shapes-vX.Y.Z`. The tag starts
+`.github/workflows/release-shapes.yml`, which works as that of the UI. The
+steps are those of a UI release, with these commands:
+
+```sh
+npm run shapes:test
+npm run shapes:check:package
+npm version minor --workspace shapes --no-git-tag-version
+node scripts/release-notes.mjs shapes-vX.Y.Z \
+  --changelog shapes/CHANGELOG.md --prefix shapes-v
+```
+
+The first release is published by hand, as that of the UI was, with
+`release-shapes.yml` as the file of its trusted publisher. The tag ruleset
+of the repository and the `npm` environment have to take the tags
+`shapes-v*` before it.
+
 ## Documentation
 
 Development goes on after a release, so the documentation is kept in step

@@ -10,9 +10,9 @@
  * pointer with the built-in computation, as the feature is (`sketch/frame-boxes.ts`).
  */
 
+import { generateCirclePolygon } from '@sakuzu/geo-shapes/coordinates';
 import { describe, expect, it } from 'vitest';
 import type { DragNormalizedEvent } from '../../../dispatcher/types.js';
-import { generateCirclePolygon } from '../../../geometry/circle.js';
 import { RotateDrag } from '../../../modes/select/drag/transform.js';
 import { NO_FIELDS } from '../../../shared/transform-fields.js';
 import type { Coordinate, Feature, TransformOperation } from '../../../store/types.js';

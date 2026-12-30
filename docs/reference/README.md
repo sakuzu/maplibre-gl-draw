@@ -34,7 +34,7 @@ The package has four entry points.
   measure, create circles and buffers, combine and split polygons, test
   and repair shapes. The functions take and return GeoJSON and do not
   depend on maplibre-gl, the DOM or the instance, so they also run in
-  Node and in workers
+  Node and in workers. They are those of the package `@sakuzu/geo-shapes`
 - `@sakuzu/maplibre-gl-draw/table` — the building of a table for a
   dataset from GeoJSON (`tableFromFeatures`, `createTableBuilder`), whose
   rows have one geometry type or several, its preparation

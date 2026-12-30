@@ -7,8 +7,8 @@
  * into it, and when a write of the positions alone is refused
  */
 
+import type { BBox } from '@sakuzu/geo-shapes/coordinates';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { BBox } from '../../geometry/types.js';
 import { DRAW_PROPERTY_PREFIX } from '../../shared/properties.js';
 import { createCountedInstance, createCountingGL } from '../../test-utils.js';
 import { GpuLedger } from '../gpu-ledger.js';

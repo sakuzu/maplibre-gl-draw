@@ -12,7 +12,7 @@
  * SelectionExtensionRegistry.
  */
 
-import { circleBoundingBox } from '../../../geometry/circle.js';
+import { circleBoundingBox } from '@sakuzu/geo-shapes/coordinates';
 import { pixelsToDegreesLat, pixelsToDegreesLng } from '../../../shared/math/index.js';
 import { coordinatesOf } from '../../../shared/utils/coordinates.js';
 import { isNoGeometry } from '../../../shared/utils/no-geometry.js';

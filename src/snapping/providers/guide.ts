@@ -27,9 +27,12 @@
  * intersection or edge wins when it is within the tolerance.
  */
 
-import { getPointAtAngle } from '../../geometry/angle.js';
-import { initialBearingDegrees } from '../../geometry/distance.js';
-import { EARTH_RADIUS_METERS, toRadians } from '../../geometry/units.js';
+import {
+  EARTH_RADIUS_METERS,
+  getPointAtAngle,
+  initialBearingDegrees,
+  toRadians,
+} from '@sakuzu/geo-shapes/coordinates';
 import { type Messages, resolveMessages } from '../../messages.js';
 import { DEFAULT_TILE_SIZE } from '../../shared/math/index.js';
 import type { DocumentAccess } from '../../store/document-access.js';

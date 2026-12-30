@@ -31,7 +31,7 @@
  * the Store nor the map.
  */
 
-import { haversineDistanceMeters } from '../geometry/distance.js';
+import { haversineDistanceMeters } from '@sakuzu/geo-shapes/coordinates';
 import {
   collectFeatureSegments,
   hasSnapEdges,

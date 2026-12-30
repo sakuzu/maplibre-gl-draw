@@ -271,6 +271,9 @@ Licensed under the GNU Affero General Public License version 3
 If the AGPL does not fit your product, a commercial license is available
 from Kasika, Inc. (可視化技研株式会社): <https://www.kasika.xyz/>.
 
+The package of the geometry, `@sakuzu/geo-shapes` in [shapes/](shapes/), is
+under the Apache License 2.0 instead.
+
 The notices of the third-party code this package contains are in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 

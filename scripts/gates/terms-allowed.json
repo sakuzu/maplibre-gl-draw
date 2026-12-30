@@ -331,13 +331,13 @@
       "hits": 2
     },
     {
-      "where": "src/geometry/dependency.test.ts",
+      "where": "shapes/src/dependency.test.ts",
       "term": "\\bsync(ed|ing|s)?\\b",
       "reason": "sync in the sense of bringing a state in line (the GL state, the drawn rows, the pixel ratio, the slots, the coverage of the terrain); not a sync of the document; the synchronous functions of Node (readFileSync and the like), not a sync of the document",
       "hits": 3
     },
     {
-      "where": "src/geometry/index.test.ts",
+      "where": "shapes/src/index.test.ts",
       "term": "\\bsync(ed|ing|s)?\\b",
       "reason": "sync in the sense of bringing a state in line (the GL state, the drawn rows, the pixel ratio, the slots, the coverage of the terrain); not a sync of the document",
       "hits": 2

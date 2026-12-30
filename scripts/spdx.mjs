@@ -9,6 +9,8 @@
 //   // SPDX-FileCopyrightText: 2026 SAKAIDA Atsushi
 //   // SPDX-License-Identifier: AGPL-3.0-only
 //
+// The files of shapes/ are under the Apache License 2.0 instead.
+//
 // A CSS file uses a block comment, an HTML file an HTML comment after its doctype, and a Svelte
 // component an HTML comment on its first lines. A file that starts with a shebang keeps it on
 // the first line.
@@ -42,6 +44,9 @@ const PORTS = {
   'src/view/renderers/polygon/earcut-sliced.ts': 'ISC',
 };
 
+/** The package of the geometry, which programs under other licenses use too */
+const APACHE = /^shapes\//;
+
 /** Generated or third-party files that are not ours to label */
 const SKIP = [
   /^dist\//,
@@ -54,7 +59,8 @@ const SKIP = [
 ];
 
 function header(file) {
-  const license = PORTS[file] ? `${LICENSE} AND ${PORTS[file]}` : LICENSE;
+  const own = APACHE.test(file) ? 'Apache-2.0' : LICENSE;
+  const license = PORTS[file] ? `${own} AND ${PORTS[file]}` : own;
   const lines = [`SPDX-FileCopyrightText: ${HOLDER}`, `SPDX-License-Identifier: ${license}`];
   if (CODE.test(file)) return lines.map((l) => `// ${l}`).join('\n');
   if (file.endsWith('.css')) return `/*\n${lines.map((l) => ` * ${l}`).join('\n')}\n */`;

@@ -66,6 +66,7 @@
     "docs/guides/snapping-geometry.md": [
       "src/snapping/**",
       "src/geometry/**",
+      "shapes/src/**",
       "src/api/impl/geometry/**",
       "examples/snapping-and-tracing/**",
       "examples/geometry-operations/**"

@@ -25,6 +25,7 @@
  *   part writes no more rows for 10,000 features than for 1,000
  */
 
+import { haversineDistanceMeters } from '@sakuzu/geo-shapes/coordinates';
 import type { Geometry, Position } from 'geojson';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Draw } from '../api/draw.js';
@@ -37,7 +38,6 @@ import { createDrawOnEngine } from '../api/impl/create-draw.js';
 import { createDocumentAccess } from '../api/impl/document-access.js';
 import { createEngine, type Engine } from '../api/impl/engine.js';
 import { toEngineOptions } from '../api/impl/options.js';
-import { haversineDistanceMeters } from '../geometry/distance.js';
 import { applyBuiltInTransform, createBuiltInTransform } from '../shared/math/enu-transform.js';
 import { fromPlane, toPlane } from '../shared/math/mercator-plane.js';
 import { createFieldsResolver } from '../shared/transform-fields.js';

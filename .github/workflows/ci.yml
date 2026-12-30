@@ -51,6 +51,9 @@ jobs:
       # The published code must not make the # members helpers over a WeakMap (target ES2022)
       - run: node scripts/gates/run.mjs private-helpers
       - run: npm run check:package
+      # The package of the geometry (shapes/), which npm run build has built
+      - run: npm run shapes:test
+      - run: npm run shapes:check:package
       # The standard UI (ui/) takes core from its build, so these come after npm run build.
       # Its lint (biome and the import check) is part of npm run lint above
       - run: npm run ui:typecheck

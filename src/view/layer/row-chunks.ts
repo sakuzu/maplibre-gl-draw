@@ -41,8 +41,8 @@
  * before drawn until the new ones are built in view.
  */
 
+import type { BBox } from '@sakuzu/geo-shapes/coordinates';
 import type { ProjectionData } from 'maplibre-gl';
-import type { BBox } from '../../geometry/types.js';
 import type { Feature, Layer } from '../../store/types.js';
 import type { GpuLedger } from '../gpu-ledger.js';
 import type { RetainedDrawFactors } from '../renderers/draw-factors.js';

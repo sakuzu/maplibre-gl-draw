@@ -7,8 +7,8 @@
  * Draws the handles used for resizing, rotating and vertex editing.
  */
 
+import { destinationPoint } from '@sakuzu/geo-shapes/coordinates';
 import type { ProjectionData } from 'maplibre-gl';
-import { destinationPoint } from '../../geometry/distance.js';
 import type { HandleType } from '../../shared/config/constants.js';
 import type { SelectionUIConfig } from '../../shared/config/selection.js';
 import { pixelsToDegreesLat } from '../../shared/math/distance.js';

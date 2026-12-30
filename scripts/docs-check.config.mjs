@@ -19,7 +19,14 @@ const localTerms = existsSync(localTermsFile)
 
 /** The Markdown files that are documents: linted, link-checked and checked for terms */
 const markdown = {
-  include: ['*.md', 'docs/**/*.md', 'examples/**/*.md', 'playground/**/*.md', 'bench/**/*.md'],
+  include: [
+    '*.md',
+    'docs/**/*.md',
+    'shapes/*.md',
+    'examples/**/*.md',
+    'playground/**/*.md',
+    'bench/**/*.md',
+  ],
   exclude: ['docs/reference/api/**', '**/node_modules/**', '**/dist/**'],
 };
 
@@ -28,6 +35,7 @@ const everywhere = {
   include: [
     ...markdown.include,
     'src/**/*.ts',
+    'shapes/src/**/*.ts',
     'examples/**/*.{ts,html,css}',
     'playground/**/*.{ts,html,css}',
     'bench/**/*.{ts,html,css}',
@@ -41,6 +49,7 @@ const prose = {
   exclude: [
     ...markdown.exclude,
     'CHANGELOG.md',
+    'shapes/CHANGELOG.md',
     'CONTRIBUTING.md',
     'CONTRIBUTING.ja.md',
     'THIRD_PARTY_NOTICES.md',

@@ -15,12 +15,12 @@
  * more per chunk, the texture rounded up to whole lines).
  */
 
+import { generateCirclePolygon } from '@sakuzu/geo-shapes/coordinates';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDrawOnEngine } from '../../api/impl/create-draw.js';
 import { createEngine } from '../../api/impl/engine.js';
 import { checkDrawOptions, toEngineOptions } from '../../api/impl/options.js';
-import { generateCirclePolygon } from '../../geometry/circle.js';
 import { DRAW_PROPERTY_PREFIX } from '../../shared/properties.js';
 import { createStore } from '../../store/built-in/create-store.js';
 import { createCountingGL, createDrawingMapStub } from '../../test-utils.js';

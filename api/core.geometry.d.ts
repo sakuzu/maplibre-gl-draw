@@ -14,7 +14,7 @@ import type { Geometry, LineString, MultiLineString, MultiPolygon, Point, Polygo
  *
  * Measure lengths and areas, build circles and buffers, combine polygons, test whether a
  * point lies in a polygon, and tidy shapes. They also work in code that does not use the
- * drawing engine (workers, tests, programs without a map).
+ * drawing engine (workers, servers, tests).
  *
  * ```ts
  * import { area, buffer, union } from '@sakuzu/maplibre-gl-draw/geometry';
@@ -25,6 +25,9 @@ import type { Geometry, LineString, MultiLineString, MultiPolygon, Point, Polygo
  * const zone = buffer(merged, 300);        // the area within 300 m
  * console.log(area(zone) / 1e6, 'km²');
  * ```
+ *
+ * They are the functions of the package `@sakuzu/geo-shapes`, which this package installs, and are
+ * the same ones under either name.
  *
  * The functions take GeoJSON geometries, or anything with a `geometry` field whose geometry
  * they use (GeoJSON features and the features of the drawing), and return GeoJSON geometries. Lengths, distances, radii and tolerances are in meters, areas in
@@ -70,7 +73,7 @@ export declare function along(line: LineString | {
  *
  * @example
  * ```ts
- * import { area } from '@sakuzu/maplibre-gl-draw/geometry';
+ * import { area } from '@sakuzu/geo-shapes';
  *
  * // A 1 x 1 degree square on the equator
  * area({ type: 'Polygon', coordinates: [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]] });
@@ -135,7 +138,7 @@ export declare function destination(origin: Position | Point, distanceMeters: nu
  *
  * @example
  * ```ts
- * import { distance } from '@sakuzu/maplibre-gl-draw/geometry';
+ * import { distance } from '@sakuzu/geo-shapes';
  *
  * distance([139.767, 35.681], [135.495, 34.702]); // about 403,139 m
  * ```
@@ -242,7 +245,7 @@ export declare function pointOnSurface(polygon: Polygon | MultiPolygon | {
  *
  * @example
  * ```ts
- * import { buffer } from '@sakuzu/maplibre-gl-draw/geometry';
+ * import { buffer } from '@sakuzu/geo-shapes';
  *
  * // The area within 100 m of a road
  * const corridor = buffer(
@@ -344,7 +347,7 @@ export declare function split(polygon: Polygon | MultiPolygon | {
  *
  * @example
  * ```ts
- * import { union } from '@sakuzu/maplibre-gl-draw/geometry';
+ * import { union } from '@sakuzu/geo-shapes';
  *
  * union([
  *   { type: 'Polygon', coordinates: [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]] },
@@ -487,7 +490,7 @@ export declare function rewind(polygon: Polygon | MultiPolygon | {
  *
  * @example
  * ```ts
- * import { simplify } from '@sakuzu/maplibre-gl-draw/geometry';
+ * import { simplify } from '@sakuzu/geo-shapes';
  *
  * // The middle vertex lies about 1 m off the line, within the 5 m tolerance
  * simplify({ type: 'LineString', coordinates: [[0, 0], [0.001, 0.00001], [0.002, 0]] }, 5);
@@ -523,7 +526,7 @@ export declare function simplify(geometry: LineString | Polygon | MultiPolygon |
  *
  * @example
  * ```ts
- * import { bbox } from '@sakuzu/maplibre-gl-draw/geometry';
+ * import { bbox } from '@sakuzu/geo-shapes';
  *
  * bbox({ type: 'LineString', coordinates: [[139.7, 35.6], [139.8, 35.7]] });
  * // [139.7, 35.6, 139.8, 35.7]
@@ -570,7 +573,7 @@ export type GeometryErrorCode = 'invalidInput' | 'engineFailure';
  * @example
  * ```ts
  * import type { Polygon } from 'geojson';
- * import { GeometryError, union } from '@sakuzu/maplibre-gl-draw/geometry';
+ * import { GeometryError, union } from '@sakuzu/geo-shapes';
  *
  * function tryMerge(a: Polygon, b: Polygon) {
  *   try {

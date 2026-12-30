@@ -1,0 +1,54 @@
+# Publishes a release of the package of the geometry (shapes/, @sakuzu/geo-shapes) when a tag
+# shapes-vX.Y.Z is pushed. It runs the gates (ci.yml), publishes the package to npm with a
+# provenance statement, and creates the GitHub release from the version's section of
+# shapes/CHANGELOG.md. The steps a maintainer follows are in docs/internals/releasing.md.
+name: Release shapes
+on:
+  push:
+    tags: ['shapes-v*.*.*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-shapes
+  cancel-in-progress: false
+
+jobs:
+  gates:
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: gates
+    runs-on: ubuntu-latest
+    # npm accepts trusted publishing only from this environment (see the package settings on npm)
+    environment: npm
+    permissions:
+      contents: write # create the GitHub release
+      id-token: write # npm trusted publishing and the provenance statement
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          # Trusted publishing needs npm 11.5.1 or later, which Node 24 carries
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Release notes (also checks the tag against shapes/package.json)
+        run: node scripts/release-notes.mjs "$GITHUB_REF_NAME" --changelog shapes/CHANGELOG.md --prefix shapes-v > "$RUNNER_TEMP/notes.md"
+      # Authenticates by OIDC (trusted publishing); no token is stored. npm cannot create a
+      # package by trusted publishing, so the first release was published by hand before its tag
+      # was pushed, and a version that is already on npm is skipped. prepack builds shapes/dist.
+      - name: Publish to npm
+        run: |
+          spec="$(node -p "const p = require('./shapes/package.json'); p.name + '@' + p.version")"
+          if npm view "$spec" version >/dev/null 2>&1; then
+            echo "$spec is already on npm; skipping the publish step"
+          else
+            npm publish --workspace shapes --provenance --access public
+          fi
+      # --latest=false keeps the latest release of the repository the latest release of core
+      - name: GitHub release
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --latest=false --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
+        env:
+          GH_TOKEN: ${{ github.token }}

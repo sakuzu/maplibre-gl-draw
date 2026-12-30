@@ -18,6 +18,9 @@
  * console.log(area(zone) / 1e6, 'km²');
  * ```
  *
+ * They are the functions of the package `@sakuzu/geo-shapes`, which this package installs, and are
+ * the same ones under either name.
+ *
  * The functions take GeoJSON geometries, or anything with a `geometry` field whose geometry
  * they use (GeoJSON features and the features of the drawing), and return GeoJSON geometries. Lengths, distances, radii and tolerances are in meters, areas in
  * square meters, and bearings and coordinates in degrees. An input whose shape a function
@@ -48,27 +51,29 @@ export {
   nearestPointOnLine,
   perimeter,
   pointOnSurface,
-} from './public-measure.js';
+} from '@sakuzu/geo-shapes';
 
 // Create
-export { buffer, circle } from './public-create.js';
+export { buffer, circle } from '@sakuzu/geo-shapes';
 
 // Combine
-export { difference, intersection, split, union } from './public-combine.js';
+export { difference, intersection, split, union } from '@sakuzu/geo-shapes';
 
 // Test
-export { bboxContains, bboxIntersects } from './bbox.js';
-export { contains, overlaps, pointInPolygon } from './public-predicates.js';
+export {
+  bboxContains,
+  bboxIntersects,
+  contains,
+  overlaps,
+  pointInPolygon,
+} from '@sakuzu/geo-shapes';
 
 // Repair
-export { makeValid, rewind, simplify } from './public-repair.js';
+export { makeValid, rewind, simplify } from '@sakuzu/geo-shapes';
 
 // Bounds and units
-export { bbox } from './public-bounds.js';
-export { metersToDegrees } from './units.js';
+export { bbox, metersToDegrees } from '@sakuzu/geo-shapes';
 
 // Types and errors
-export type { GeometryErrorCode } from './errors.js';
-export { GeometryError } from './errors.js';
-export type { BBox } from './types.js';
-export { EARTH_RADIUS_METERS } from './units.js';
+export type { BBox, GeometryErrorCode } from '@sakuzu/geo-shapes';
+export { EARTH_RADIUS_METERS, GeometryError } from '@sakuzu/geo-shapes';

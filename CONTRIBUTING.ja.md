@@ -107,8 +107,13 @@ export (`./store` や `./modes` など) は追加しません。実装の内部�
 `"sideEffects": false` で十分です。
 
 サブパスを増やすときは、依存が閉じていることを機械的に検査するテスト
-(`src/geometry/dependency.test.ts` に相当するもの) を同時に用意して
+(`shapes/src/dependency.test.ts` に相当するもの) を同時に用意して
 ください。
+
+`./geometry` の関数は、`shapes/` にあるパッケージ `@sakuzu/geo-shapes` の
+ものです。別のライセンスのプログラムでも使えるように、このパッケージだけは
+Apache License 2.0 にしています。ライブラリーのコードをここに持ち込まず、
+`src/` を import しません。
 
 `exports` の条件では `types` を先頭に置きます。TypeScript の node16 系の
 解決は条件を上から順に見るので、`import` が先にあると型の解決に失敗する

@@ -6,7 +6,7 @@
  * row group or a part of the delta of it, and what the frames of a selection read of a group
  */
 
-import type { BBox } from '../../geometry/types.js';
+import type { BBox } from '@sakuzu/geo-shapes/coordinates';
 import type { DeltaPart, RowGroup, RowGroupHandle } from '../../store/built-in/drawn-rows.js';
 import type { Layer } from '../../store/types.js';
 import type { RowStateTexture } from '../renderers/row-state.js';

@@ -9,10 +9,10 @@
  * `[lng, lat]` positions, CSS colors) and the internal ones.
  */
 
+import type { BBox } from '@sakuzu/geo-shapes/coordinates';
 import type { Position } from 'geojson';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import type { TopHit, TopmostHitOptions } from '../../dispatcher/hit-test/topmost.js';
-import type { BBox } from '../../geometry/types.js';
 import type { DrawnInput } from '../../modes/draw/drawn-input.js';
 import type { ModeManager } from '../../modes/manager.js';
 import { formatColor } from '../../shared/color.js';

@@ -8,7 +8,7 @@
  * (store/spatial) and the datasets (dataset/) both use it.
  */
 
-import { circleBoundingBox } from '../../geometry/circle.js';
+import { circleBoundingBox } from '@sakuzu/geo-shapes/coordinates';
 import { pixelsToDegreesLat, pixelsToDegreesLng, rotateCoordinateOnSphere } from '../math/index.js';
 import type { BoundingBox, Coordinate, Feature, FeatureCoordinates } from '../types/model.js';
 import { coordinatesOf, forEachCoordinateDeep } from './coordinates.js';

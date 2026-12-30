@@ -16,8 +16,8 @@
  * points drawn just inside the sides of a query whose outline, written back, bends.
  */
 
+import { generateCirclePolygon } from '@sakuzu/geo-shapes/coordinates';
 import { afterEach, describe, expect, it } from 'vitest';
-import { generateCirclePolygon } from '../../geometry/circle.js';
 import type {
   Feature,
   FeatureInput,

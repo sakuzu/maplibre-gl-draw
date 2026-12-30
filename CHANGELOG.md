@@ -6,6 +6,16 @@ the project follows semantic versioning.
 
 ## [Unreleased]
 
+These changes will be released as 3.2.0.
+
+- Changed: the functions of `@sakuzu/maplibre-gl-draw/geometry` are in a
+  package of their own, `@sakuzu/geo-shapes`, which is under the Apache
+  License 2.0. The library depends on it instead of `polygon-clipping`. The
+  entry gives the same functions as before, and code that imports it works as
+  it is. A page that names its modules in an import map, or a project that
+  lists the packages it allows, adds `@sakuzu/geo-shapes` and its entry
+  `@sakuzu/geo-shapes/coordinates`
+
 ## [3.1.1] - 2026-12-30
 
 Loading a document drawn with core alone into a shared document no longer
