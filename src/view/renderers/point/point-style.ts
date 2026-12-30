@@ -47,6 +47,12 @@ function featurePointStrokeWidth(style: FeatureStyle): number | undefined {
   return typeof width === 'number' && Number.isFinite(width) && width >= 0 ? width : undefined;
 }
 
+/** The radius a feature names, or undefined when it names none, or no finite number of 0 or more */
+function featurePointRadius(style: FeatureStyle | undefined): number | undefined {
+  const radius = style?.pointRadius;
+  return typeof radius === 'number' && Number.isFinite(radius) && radius >= 0 ? radius : undefined;
+}
+
 /**
  * Merges the style of a point feature (already carrying the rule color) into the default
  *
@@ -54,7 +60,7 @@ function featurePointStrokeWidth(style: FeatureStyle): number | undefined {
  * size (a diameter), `pointShape` the shape, `pointStrokeColor` and `pointStrokeWidth` the
  * outline. `pointOpacity` is multiplied into the opacity of the fill and of the outline of the
  * marker. A key left unset (or a shape that is not one of the four a feature may name, an
- * opacity outside 0 to 1, or a negative width) keeps the default.
+ * opacity outside 0 to 1, or a negative radius or width) keeps the default.
  *
  * @param style The style of the feature (undefined when it has none)
  * @param defaults The point style of the `style` option of the instance
@@ -67,12 +73,13 @@ export function resolvePointStyle(
 ): PointStyle {
   if (!style) return defaults;
   const opacity = featurePointOpacity(style);
+  const radius = featurePointRadius(style);
 
   return {
     ...defaults,
     shape: featurePointShape(style) ?? defaults.shape,
     fillColor: style.pointColor ? toColor(style.pointColor, 1) : defaults.fillColor,
-    size: style.pointRadius ? style.pointRadius * 2 : defaults.size,
+    size: radius === undefined ? defaults.size : radius * 2,
     fillOpacity: defaults.fillOpacity * opacity,
     strokeColor: style.pointStrokeColor ? toColor(style.pointStrokeColor, 1) : defaults.strokeColor,
     strokeWidth: featurePointStrokeWidth(style) ?? defaults.strokeWidth,
@@ -93,7 +100,7 @@ export function resolvePointStyle(
  * @internal
  */
 export function pointMarkerReachPx(style: FeatureStyle | undefined, defaults: PointStyle): number {
-  const radius = style?.pointRadius ? style.pointRadius : defaults.size / 2;
+  const radius = featurePointRadius(style) ?? defaults.size / 2;
   const strokeOpacity = defaults.strokeOpacity * (style ? featurePointOpacity(style) : 1);
   const stroke =
     strokeOpacity > 0

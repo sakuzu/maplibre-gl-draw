@@ -59,6 +59,13 @@ describe('the shapes of the pictures', () => {
     expect(draw({ 1: 2 })).toBe(1);
     // Another picture under the same name
     expect(draw({ 1: 3 })).toBe(1);
+    // Two copies of the world that ask for two sizes of it, each rounded to whole pixels
+    for (let frame = 0; frame < 4; frame++) {
+      expect(draw({ 1: 3 + 1 / 32 })).toBe(0);
+      expect(draw({ 1: 3 })).toBe(0);
+    }
+    expect(draw({ 1: Number.NaN })).toBe(1);
+    expect(draw({ 1: Number.NaN })).toBe(0);
     places.release();
     expect(draw({ 1: 2 })).toBe(1);
     places.release();

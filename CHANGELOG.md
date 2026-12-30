@@ -25,6 +25,8 @@ These changes will be released as 3.2.0.
   it is. A page that names its modules in an import map, or a project that
   lists the packages it allows, adds `@sakuzu/geo-shapes` and its entry
   `@sakuzu/geo-shapes/coordinates`
+- Fixed: a point of a layer whose `pointRadius` is 0 is drawn and hit at that
+  size, as a row of a dataset is, and not at the default one
 - Fixed: every feature of a selection of more than 1,024, and of a highlight,
   has its frame again where a definition overrides its type and takes only some
   of its features (`appliesTo`), as the points with an icon of an extension.

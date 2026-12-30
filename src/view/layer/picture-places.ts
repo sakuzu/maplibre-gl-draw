@@ -61,6 +61,12 @@ export interface PicturesAsked {
 }
 
 /**
+ * How far two shapes of one picture may differ (width by height) and count as one: the sizes a
+ * picture is kept at are rounded to whole pixels, and two copies of the world may ask for two sizes
+ */
+const SAME_ASPECT = 0.04;
+
+/**
  * The places of the pictures of one set of rows, numbered on their own
  *
  * @internal
@@ -120,8 +126,11 @@ export class PicturePlaces {
     const { aspects } = this;
     let changed = false;
     numbers.forEach((number, i) => {
-      const aspect = places?.[(i + 1) * PLACE_VALUES - 1] ?? 0;
-      if ((aspects.get(number) ?? 0) === aspect) return;
+      const given = places?.[(i + 1) * PLACE_VALUES - 1] ?? 0;
+      // (what is not a number is not drawn either)
+      const aspect = given > 0 ? given : 0;
+      const held = aspects.get(number) ?? 0;
+      if (held > 0 === aspect > 0 && Math.abs(held - aspect) <= SAME_ASPECT) return;
       aspects.set(number, aspect);
       changed = true;
     });
