@@ -5531,7 +5531,8 @@ export interface FeatureTypeDefinition {
      * extent that is not four finite numbers from the west and south to the east and north.
      *
      * It is measured when a feature changes; call `invalidate({ type })` when it depends on
-     * something outside the document. A reach in pixels belongs in `hitPaddingPx`.
+     * something outside the document, or on the base style of the layer (as `appliesTo` may). A
+     * reach in pixels belongs in `hitPaddingPx`.
      */
     getBBox?(feature: Feature): BBox;
     /**
@@ -6116,7 +6117,9 @@ export interface CompanionProvider {
      * answer of a feature, and asks again when a change of the feature is told
      * (`document.changed`), when the whole document is replaced, and when a provider is registered
      * or taken away. A feature that has a companion is asked of where it is drawn or hit too, and
-     * one drawn one at a time (an image, a custom type) whenever it is drawn.
+     * one drawn one at a time (an image, a custom type) whenever it is drawn. A change of the base
+     * style of the layer alone does not ask again: register the provider anew when an answer
+     * follows from it.
      * Inside a transaction that wrote the feature, a hit test still has the answer from before.
      * What it is given is not to be kept after it answers.
      */

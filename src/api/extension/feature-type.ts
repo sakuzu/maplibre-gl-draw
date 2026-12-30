@@ -121,7 +121,8 @@ export interface FeatureTypeDefinition {
    * extent that is not four finite numbers from the west and south to the east and north.
    *
    * It is measured when a feature changes; call `invalidate({ type })` when it depends on
-   * something outside the document. A reach in pixels belongs in `hitPaddingPx`.
+   * something outside the document, or on the base style of the layer (as `appliesTo` may). A
+   * reach in pixels belongs in `hitPaddingPx`.
    */
   getBBox?(feature: Feature): BBox;
   /**

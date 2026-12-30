@@ -119,6 +119,7 @@ import {
   drawnPicturesOf,
   followTable,
   type GroupCache,
+  groupCachesOf,
   type LayerCache,
   newGroupCache,
   newLayerCache,
@@ -660,7 +661,7 @@ export class TableLayerRenderer {
     for (const [layerId, cache] of this.layers) {
       if (cache.drawnFrame !== this.frameCount - before) continue;
       if (drawsNoRows(cache, this.client)) continue;
-      for (const groupCache of [...cache.groups.values(), ...cache.extras.values()]) {
+      for (const groupCache of groupCachesOf(cache)) {
         fn({
           layerId,
           group: groupCache.group,
@@ -825,10 +826,7 @@ export class TableLayerRenderer {
     try {
       // Every group is advanced before the first is drawn: the pictures of all the chunks about to
       // be drawn are asked for at once
-      for (let g = 0; g < table.groupCount; g++) {
-        const groupCache = cache.groups.get(table.groupAt(g).handle);
-        if (groupCache) this.chunks.advance(groupCache);
-      }
+      for (const groupCache of cache.groups.values()) this.chunks.advance(groupCache);
       if (cache.pictures.on) this.resolvePictures(cache, layer);
       for (let g = 0; g < table.groupCount; g++) {
         const group = table.groupAt(g);
@@ -850,9 +848,7 @@ export class TableLayerRenderer {
 
   /** Asks where the pictures of the chunks a layer is about to be drawn from are */
   private resolvePictures(cache: LayerCache, layer: Layer): void {
-    const chunks = [...cache.groups.values(), ...cache.extras.values()].flatMap((groupCache) =>
-      this.chunks.chunksToDraw(groupCache),
-    );
+    const chunks = groupCachesOf(cache).flatMap((each) => this.chunks.chunksToDraw(each));
     cache.pictures.resolve(chunks, this.options, this.settled, layerDrawFactors(layer).scale);
   }
 
@@ -1007,7 +1003,7 @@ export class TableLayerRenderer {
   private releaseDrapedSides(all: boolean): void {
     for (const cache of this.layers.values()) {
       const drawn = cache.drawnFrame === this.frameCount;
-      for (const groupCache of [...cache.groups.values(), ...cache.extras.values()]) {
+      for (const groupCache of groupCachesOf(cache)) {
         this.chunks.releaseDraped(groupCache, all && !drawn);
       }
     }

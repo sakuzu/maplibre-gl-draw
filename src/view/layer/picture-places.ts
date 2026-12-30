@@ -67,9 +67,9 @@ export interface PicturesAsked {
  */
 export class PicturePlaces {
   private table: RowsPictures | null = null;
-  /** The pictures asked for that could not be drawn yet, by their numbers */
-  private readonly awaited = new Set<number>();
-  /** Advances when a picture that could not be drawn can be: its shape is known from then on */
+  /** The pictures that could be drawn once, by their numbers: their shape is known from then on */
+  private readonly known = new Set<number>();
+  /** Advances when the shape of a picture becomes known */
   arrived = 0;
   /** The height of each picture in view (CSS px), by its number */
   private readonly heights = new Map<number, number>();
@@ -111,15 +111,15 @@ export class PicturePlaces {
   release(): void {
     this.table?.dispose();
     this.table = null;
+    this.known.clear();
   }
 
   private noteArrivals(numbers: readonly number[], places: Float32Array): void {
-    let arrived = false;
+    const { size } = this.known;
     numbers.forEach((number, i) => {
-      if (!(places[(i + 1) * PLACE_VALUES - 1] > 0)) this.awaited.add(number);
-      else if (this.awaited.delete(number)) arrived = true;
+      if (places[(i + 1) * PLACE_VALUES - 1] > 0) this.known.add(number);
     });
-    if (arrived) this.arrived++;
+    if (this.known.size > size) this.arrived++;
   }
 
   private ask(

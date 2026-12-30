@@ -374,8 +374,10 @@ draw.extensions.featureTypes.override({
 ```
 
 `feature.layerId` は、地物のあるレイヤーです。答えがレイヤーの見た目
-(`baseStyle`) からも決まる定義のためにあります。その `baseStyle` が変わると
-問い直します。
+(`baseStyle`) からも決まる定義のためにあります。その `baseStyle` が変わると、
+描画、当たり判定、枠のために問い直します。`getBBox` で渡した広がりは、地物が
+変わるまでそのままです。`getBBox` のある定義では `invalidate({ type })` を
+呼んでください。
 
 ## レイヤーの点を絵で描く
 
@@ -385,7 +387,9 @@ draw.extensions.featureTypes.override({
 除いた点の直径と同じです。
 
 `pickerOf` は、レイヤーの絵を選ぶ物を返します。絵の無いレイヤーなら `null` を
-返します。点の絵は、点が自分で持つスタイルと、1 つの属性の値から決まります。
+返します。聞くのは、レイヤーを初めて描くとき、その `baseStyle` が変わったとき、
+型の定義を足すか外したとき、`set` したときです。アプリの設定など、ほかの物から
+決まる場合は、外してから `set` し直してください。点の絵は、点が自分で持つスタイルと、1 つの属性の値から決まります。
 その属性の名前が `property` です。この属性を書くと絵を選び直し、ほかの属性を
 書いても選び直しません。`getPicture` は、点の形で描く点なら `null` を返します。
 `source` は、[データセット](large-data.ja.md#点を絵で描く) と同じく、絵を 1 つの
@@ -398,13 +402,10 @@ declare const source: import('@sakuzu/maplibre-gl-draw').PointPictureSource;
 
 ```ts
 const remove = draw.extensions.layerPictures.set({
-  pickerOf: (layer) =>
-    layer.name === 'Shops'
-      ? {
-          property: 'kind',
-          getPicture: (_style, value) => (value === 'cafe' ? 'cup' : null),
-        }
-      : null,
+  pickerOf: () => ({
+    property: 'kind',
+    getPicture: (_style, value) => (value === 'cafe' ? 'cup' : null),
+  }),
   source,
 });
 ```

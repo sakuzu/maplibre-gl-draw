@@ -1,0 +1,58 @@
+// SPDX-FileCopyrightText: 2026 SAKAIDA Atsushi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/**
+ * When the shape of a picture becomes known (`PicturePlaces.arrived`): the frames made before are of
+ * another
+ */
+
+import { describe, expect, it } from 'vitest';
+import { createCountingGL } from '../../test-utils.js';
+import { GpuLedger } from '../gpu-ledger.js';
+import type { RowsChunk } from '../renderers/rows/rows-renderer.js';
+import { PicturePlaces, type PointPictureResult } from './picture-places.js';
+
+const chunkOf = (...numbers: number[]) =>
+  ({
+    data: { pictures: { numbers: Int32Array.from(numbers), radii: new Float32Array(9).fill(5) } },
+  }) as unknown as RowsChunk;
+
+describe('the shapes of the pictures', () => {
+  it('are known once each, whether a picture is late, or first asked for after the others', () => {
+    const { gl } = createCountingGL();
+    const places = new PicturePlaces((error) => {
+      throw error;
+    });
+    const asked = {
+      gl,
+      ledger: new GpuLedger(),
+      settled: true,
+      pixelRatio: 1,
+      scale: 1,
+      nameOf: String,
+    };
+    const texture = {} as WebGLTexture;
+    /** The advances of a draw, by the width by the height given for each picture */
+    const draw = (aspects: Record<number, number> | null) => {
+      const before = places.arrived;
+      const numbers = aspects ? Object.keys(aspects).map(Number) : [1];
+      const result: PointPictureResult | null = aspects && {
+        texture,
+        places: Float32Array.from(numbers.flatMap((number) => [0, 0, 1, 1, aspects[number]])),
+      };
+      places.resolve({ resolve: () => result }, [chunkOf(...numbers)], asked);
+      return places.arrived - before;
+    };
+    expect(draw(null)).toBe(0);
+    expect(draw({ 1: 0 })).toBe(0);
+    expect(draw({ 1: 2 })).toBe(1);
+    expect(draw({ 1: 2 })).toBe(0);
+    expect(draw({ 1: 2, 2: 1, 3: 1 })).toBe(1);
+    // Away for a while: its shape stays the one it had
+    expect(draw({ 1: 0, 2: 1 })).toBe(0);
+    expect(draw({ 1: 2, 2: 1 })).toBe(0);
+    places.release();
+    expect(draw({ 1: 2 })).toBe(1);
+    places.release();
+  });
+});

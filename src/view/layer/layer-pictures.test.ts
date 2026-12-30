@@ -29,6 +29,7 @@ import type {
   ScreenContext,
 } from '../../index.js';
 import { createCountedInstance, gridPoints } from '../../test-utils.js';
+import { RowsPictures } from '../renderers/rows/rows-pictures.js';
 import { type BulkFrameRows, BulkFramesRenderer, buildFrameInstances } from '../ui/bulk-frames.js';
 import type { DrawnRowGroup } from './table-group-cache.js';
 
@@ -255,6 +256,17 @@ describe('the picture of a point written', () => {
     expect(asked()).toHaveProperty('bus', 20);
   });
 
+  it('is there in the first frame that draws a point added after', () => {
+    const { instance, asked } = scene(() => 'cafe');
+    instance.draw.features.create({
+      ...gridPoints(1)[0],
+      properties: { kind: 'new' },
+      style: { pointRadius: 5, pointStrokeWidth: 0 },
+    } as never);
+    instance.map.render();
+    expect(asked()).toHaveProperty('new', 10);
+  });
+
   it('follows the attribute the document holds, whatever a sketch shows, as the color rule', () => {
     const { instance, ids, asked } = scene(() => 'cafe');
     instance.draw.sketches.add({
@@ -363,6 +375,47 @@ describe('what the pictures of a layer are picked by', () => {
   });
 });
 
+describe('what the source of the pictures is told', () => {
+  it('is whether the camera is still', () => {
+    const instance = instanceOf();
+    const { pictures, requests } = picturesOf();
+    instance.draw.extensions.layerPictures.set(pictures);
+    pointsIn(instance, 20, () => 'cafe');
+    settle(instance);
+    const moving = { on: true };
+    Object.assign(instance.map.map as object, { isMoving: () => moving.on });
+    for (const on of [true, false]) {
+      moving.on = on;
+      requests.length = 0;
+      instance.map.render();
+      expect(requests.map(({ settled }) => settled)).toEqual([!on]);
+    }
+  });
+
+  it('is nothing for the points it returns no name for', () => {
+    const instance = instanceOf();
+    const { pictures, asked } = picturesOf((() => undefined) as never);
+    instance.draw.extensions.layerPictures.set(pictures);
+    pointsIn(instance, 20, () => 'cafe');
+    settle(instance);
+    expect(asked()).toEqual({});
+  });
+});
+
+describe('the table of the places of a layer', () => {
+  it('is released with the layer', async () => {
+    const instance = instanceOf();
+    instance.draw.extensions.layerPictures.set(picturesOf().pictures);
+    const [id] = pointsIn(instance, 20, () => 'cafe');
+    settle(instance);
+    const disposed = vi.spyOn(RowsPictures.prototype, 'dispose');
+    instance.draw.layers.create({ name: 'other' });
+    await instance.draw.layers.delete(instance.draw.features.get(id)?.layerId as string);
+    settle(instance);
+    expect(disposed).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('the place of the pictures', () => {
   it('is one: a second is refused until the first is taken out', () => {
     const { draw } = instanceOf();
@@ -459,5 +512,61 @@ describe('the frames of many points with a picture', () => {
     expect(after.get(ids[0])).toEqual([20, 10]);
     expect(after.get(ids[1])).toEqual([10, 10]);
     expect(after.get(ids[2])).toEqual(before.get(ids[2]));
+  });
+
+  it('are made again once the shape of a picture is known, and not after', () => {
+    // The picture cannot be drawn at first, or there is no texture at first
+    for (const texture of [true, false]) {
+      const instance = instanceOf();
+      const { pictures, shapes } = picturesOf();
+      const { source } = pictures;
+      shapes.late.add('wide');
+      instance.draw.extensions.layerPictures.set({
+        ...pictures,
+        source: {
+          resolve: (request) =>
+            texture || shapes.late.size === 0 ? source.resolve(request) : null,
+        },
+      });
+      const ids = pointsIn(instance, 1_500, () => 'wide');
+      settle(instance);
+      instance.draw.selection.set('feature', ids);
+      settle(instance);
+      const made = vi.spyOn(BulkFramesRenderer.prototype, 'framesOf');
+      const frames = () => {
+        instance.map.render();
+        return made.mock.results.at(-1)?.value;
+      };
+      const before = frames();
+      expect(before).toBeTruthy();
+      expect(frames()).toBe(before);
+      shapes.late.clear();
+      instance.map.render();
+      const after = frames();
+      expect(after).not.toBe(before);
+      expect(frames()).toBe(after);
+      made.mockRestore();
+    }
+  });
+
+  it('are drawn for a definition that takes every point too', () => {
+    const instance = instanceOf();
+    instance.draw.extensions.layerPictures.set(picturesOf().pictures);
+    instance.draw.extensions.featureTypes.override({
+      type: 'Point',
+      geometry: 'Point',
+      renderer,
+      getBounds: ({ geometry }: Feature, { project }: ScreenContext) => {
+        const [x, y] = project((geometry as Point).coordinates as [number, number]);
+        return { min: [x - 20, y - 10], max: [x + 20, y + 10] };
+      },
+    } as never);
+    const ids = pointsIn(instance, 1_500, () => 'cafe');
+    settle(instance);
+    instance.draw.selection.set('feature', ids);
+    settle(instance);
+    const frames = framed(instance);
+    expect(frames.size).toBe(ids.length);
+    expect(frames.get(ids[0])).toEqual([20, 10]);
   });
 });

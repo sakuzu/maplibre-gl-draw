@@ -16,7 +16,8 @@ These changes will be released as 3.2.0.
   The types are `LayerPointPictures`, `LayerPicturePicker` and
   `LayerPicturesApi`
 - Added: `FeatureCandidate.layerId`, the layer of the feature `appliesTo` and
-  `CompanionProvider.has` are asked about
+  `CompanionProvider.has` are asked about. `appliesTo` is asked again when the
+  base style of the layer changes
 - Changed: the functions of `@sakuzu/maplibre-gl-draw/geometry` are in a
   package of their own, `@sakuzu/geo-shapes`, which is under the Apache
   License 2.0. The library depends on it instead of `polygon-clipping`. The

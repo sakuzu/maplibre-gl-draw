@@ -62,8 +62,9 @@ export interface BulkFrameRows {
    */
   readonly classification?: string;
   /**
-   * Whether every row of a type is framed from its feature: a definition takes the type whole, and
-   * its features are drawn one at a time (but those the analytic drape paints)
+   * Whether the rows of a type are framed from their features: a definition takes the type whole,
+   * and its features are drawn one at a time (but those the analytic drape paints, and the points
+   * with a picture, which are framed from their rows)
    */
   framedByFeature(type: string): boolean;
   /**
@@ -116,18 +117,21 @@ export function boxedByFeature(
 
 /**
  * Whether the frame of a row is drawn from its feature (and not by the frames of the rows): it is
- * drawn one at a time in the frame, as every row a definition takes is. A row of an overridden
- * type drawn in a chunk is one the definition left to the built-in type (`appliesTo`), and is
- * framed as one
+ * drawn one at a time in the frame, as every row a definition takes is but a point with a picture.
+ * Another row of an overridden type drawn in a chunk is one the definition left to the built-in
+ * type (`appliesTo`), and is framed as one
  *
+ * @param hasPicture Whether the row has a picture, which is asked for a type taken whole alone
  * @internal
  */
 export function framedByFeature(
   rows: Pick<BulkFrameRows, 'framedByFeature'>,
   type: string,
   drawnAtOnce: () => boolean,
+  hasPicture: () => boolean = () => false,
 ): boolean {
-  return !ROW_DRAWN_TYPES.has(type) || rows.framedByFeature(type) || drawnAtOnce();
+  if (!ROW_DRAWN_TYPES.has(type) || drawnAtOnce()) return true;
+  return rows.framedByFeature(type) && !hasPicture();
 }
 
 /** What the instances of a group read of its rows while they are made */
@@ -162,7 +166,13 @@ function frameBoxOf(
   const { group } = entry;
   if (!reader.hasGeometry(group, row)) return null;
   const type = reader.typeOf(group, row);
-  if (framedByFeature(rows, type, () => entry.drawnAtOnce(row))) {
+  const isInFeatures = framedByFeature(
+    rows,
+    type,
+    () => entry.drawnAtOnce(row),
+    () => (entry.pictures?.numberOf(row) ?? 0) > 0,
+  );
+  if (isInFeatures) {
     framing.without.push(row);
     return null;
   }

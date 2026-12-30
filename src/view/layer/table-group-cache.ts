@@ -217,6 +217,15 @@ export function followTable(
 }
 
 /**
+ * What is kept of every set of rows of a layer: its groups, then the parts of its delta
+ *
+ * @internal
+ */
+export function groupCachesOf({ groups, extras }: LayerCache): GroupCache[] {
+  return [...groups.values(), ...extras.values()];
+}
+
+/**
  * The pictures of a row group of a layer, as the frames of a selection read them (undefined for a
  * layer whose points have none)
  *

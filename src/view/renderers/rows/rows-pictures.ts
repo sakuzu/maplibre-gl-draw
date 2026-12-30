@@ -59,8 +59,46 @@ export interface RowsChunkPictures {
 }
 
 /**
+ * The pictures of a chunk whose rows were written in place. A write adds to it, and the lists are
+ * made when they are read, once a draw: thousands of rows are written between two draws
+ */
+class WrittenPictures implements RowsChunkPictures {
+  private readonly largest = new Map<number, number>();
+  private lists: RowsChunkPictures | null = null;
+
+  constructor(first: RowsChunkPictures) {
+    this.add(first);
+  }
+
+  get numbers(): Int32Array {
+    return this.read().numbers;
+  }
+
+  get radii(): Float32Array {
+    return this.read().radii;
+  }
+
+  add({ numbers, radii }: RowsChunkPictures): void {
+    const { largest } = this;
+    for (let i = 0; i < numbers.length; i++) {
+      if ((largest.get(numbers[i]) ?? -1) >= radii[i]) continue;
+      largest.set(numbers[i], radii[i]);
+      this.lists = null;
+    }
+  }
+
+  private read(): RowsChunkPictures {
+    this.lists ??= {
+      numbers: Int32Array.from(this.largest.keys()),
+      radii: Float32Array.from(this.largest.values()),
+    };
+    return this.lists;
+  }
+}
+
+/**
  * The pictures of a chunk with those of rows written into it in place: the ones the rows had
- * before stay, as another row may still have them
+ * before stay until the chunk is made again, as another row may still have them
  *
  * @internal
  */
@@ -70,13 +108,9 @@ export function withPictures(
 ): RowsChunkPictures | null {
   if (!written) return held ?? null;
   if (!held) return written;
-  const radii = new Map<number, number>();
-  for (const { numbers, radii: each } of [held, written]) {
-    numbers.forEach((number, i) => {
-      radii.set(number, Math.max(radii.get(number) ?? 0, each[i]));
-    });
-  }
-  return { numbers: Int32Array.from(radii.keys()), radii: Float32Array.from(radii.values()) };
+  const pictures = held instanceof WrittenPictures ? held : new WrittenPictures(held);
+  pictures.add(written);
+  return pictures;
 }
 
 /**

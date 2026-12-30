@@ -737,6 +737,28 @@ describe('the pictures of the points', () => {
     );
     expect(live.size).toBe(2);
   });
+
+  it('are those of the chunks a chunk that cannot be drawn borrows from the other side', () => {
+    const { frame, set, chunks, live } = scene(
+      [point(1), { ...point(3), picture: 2 }],
+      null,
+      { bothSides: true },
+      {} as DrawnPictures,
+    );
+    const drawnFrom = () => chunks.chunksToDraw(set);
+    set.cut = { drawing: 'draped', surfaceKind: 'terrain', generation: 0 };
+    expect(frame()).toEqual(['rows 0-2']);
+    const own = [...live].filter(({ part }) => part !== 'rows');
+    expect(own).toHaveLength(1);
+    expect(drawnFrom()).toEqual(own);
+    // Refused after it was drawn: its rows are drawn from the chunks of the pass over the map
+    Object.assign(own[0], { refused: 1 });
+    expect(frame({ ms: 0 })).toEqual(['rows 0-2']);
+    const lent = [...live].filter(({ part }) => part === 'rows');
+    expect(lent).toHaveLength(1);
+    expect(drawnFrom()).toEqual(lent);
+    expect([...(lent[0].data.pictures?.numbers ?? [])]).toEqual([2]);
+  });
 });
 
 describe('the drawing by kind', () => {

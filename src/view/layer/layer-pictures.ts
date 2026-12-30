@@ -90,7 +90,7 @@ export class LayerPictures {
     return this.places.drawn;
   }
 
-  /** Advances when the shape of a picture is known that was not while it was drawn */
+  /** Advances when the shape of a picture becomes known: a frame made before may be of another */
   get arrived(): number {
     return this.places.arrived;
   }
@@ -126,7 +126,8 @@ export class LayerPictures {
       this.tell('getPicture', error);
       return 0;
     }
-    if (name === null) return 0;
+    // An extension in JavaScript may return nothing
+    if (typeof name !== 'string') return 0;
     let number = this.numbers.get(name);
     if (number === undefined) {
       number = this.names.push(name);

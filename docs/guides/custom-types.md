@@ -393,7 +393,9 @@ draw.extensions.featureTypes.override({
 
 `feature.layerId` is the layer it is in, for a definition whose answer
 follows from the base style of the layer too. It is asked again when that
-base style changes.
+base style changes, for what is drawn, hit and framed. The extent a
+definition gives in `getBBox` is kept until the feature itself changes: call
+`invalidate({ type })` for a definition that has one.
 
 ## Drawing the points of the layers with pictures
 
@@ -404,7 +406,10 @@ order of the layer. A picture is as high as the point is wide, its outline
 left out.
 
 `pickerOf` gives what picks the pictures of a layer, or `null` for a layer
-without any. The picture of a point follows from the style the point holds
+without any. It is asked when the layer is first drawn, when its base style
+changes, when the definition of a type is added or removed, and at `set`. When
+it follows from something else, such as a setting of the application, take
+the pictures out and set them again. The picture of a point follows from the style the point holds
 itself and from the value of one attribute, whose key is `property`: a write
 of that attribute picks the picture again, and a write of another does not.
 `getPicture` returns `null` for a point drawn in its shape. `source` holds
@@ -419,13 +424,10 @@ declare const source: import('@sakuzu/maplibre-gl-draw').PointPictureSource;
 
 ```ts
 const remove = draw.extensions.layerPictures.set({
-  pickerOf: (layer) =>
-    layer.name === 'Shops'
-      ? {
-          property: 'kind',
-          getPicture: (_style, value) => (value === 'cafe' ? 'cup' : null),
-        }
-      : null,
+  pickerOf: () => ({
+    property: 'kind',
+    getPicture: (_style, value) => (value === 'cafe' ? 'cup' : null),
+  }),
   source,
 });
 ```
