@@ -6,7 +6,12 @@ the project follows semantic versioning.
 
 ## [Unreleased]
 
-### Fixed in Unreleased
+## [3.1.1] - 2026-12-30
+
+Loading a document drawn with core alone into a shared document no longer
+loses its drawing. Nothing of the API changes.
+
+### Fixed in 3.1.1
 
 - A load of a document of the library asks `acceptsId` about the ID of the
   `default-layer` of the file when the document loaded into has none, and
@@ -1835,7 +1840,8 @@ available from Kasika, Inc.
 - A read-only mode and an interaction lock.
 - Plugins, custom modes and custom feature types.
 
-[Unreleased]: https://github.com/sakuzu/maplibre-gl-draw/compare/v3.1.0...HEAD
+[Unreleased]: https://github.com/sakuzu/maplibre-gl-draw/compare/v3.1.1...HEAD
+[3.1.1]: https://github.com/sakuzu/maplibre-gl-draw/compare/v3.1.0...v3.1.1
 [3.1.0]: https://github.com/sakuzu/maplibre-gl-draw/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/sakuzu/maplibre-gl-draw/compare/v2.2.0...v3.0.0
 [2.2.0]: https://github.com/sakuzu/maplibre-gl-draw/compare/v2.1.4...v2.2.0
