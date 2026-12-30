@@ -391,6 +391,55 @@ draw.extensions.featureTypes.override({
 });
 ```
 
+`feature.layerId` is the layer it is in, for a definition whose answer
+follows from the base style of the layer too. It is asked again when that
+base style changes.
+
+## Drawing the points of the layers with pictures
+
+A renderer draws its features one at a time, which is slow for thousands of
+points. `draw.extensions.layerPictures` draws the `Point` features of the
+layers with pictures, such as emoji or map symbols, in batches, in the
+order of the layer. A picture is as high as the point is wide, its outline
+left out.
+
+`pickerOf` gives what picks the pictures of a layer, or `null` for a layer
+without any. The picture of a point follows from the style the point holds
+itself and from the value of one attribute, whose key is `property`: a write
+of that attribute picks the picture again, and a write of another does not.
+`getPicture` returns `null` for a point drawn in its shape. `source` holds
+the pictures in one texture, as that of
+[a dataset](large-data.md#drawing-points-with-pictures) does, and the two can
+share one.
+
+<!-- docs-check:
+declare const draw: import('@sakuzu/maplibre-gl-draw').Draw;
+declare const source: import('@sakuzu/maplibre-gl-draw').PointPictureSource;
+-->
+
+```ts
+const remove = draw.extensions.layerPictures.set({
+  pickerOf: (layer) =>
+    layer.name === 'Shops'
+      ? {
+          property: 'kind',
+          getPicture: (_style, value) => (value === 'cafe' ? 'cup' : null),
+        }
+      : null,
+  source,
+});
+```
+
+A point with a picture is hit, framed and labelled as a point is, or by the
+definition that overrides `Point` when its `appliesTo` takes the feature. The
+definition gives the extent of a picture that is wider than high in
+`getBounds`. Its renderer draws the points `getPicture` returns `null` for,
+and is not called for the others.
+
+There is one at a time: a second `set` throws `alreadyExists` until the first
+is taken out. One set through the context of a plugin is taken out with the
+plugin.
+
 ## Terrain
 
 With terrain on, the shared renderers lay what they draw on the ground

@@ -80,7 +80,7 @@ import {
   writeCollapsedInstance,
 } from './rows-format.js';
 import { TerrainOcclusionUniforms } from './rows-occlusion.js';
-import { type DrawnPictures, PictureUnits } from './rows-pictures.js';
+import { type DrawnPictures, PictureUnits, withPictures } from './rows-pictures.js';
 import { buildRowsFragmentSource, buildRowsVertexSource } from './rows-shader.js';
 import { ORIGIN_SHIFT_FLOATS, type RowsPass, writeOriginShifts } from './rows-turns.js';
 import {
@@ -428,6 +428,7 @@ export class RowsRenderer {
     // (and its dashed rows longer, or narrower)
     widenLineMetrics(data.lines, patch.lines);
     widenPacked(data, patch.packedBounds, patch.partHalfWidth);
+    data.pictures = withPictures(data.pictures, patch.pictures);
     const scratch = this.scratch;
     for (let r = 0; r < patch.rows; r++) {
       const row = fromRow + r;

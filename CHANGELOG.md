@@ -8,6 +8,15 @@ the project follows semantic versioning.
 
 These changes will be released as 3.2.0.
 
+- Added: `extensions.layerPictures` draws the `Point` features of the layers
+  with pictures, such as emoji or map symbols, picked by the style of the
+  point and by the value of one attribute. They are drawn in batches, in the
+  order of the layer
+  ([Custom types](docs/guides/custom-types.md#drawing-the-points-of-the-layers-with-pictures)).
+  The types are `LayerPointPictures`, `LayerPicturePicker` and
+  `LayerPicturesApi`
+- Added: `FeatureCandidate.layerId`, the layer of the feature `appliesTo` and
+  `CompanionProvider.has` are asked about
 - Changed: the functions of `@sakuzu/maplibre-gl-draw/geometry` are in a
   package of their own, `@sakuzu/geo-shapes`, which is under the Apache
   License 2.0. The library depends on it instead of `polygon-clipping`. The

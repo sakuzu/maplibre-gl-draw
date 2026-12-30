@@ -7,10 +7,17 @@
  */
 
 import type { BBox } from '@sakuzu/geo-shapes/coordinates';
-import type { DeltaPart, RowGroup, RowGroupHandle } from '../../store/built-in/drawn-rows.js';
+import type {
+  DeltaPart,
+  DrawnRows,
+  RowGroup,
+  RowGroupHandle,
+  RowTable,
+} from '../../store/built-in/drawn-rows.js';
 import type { Layer } from '../../store/types.js';
 import type { RowStateTexture } from '../renderers/row-state.js';
 import type { ViewRange } from '../viewport.js';
+import { LayerPictures } from './layer-pictures.js';
 import type { TableLayerSurface } from './row-chunk-cuts.js';
 import {
   newRowSetSide,
@@ -18,7 +25,9 @@ import {
   type RowSet,
   RowSetDrawn,
   type RowsDrawing,
+  world,
 } from './row-sets.js';
+import { type RowsToDraw, rowsToDrawOf } from './rows-to-draw.js';
 import type { RowStyleSlots, RowsStyles } from './table-collect.js';
 import type { TableDrawDeps } from './table-draw-types.js';
 import type { WaitingOf } from './table-motion.js';
@@ -72,6 +81,9 @@ export interface LayerCache {
    */
   rowsStyles: RowsStyles | null;
   layer: Layer | null;
+  /** The pictures of its points, and its rows as they are packed and classified with them */
+  readonly pictures: LayerPictures;
+  readonly rows: RowsToDraw<RowGroup>;
   deps: TableDrawDeps | null;
   /** The view the layer was drawn in last, on the last copy of the world drawn, and its frame */
   readonly view: { bounds: BBox; range: ViewRange | undefined };
@@ -102,6 +114,22 @@ export interface DrawnRowGroup extends WaitingOf {
   readonly selected?: ArrayLike<number>;
   /** Whether a row of it is drawn at once from its feature */
   drawnAtOnce(row: number): boolean;
+  /** The pictures its points are drawn with (none for a layer without) */
+  readonly pictures?: DrawnRowPictures;
+}
+
+/**
+ * The pictures of the points of a row group drawn in a frame, as the frames of a selection read them
+ *
+ * @internal
+ */
+export interface DrawnRowPictures {
+  /** Advances when the shape of a picture is known that was not */
+  readonly arrived: number;
+  /** The key of the attribute the pictures are picked from (undefined for none) */
+  readonly property: string | undefined;
+  /** The number of the picture a row is drawn with (0 for a row without one) */
+  numberOf(row: number): number;
 }
 
 /**
@@ -128,4 +156,77 @@ export function newGroupCache(
     part,
     marks: 0,
   };
+}
+
+/**
+ * What is kept for a layer, before anything of it is drawn
+ *
+ * @param reader The reader of the rows as they are drawn
+ * @internal
+ */
+export function newLayerCache(
+  layerId: string,
+  reader: DrawnRows,
+  drawing: RowsDrawing,
+  surfaceKind: TableLayerSurface['kind'],
+): LayerCache {
+  const pictures = new LayerPictures(layerId);
+  return {
+    layerId,
+    pictures,
+    rows: rowsToDrawOf(reader, pictures),
+    groups: new Map(),
+    extras: new Map(),
+    slots: null,
+    base: undefined,
+    companionsGeneration: -1,
+    generation: 0,
+    rowsStyles: null,
+    layer: null,
+    deps: null,
+    view: { bounds: world(), range: undefined },
+    drawing,
+    surfaceKind,
+    drawnFrame: -1,
+  };
+}
+
+/**
+ * Makes the groups kept for a layer those of its table: the ones that left it are released, the
+ * ones that came in are kept
+ *
+ * @internal
+ */
+export function followTable(
+  cache: LayerCache,
+  table: RowTable | undefined,
+  release: (groupCache: GroupCache) => void,
+): void {
+  for (const [handle, groupCache] of cache.groups) {
+    if (table?.group(handle) !== groupCache.group) {
+      release(groupCache);
+      cache.groups.delete(handle);
+    }
+  }
+  if (!table) return;
+  for (let g = 0; g < table.groupCount; g++) {
+    const group = table.groupAt(g);
+    if (cache.groups.has(group.handle)) continue;
+    cache.groups.set(group.handle, newGroupCache(group, cache));
+  }
+}
+
+/**
+ * The pictures of a row group of a layer, as the frames of a selection read them (undefined for a
+ * layer whose points have none)
+ *
+ * @internal
+ */
+export function drawnPicturesOf(
+  { pictures, rows }: LayerCache,
+  group: RowGroup,
+): DrawnRowPictures | undefined {
+  if (!pictures.on) return undefined;
+  const { arrived, property } = pictures;
+  return { arrived, property, numberOf: (row) => rows.pictureNumberOf(group, row) };
 }

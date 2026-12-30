@@ -30,7 +30,7 @@ export type ExtensionKind =
   | 'file provider';
 
 /** The kinds of value whose shape is checked here: the extensions, and the computation set alone */
-type CheckedKind = ExtensionKind | 'transform provider';
+type CheckedKind = ExtensionKind | 'transform provider' | 'layer pictures';
 
 /** The kinds of GeoJSON geometry a feature type can declare */
 const GEOMETRY_TYPES: ReadonlySet<string> = new Set([
@@ -300,4 +300,21 @@ export function validateTransformProvider(value: unknown): void {
   const kind = 'transform provider';
   if (!isObject(value)) throw wrongShape(kind, 'must be an object');
   requireFunctions(kind, value, ['accepts', 'apply'], []);
+}
+
+/**
+ * Checks that a value has the shape of the pictures of the points of the layers
+ * (`LayerPointPictures`)
+ *
+ * @param value - The value given to `layerPictures.set`
+ * @throws `DrawError` with the code `invalidInput` when the value does not have the shape
+ * @internal
+ */
+export function validateLayerPictures(value: unknown): void {
+  const kind = 'layer pictures';
+  if (!isObject(value)) throw wrongShape(kind, 'must be an object');
+  requireFunctions(kind, value, ['pickerOf'], []);
+  const { source } = value as { source?: unknown };
+  if (!isObject(source)) throw wrongShape(kind, 'must have a source');
+  requireFunctions(kind, source, ['resolve'], []);
 }

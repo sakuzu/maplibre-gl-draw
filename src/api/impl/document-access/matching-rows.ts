@@ -320,7 +320,9 @@ export function createMatchingRows(
       for (let i = 0; i < refs.length; i++) {
         const ref = refs[i];
         const place = reader?.placeOf(ref);
-        if (reader && place && !matches(sampleOfDrawnRow(reader, place.group, place.row))) continue;
+        if (reader && place) {
+          if (!matches(sampleOfDrawnRow(reader, place.group, place.row, layerId))) continue;
+        }
         const id = tables.getRowId(ref);
         if (id === undefined) continue;
         const feature = featureOfRow(ref, id);

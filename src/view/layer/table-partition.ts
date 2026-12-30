@@ -91,6 +91,10 @@ export function classifyRow<G extends object>(
   const { rows } = context;
   if (!rows.hasGeometry(group, row)) return null;
   const type = rows.typeOf(group, row);
+  // A point with a picture is in a chunk whatever its shape (which it has while the picture is not
+  // there), and whatever takes its type: a definition may take the points with a picture for their
+  // hits and their frames, and draw those of them the chunks cannot (`layer-pictures.ts`)
+  if (context.oneDraw && type === 'Point' && rows.pictureNumberOf(group, row) > 0) return 'rows';
   // A custom type is drawn at once (unless its renderer refuses the feature)
   const renderer = context.customTypes.get(type) as
     | Pick<FeatureTypeRenderer, 'appliesTo'>
@@ -112,8 +116,6 @@ export function classifyRow<G extends object>(
   switch (type) {
     case 'Point':
     case 'MultiPoint': {
-      // A point with a picture is in a chunk whatever its shape (a circle while it is not there)
-      if (context.oneDraw && rows.pictureNumberOf(group, row) > 0) return 'rows';
       const shape = context.slots.point(style, type, ruleColor).shape;
       if (!shape) return 'immediate';
       return context.oneDraw ? 'rows' : `point-${shape}`;

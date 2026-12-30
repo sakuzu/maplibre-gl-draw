@@ -89,11 +89,12 @@ export interface FeatureTypeDefinition {
    * of rotation and size. The others are drawn, hit and framed by this definition. Every
    * feature of the type is taken when it is left out.
    *
-   * It is given a sample of the feature, not the feature: its type, its style and its
-   * attributes read one key at a time, so that a type of 100,000 features is asked without a
+   * It is given a sample of the feature, not the feature: its type, its style, its layer and
+   * its attributes read one key at a time, so that a type of 100,000 features is asked without a
    * feature being made for each. It is asked again whenever the style or an attribute of a
-   * feature changes, so its answer must follow from them and nothing else. It is ignored in a
-   * definition given to `add`: a custom type takes every feature of its type.
+   * feature, or the base style of its layer, changes, so its answer must follow from them and
+   * nothing else. It is ignored in a definition given to `add`: a custom type takes every
+   * feature of its type.
    */
   appliesTo?(feature: FeatureCandidate): boolean;
   /**
@@ -222,4 +223,10 @@ export interface FeatureCandidate {
    * @returns The value, or `undefined` when the feature does not hold the key
    */
   getProperty(key: string): unknown;
+  /**
+   * The ID of the layer the feature is in, for a definition whose answer follows from the base
+   * style of the layer too. Core always gives it; it may be left out of a value an application
+   * makes (`FeatureTypesCollection.getTransformFields`).
+   */
+  readonly layerId?: string;
 }

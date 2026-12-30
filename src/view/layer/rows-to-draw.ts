@@ -17,6 +17,7 @@
 
 import type { FeatureStyle } from '../../shared/types/model.js';
 import { type DrawnRows, type RowGroup, rowValue } from '../../store/built-in/drawn-rows.js';
+import type { LayerPictures } from './layer-pictures.js';
 
 /**
  * The geometries of one type a row is read from: its coordinates, and the offsets of each level of
@@ -99,9 +100,10 @@ export interface RowsToDraw<G extends object> {
  *
  * @param rows The reader of the rows, asked at each read (the reader of the rows as drawn answers
  *   for the sketches applied then)
+ * @param pictures The pictures of the points of the layer the rows are drawn in (none when omitted)
  * @internal
  */
-export function rowsToDrawOf(rows: DrawnRows): RowsToDraw<RowGroup> {
+export function rowsToDrawOf(rows: DrawnRows, pictures?: LayerPictures): RowsToDraw<RowGroup> {
   return {
     lengthOf: (group) => group.data.length,
     typeOf: (group, row) => rows.typeOf(group, row),
@@ -113,8 +115,15 @@ export function rowsToDrawOf(rows: DrawnRows): RowsToDraw<RowGroup> {
     styleNumberOf: (group, row) => rows.styleNumberOf(group, row),
     styleOf: (number) => rows.styleOf(number),
     styleEpochOf: (number) => rows.styleEpochOf(number),
-    // The pictures of the features of a layer are drawn one at a time
-    pictureNumberOf: () => 0,
+    pictureNumberOf: (group, row) => {
+      if (!pictures?.on || rows.typeOf(group, row) !== 'Point') return 0;
+      const { property } = pictures;
+      return pictures.numberOf(
+        rows.styleOf(rows.styleNumberOf(group, row)),
+        // The value the document holds, as the style rule of the layer reads it
+        property === undefined ? undefined : rowValue(group, row, property),
+      );
+    },
     featureIdOf: (group, row) => rows.idOf(rows.refOf(group, row)),
   };
 }

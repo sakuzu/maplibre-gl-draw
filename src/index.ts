@@ -243,6 +243,9 @@ export type {
 export type {
   ExtensionsCollections,
   FeatureTypesCollection,
+  LayerPicturePicker,
+  LayerPicturesApi,
+  LayerPointPictures,
   ModesCollection,
   OverlaysCollection,
   PluginsCollection,

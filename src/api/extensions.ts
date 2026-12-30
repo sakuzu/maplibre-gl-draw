@@ -9,6 +9,7 @@
  */
 
 import type { TransformProvider } from '../shared/types/model.js';
+import type { PointPictureSource } from './datasets.js';
 import type {
   FeatureCandidate,
   FeatureTypeDefinition,
@@ -23,6 +24,62 @@ import type {
   SnapProvider,
 } from './extension/provider.js';
 import type { OverlayRenderer } from './extension/render.js';
+import type { FeatureStyle, Layer } from './model.js';
+
+/**
+ * Picks the pictures of the points of one layer, such as an emoji by the value of an attribute.
+ */
+export interface LayerPicturePicker {
+  /**
+   * The key of the one attribute the pictures are picked from, or `undefined` when they follow
+   * from the style of the points alone. A write of this attribute picks the picture of the point
+   * again.
+   */
+  readonly property: string | undefined;
+  /**
+   * Returns the name of the picture of a point, or `null` for a point without one, which is drawn
+   * by the definition that takes it (`FeatureTypeDefinition.appliesTo`), or in its shape. When it
+   * throws, the point is drawn as one without a picture.
+   *
+   * It is called often, so it answers fast and always the same for the same values.
+   *
+   * @param style - The style the point holds itself, without the base style of its layer
+   * @param value - The value of `property`, or `undefined` when the point does not hold it
+   */
+  getPicture(style: Readonly<FeatureStyle> | undefined, value: unknown): string | null;
+}
+
+/**
+ * The pictures the points of the layers are drawn with, such as emoji or map symbols. Each is as
+ * high as the point is wide, its stroke left out, and is drawn at the place of its point in the
+ * order of the layer. The points are drawn in batches, so many of them cost little more than as
+ * many circles.
+ */
+export interface LayerPointPictures {
+  /**
+   * Returns what picks the pictures of a layer, or `null` for a layer whose points have none.
+   *
+   * A layer is asked for when it is first drawn, when its base style changes, when a definition of
+   * a feature type is added or removed, and when the pictures are set. A feature that is a
+   * `MultiPoint` has no picture.
+   */
+  pickerOf(layer: Layer): LayerPicturePicker | null;
+  /** What holds the pictures; the datasets can share it */
+  readonly source: PointPictureSource;
+}
+
+/** What decides the pictures the points of the layers are drawn with. */
+export interface LayerPicturesApi {
+  /**
+   * Sets what decides the pictures. There is one at a time. One set through the context of a
+   * plugin is taken out when the plugin is removed.
+   *
+   * @returns The function that takes it out again
+   * @throws `DrawError` with the code `alreadyExists` when one is set, or `invalidInput` when the
+   *   value does not have the shape of the contract
+   */
+  set(pictures: LayerPointPictures): () => void;
+}
 
 /** The plugins, in the order they were added. */
 export interface PluginsCollection {
@@ -362,4 +419,6 @@ export interface ExtensionsCollections {
    *   the contract
    */
   setTransformProvider(provider: TransformProvider): () => void;
+  /** What decides the pictures the points of the layers are drawn with */
+  readonly layerPictures: LayerPicturesApi;
 }

@@ -771,22 +771,25 @@ export function readDrawnGroups(
         | undefined;
       return renderer !== undefined && !renderer.appliesTo;
     },
-    pointExtent: (type, style, at, layerId) => {
-      // The extent of the marker is read from the type, the style and the layer alone, as the
-      // frame of a point reads it from its feature. The rows framed here are drawn in a chunk, so
-      // it is that of the marker of the built-in type: a definition that overrides the type left
-      // them to it, and is not asked
-      const extent = extensions.resolveBuiltInPointFrameExtent({
+    pointExtent: (type, style, at, layerId, picturedBy) => {
+      // The extent of the marker is read from the type, the style, the layer and what its picture
+      // is picked from, as the frame of a point reads it from its feature. The rows framed here
+      // are drawn in a chunk: one without a picture has the marker of the built-in type, as a
+      // definition that overrides the type left it to that, and is not asked
+      const feature = {
         id: '',
         type,
         geometry: { type: 'Point', coordinates: at },
         layerId,
         groupId: undefined,
-        properties: {},
+        properties: picturedBy ?? {},
         style: style ?? {},
         visible: true,
         locked: false,
-      } as Feature);
+      } as Feature;
+      const extent = picturedBy
+        ? extensions.resolvePointFrameExtent(feature)
+        : extensions.resolveBuiltInPointFrameExtent(feature);
       return [extent.halfWidth, extent.halfHeight];
     },
   };

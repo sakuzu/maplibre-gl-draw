@@ -42,7 +42,6 @@
  * the number of its set. These reads change nothing.
  */
 
-import type { BBox } from '@sakuzu/geo-shapes/coordinates';
 import type { PixelRatioInput } from '../../shared/utils/pixel-ratio.js';
 import type {
   DeltaInsert,
@@ -84,6 +83,7 @@ import type { TerrainContext } from '../terrain/context.js';
 import { getTerrainDrapeDebug } from '../terrain/state.js';
 import type { TessellationStep } from '../terrain/tessellation.js';
 import { rowInRanges } from '../viewport.js';
+import type { LayerPointPictures } from './layer-pictures.js';
 import type { TableLayerSurface } from './row-chunk-cuts.js';
 import { RowChunks } from './row-chunks.js';
 import {
@@ -94,7 +94,7 @@ import {
   readClientState,
   type SelectionRead,
 } from './row-highlights.js';
-import { isDraped, type RowsChunkState, type RowsDrawing } from './row-sets.js';
+import { isDraped, type RowsChunkState, type RowsDrawing, world } from './row-sets.js';
 import { type RowsToDraw, rowsToDrawOf } from './rows-to-draw.js';
 import { AtOnceFeatures } from './table-at-once.js';
 import {
@@ -116,9 +116,12 @@ import type {
 } from './table-draw-types.js';
 import {
   type DrawnRowGroup,
+  drawnPicturesOf,
+  followTable,
   type GroupCache,
   type LayerCache,
   newGroupCache,
+  newLayerCache,
   type TableChunk,
 } from './table-group-cache.js';
 import {
@@ -150,11 +153,6 @@ export type { TableLayerSurface } from './row-chunk-cuts.js';
  * The same as the budget of the chunks of a dataset.
  */
 const TABLE_BUILD_BUDGET_MS = 12;
-
-/** The whole world: the range drawn when the view is not known */
-function world(): BBox {
-  return [-540, -90, 540, 90];
-}
 
 /**
  * What the drawing of the rows is made with
@@ -252,6 +250,10 @@ export class TableLayerRenderer {
   private atOnceRevision = 0;
   /** The rows as the chunks are packed from them */
   private readonly packedRows: RowsToDraw<RowGroup>;
+  /** What the pictures of the points come from (null: every point is drawn in its shape) */
+  private pointPictures: LayerPointPictures | null = null;
+  /** Whether the camera is still in the frame */
+  private settled = true;
   /**
    * The layers whose parts of the delta are to be packed or released: a part came or left, or the
    * rows are to be packed again (a new classification, new styles, a row written that did not fit)
@@ -346,6 +348,8 @@ export class TableLayerRenderer {
     return new RowChunks<RowGroup, GroupCache>(
       {
         rows: this.packedRows,
+        rowsOf: (groupCache) => groupCache.layer.rows,
+        picturesOf: (groupCache) => groupCache.layer.pictures.drawn,
         cutOf: (groupCache) => groupCache.layer,
         rangesOf: () => null,
         kindOf: (...asked) => this.classify(...asked),
@@ -421,8 +425,11 @@ export class TableLayerRenderer {
   /**
    * Starts a frame: the budget of the builds, the work of the tables in it, and what this client
    * hides and selects read again
+   *
+   * @param settled Whether the camera is still, told to what holds the pictures of the points
    */
-  beginFrame(): void {
+  beginFrame(settled = true): void {
+    this.settled = settled;
     if (!this.prepared) this.prepareUploads();
     this.frameCount++;
     this.prepared = false;
@@ -610,6 +617,15 @@ export class TableLayerRenderer {
     }
   }
 
+  /**
+   * Takes what the pictures of the points of the layers come from (null for none). What picks those
+   * of a layer is asked when the layer is drawn next
+   */
+  setPointPictures(pictures: LayerPointPictures | null): void {
+    this.pointPictures = pictures;
+    this.reclassify();
+  }
+
   /** Releases every GPU resource and what is kept of the layers */
   dispose(): void {
     for (const caches of this.pendingCaches.values()) {
@@ -653,6 +669,7 @@ export class TableLayerRenderer {
           highlighted: this.lit.holds(groupCache.bytes),
           selected: this.state.selectedBySet(groupCache),
           drawnAtOnce: (row) => this.drawnAtOnceIn(groupCache, row),
+          pictures: drawnPicturesOf(cache, groupCache.group),
           waiting: this.motion.waitingIn(groupCache),
         });
       }
@@ -732,6 +749,7 @@ export class TableLayerRenderer {
     cache.extras.clear();
     if (cache.rowsStyles) this.rows?.retirePalette(cache.rowsStyles.palette);
     cache.rowsStyles = null;
+    cache.pictures.release();
   }
 
   // === Drawing ===
@@ -805,11 +823,17 @@ export class TableLayerRenderer {
     this.frame = frame;
     this.companions.begin(deps.companions, this.options.store, this.frameCount);
     try {
+      // Every group is advanced before the first is drawn: the pictures of all the chunks about to
+      // be drawn are asked for at once
+      for (let g = 0; g < table.groupCount; g++) {
+        const groupCache = cache.groups.get(table.groupAt(g).handle);
+        if (groupCache) this.chunks.advance(groupCache);
+      }
+      if (cache.pictures.on) this.resolvePictures(cache, layer);
       for (let g = 0; g < table.groupCount; g++) {
         const group = table.groupAt(g);
         const groupCache = cache.groups.get(group.handle);
         this.groupIndex = g;
-        if (groupCache) this.chunks.advance(groupCache);
         const chunks = groupCache ? this.chunks.drawnChunks(groupCache) : [];
         walkGroup(cache, group, groupCache, chunks, inserts.get(g) ?? [], stops, walk);
       }
@@ -824,6 +848,14 @@ export class TableLayerRenderer {
     return true;
   }
 
+  /** Asks where the pictures of the chunks a layer is about to be drawn from are */
+  private resolvePictures(cache: LayerCache, layer: Layer): void {
+    const chunks = [...cache.groups.values(), ...cache.extras.values()].flatMap((groupCache) =>
+      this.chunks.chunksToDraw(groupCache),
+    );
+    cache.pictures.resolve(chunks, this.options, this.settled, layerDrawFactors(layer).scale);
+  }
+
   /** The cache of a layer, its groups following the groups of its table */
   private layerCache(
     layerId: string,
@@ -834,22 +866,7 @@ export class TableLayerRenderer {
   ): LayerCache {
     let cache = this.layers.get(layerId);
     if (!cache) {
-      cache = {
-        layerId,
-        groups: new Map(),
-        extras: new Map(),
-        slots: null,
-        base: undefined,
-        companionsGeneration: -1,
-        generation: 0,
-        rowsStyles: null,
-        layer: null,
-        deps: null,
-        view: { bounds: world(), range: undefined },
-        drawing,
-        surfaceKind: this.surface.kind,
-        drawnFrame: -1,
-      };
+      cache = newLayerCache(layerId, this.reader, drawing, this.surface.kind);
       this.layers.set(layerId, cache);
       this.deltaStale.add(layerId);
     }
@@ -869,8 +886,11 @@ export class TableLayerRenderer {
       rebased ||
       cache.companionsGeneration !== companions
     ) {
+      // What picks the pictures follows from the base style and from what the extensions registered
+      // (`reclassify`)
+      if (rebased || !cache.slots) cache.pictures.ask(this.pointPictures, layer);
       const decide = styleDecisionOf(layer);
-      cache.slots = new RowStyleSlots(resolver, this.packedRows, layer.styleRule, decide);
+      cache.slots = new RowStyleSlots(resolver, cache.rows, layer.styleRule, decide);
       cache.base = layer.baseStyle;
       cache.companionsGeneration = companions;
       cache.generation++;
@@ -898,26 +918,13 @@ export class TableLayerRenderer {
         cache.slots,
         new RowsPalette(),
         this.options.pixelRatio,
-        this.packedRows,
+        cache.rows,
       );
     } else {
       rowsStyles.slots = cache.slots;
       rowsStyles.setPixelRatio(this.options.pixelRatio);
     }
-    // The groups that left the layer are released, the groups that came in are kept
-    for (const [handle, groupCache] of cache.groups) {
-      if (table?.group(handle) !== groupCache.group) {
-        this.disposeGroup(groupCache);
-        cache.groups.delete(handle);
-      }
-    }
-    if (table) {
-      for (let g = 0; g < table.groupCount; g++) {
-        const group = table.groupAt(g);
-        if (cache.groups.has(group.handle)) continue;
-        cache.groups.set(group.handle, newGroupCache(group, cache));
-      }
-    }
+    followTable(cache, table, (groupCache) => this.disposeGroup(groupCache));
     return cache;
   }
 
@@ -931,7 +938,7 @@ export class TableLayerRenderer {
     surface: RowsSurface | null = null,
     draped = false,
   ): RowsPackContext {
-    return this.chunks.packContext(cache.rowsStyles as RowsStyles, surface, draped);
+    return this.chunks.packContext(cache.rows, cache.rowsStyles as RowsStyles, surface, draped);
   }
 
   /** The surface the rows are packed for with a step of the fills */
@@ -953,12 +960,12 @@ export class TableLayerRenderer {
   ): TableRunKind | null {
     const deps = cache.deps as TableDrawDeps;
     return classifyRow(group, row, {
-      rows: this.packedRows,
+      rows: cache.rows,
       slots: cache.slots as RowStyleSlots,
       customTypes: deps.customRenderers,
       companions: deps.companions,
       document: this.options.store,
-      sampleOfRow: (g, r) => sampleOfDrawnRow(this.reader, g, r),
+      sampleOfRow: (g, r) => sampleOfDrawnRow(this.reader, g, r, cache.layerId),
       layer: cache.layer ?? undefined,
       oneDraw,
       onSurface,
@@ -1310,8 +1317,12 @@ export class TableLayerRenderer {
     ) {
       return true;
     }
-    // The style only: a style of the same layout of instances
-    if (!shaped) {
+    // The style only: a style of the same layout of instances (the picture of a point is in its
+    // instance, and the largest size of it with the chunk)
+    const pictured =
+      kind === ROWS_LAYOUT.point &&
+      (gpu.data.pictures != null || cache.rows.pictureNumberOf(group, row) > 0);
+    if (!shaped && !pictured) {
       const style = resolveRowStyle(group, row, context);
       if (style === held) return true;
       if (style >= 0 && held >= 0 && rowsStyles.layoutOf(style) === rowsStyles.layoutOf(held)) {
@@ -1320,7 +1331,7 @@ export class TableLayerRenderer {
           gpu,
           local,
           style,
-          styleCreatedZoom(this.packedRows, group, row, rowsStyles, style),
+          styleCreatedZoom(cache.rows, group, row, rowsStyles, style),
         );
         return true;
       }

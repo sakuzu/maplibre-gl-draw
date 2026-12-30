@@ -373,6 +373,51 @@ draw.extensions.featureTypes.override({
 });
 ```
 
+`feature.layerId` は、地物のあるレイヤーです。答えがレイヤーの見た目
+(`baseStyle`) からも決まる定義のためにあります。その `baseStyle` が変わると
+問い直します。
+
+## レイヤーの点を絵で描く
+
+描画器は地物を 1 つずつ描くので、点が何千もあると遅くなります。
+`draw.extensions.layerPictures` は、レイヤーの `Point` の地物を、絵文字や
+地図記号などの絵で、レイヤーの順のまま、まとめて描きます。絵の高さは、縁を
+除いた点の直径と同じです。
+
+`pickerOf` は、レイヤーの絵を選ぶ物を返します。絵の無いレイヤーなら `null` を
+返します。点の絵は、点が自分で持つスタイルと、1 つの属性の値から決まります。
+その属性の名前が `property` です。この属性を書くと絵を選び直し、ほかの属性を
+書いても選び直しません。`getPicture` は、点の形で描く点なら `null` を返します。
+`source` は、[データセット](large-data.ja.md#点を絵で描く) と同じく、絵を 1 つの
+texture に持ちます。データセットと同じ物を使えます。
+
+<!-- docs-check:
+declare const draw: import('@sakuzu/maplibre-gl-draw').Draw;
+declare const source: import('@sakuzu/maplibre-gl-draw').PointPictureSource;
+-->
+
+```ts
+const remove = draw.extensions.layerPictures.set({
+  pickerOf: (layer) =>
+    layer.name === 'Shops'
+      ? {
+          property: 'kind',
+          getPicture: (_style, value) => (value === 'cafe' ? 'cup' : null),
+        }
+      : null,
+  source,
+});
+```
+
+絵のある点の当たり判定、枠、ラベルは、点と同じです。`Point` を差し替える定義の
+`appliesTo` が受け持つ地物では、その定義で決まります。横に長い絵の広がりは、
+定義の `getBounds` で渡してください。定義の描画器は、`getPicture` が `null` を
+返した点だけを描き、絵のある点では呼ばれません。
+
+同時に置けるのは 1 つです。初めの物を外すまで、2 つ目の `set` は
+`alreadyExists` で失敗します。プラグインの窓口から置いた物は、プラグインを
+外すと一緒に外れます。
+
 ## 地形
 
 地形があるとき、共有の描画器は描くものを自分で地面に載せます。自分の

@@ -752,13 +752,20 @@ const NO_STYLE: FeatureStyle = Object.freeze({});
  * The sample of the feature of a row (what an extension is asked about it with), read from its
  * columns without the feature
  *
+ * @param layerId The layer the row is drawn in
  * @internal
  */
-export function sampleOfDrawnRow(rows: DrawnRows, group: RowGroup, row: number): FeatureSample {
+export function sampleOfDrawnRow(
+  rows: DrawnRows,
+  group: RowGroup,
+  row: number,
+  layerId: string,
+): FeatureSample {
   return {
     type: rows.typeOf(group, row),
     style: rows.styleOf(rows.styleNumberOf(group, row)) ?? NO_STYLE,
     getProperty: (key) => rows.attributeOf(group, row, key),
+    layerId,
   };
 }
 

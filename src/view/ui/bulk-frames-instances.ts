@@ -13,8 +13,9 @@
  * @internal
  */
 
-import type { DrawnRows, RowGroup } from '../../store/built-in/drawn-rows.js';
+import { type DrawnRows, type RowGroup, rowValue } from '../../store/built-in/drawn-rows.js';
 import type { Feature } from '../../store/types.js';
+import type { DrawnRowPictures } from '../layer/table-group-cache.js';
 import { drawnRowBox } from '../layer/table-partition.js';
 import { movedFrameBoxes, type WaitedRows } from './bulk-frames-motion.js';
 import type { SelectionExtensionRegistry } from './selection-ui/extension-registry.js';
@@ -68,13 +69,18 @@ export interface BulkFrameRows {
   /**
    * The half width and the half height, in CSS px, of the marker the built-in types draw for a row
    * of one position of a type, a style and a position in a layer, whose base style it takes (the
-   * extent the frame of a point spans before the margin)
+   * extent the frame of a point spans before the margin). For a row drawn with a picture, the
+   * extent the definition that takes its type gives, which knows the picture
+   *
+   * @param picturedBy The attribute the picture of the row is picked from (undefined for a row
+   *   without a picture)
    */
   pointExtent(
     type: string,
     style: Feature['style'] | undefined,
     at: [number, number],
     layerId: string,
+    picturedBy?: Readonly<Record<string, unknown>>,
   ): PointHalf;
 }
 
@@ -88,6 +94,7 @@ export interface FramedGroup {
   readonly group: RowGroup;
   readonly layerId: string;
   drawnAtOnce(row: number): boolean;
+  readonly pictures?: DrawnRowPictures;
 }
 
 /** The half width and the half height of the marker of a point, in CSS px */
@@ -125,7 +132,7 @@ export function framedByFeature(
 
 /** What the instances of a group read of its rows while they are made */
 interface Framing {
-  /** The extents of the markers by type and style, made once per group (drawn in one layer) */
+  /** The extents of the markers by type, style and picture, made once per group (drawn in one layer) */
   readonly extents: Map<string, PointHalf>;
   longest: number;
   readsStyles: boolean;
@@ -168,10 +175,22 @@ function frameBoxOf(
   return type;
 }
 
+/** The attribute the picture of a row is picked from, as the document holds it */
+function picturedByOf(
+  group: RowGroup,
+  row: number,
+  pictures: DrawnRowPictures | undefined,
+): Readonly<Record<string, unknown>> {
+  const property = pictures?.property;
+  if (property === undefined) return {};
+  const value = rowValue(group, row, property);
+  return value === undefined ? {} : { [property]: value };
+}
+
 /** Writes the instance of a row at `at` of `values`, its box taken from an origin with a kind */
 function writeInstance(
   rows: BulkFrameRows,
-  { group, layerId }: FramedGroup,
+  { group, layerId, pictures }: FramedGroup,
   row: number,
   type: string,
   box: Float64Array,
@@ -193,12 +212,16 @@ function writeInstance(
   if (box[0] === box[2] && box[1] === box[3]) {
     framing.readsStyles = true;
     const style = reader.styleNumberOf(group, row);
-    const key = `${type}\u0000${style}`;
+    const picture = pictures?.numberOf(row) ?? 0;
+    const key = `${type}\u0000${style}\u0000${picture}`;
+    if (pictures?.property !== undefined) framing.readsValues = true;
     let extent = framing.extents.get(key);
     if (!extent) {
       // The layer of the group, and not the one the row is in now: a row moved to another layer
       // stays in its group until that is built again
-      extent = rows.pointExtent(type, reader.styleOf(style), [box[0], box[1]], layerId);
+      const at: [number, number] = [box[0], box[1]];
+      const picturedBy = picture > 0 ? picturedByOf(group, row, pictures) : undefined;
+      extent = rows.pointExtent(type, reader.styleOf(style), at, layerId, picturedBy);
       framing.extents.set(key, extent);
     }
     values[at + 5] = extent[0];

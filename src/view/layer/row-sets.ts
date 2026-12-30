@@ -15,6 +15,15 @@ import type { KindBatch } from './table-kinds.js';
 import type { OrderedChunkRange } from './table-partition.js';
 
 /**
+ * The whole world: the view before the first pass
+ *
+ * @internal
+ */
+export function world(): BBox {
+  return [-540, -90, 540, 90];
+}
+
+/**
  * The last frame that drew something, and the one that did before it
  *
  * @internal

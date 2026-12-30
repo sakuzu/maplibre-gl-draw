@@ -358,7 +358,9 @@ export class DatasetRowsDrawing {
     this.pictures.resolve(
       this.sets.flatMap((set) => chunks.chunksInView(set)),
       {
-        frame,
+        gl: frame.gl,
+        ledger: frame.ledger,
+        settled: frame.settled,
         pixelRatio: resolvePixelRatio(this.host.pixelRatio),
         scale,
         nameOf: (number) => rows.pictureNameOf(number),

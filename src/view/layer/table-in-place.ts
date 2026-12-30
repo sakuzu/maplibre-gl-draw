@@ -83,13 +83,19 @@ export function styleCreatedZoom(
   return kind === ROWS_LAYOUT.point ? undefined : rowCreatedZoom(rows, group, row);
 }
 
-/** Whether an attribute the style rule of the layer reads is among the keys written */
+/**
+ * Whether an attribute the look of a row follows from is among the keys written: the one the style
+ * rule of the layer reads, or the one the picture of a point is picked from
+ */
 export function ruleKeyWritten(
-  cache: Pick<LayerCache, 'layer'>,
+  cache: Pick<LayerCache, 'layer' | 'pictures'>,
   keys: ReadonlySet<string> | null,
 ): boolean {
+  if (!keys) return false;
+  const { property } = cache.pictures;
+  if (property !== undefined && keys.has(property)) return true;
   const rule = cache.layer?.styleRule;
-  if (!keys || !rule || rule.kind === 'single') return false;
+  if (!rule || rule.kind === 'single') return false;
   return keys.has(rule.property);
 }
 

@@ -22,6 +22,7 @@ import type {
 import type { PixelRatioInput } from '../shared/utils/pixel-ratio.js';
 import type { PreparedTable, Table } from '../table/types.js';
 import type { GpuLedger } from '../view/gpu-ledger.js';
+import type { PointPictureSource } from '../view/layer/picture-places.js';
 import type { TableLayerSurface } from '../view/layer/row-chunk-cuts.js';
 import type { RetainedDrawFactors } from '../view/renderers/draw-factors.js';
 import type { PointStyle } from '../view/renderers/point/point-shape.js';
@@ -211,37 +212,13 @@ export interface DatasetPointPictures {
   readonly source: PointPictureSource;
 }
 
-/** Holds pictures in one texture, and tells where they are in it */
-export interface PointPictureSource {
-  /** Gives the places of the pictures about to be drawn (null while there is no texture) */
-  resolve(request: PointPictureRequest): PointPictureResult | null;
-}
-
-/** The pictures about to be drawn */
-export interface PointPictureRequest {
-  readonly gl: WebGL2RenderingContext;
-  readonly pixelRatio: number;
-  /** Whether the camera is still */
-  readonly settled: boolean;
-  /** The names of the pictures, each once */
-  readonly pictures: readonly string[];
-  /** The largest height each is drawn at (CSS px), before the perspective of a tilted map */
-  readonly heights: Float32Array;
-}
-
-/** Where pictures are in a texture */
-export interface PointPictureResult {
-  /** RGBA, the colors multiplied by the alpha */
-  readonly texture: WebGLTexture;
-  /**
-   * Five values a picture: u0, v0, u1, v1 (v0 is its upper edge), then its width by its height (0
-   * for a picture that cannot be drawn yet)
-   */
-  readonly places: Float32Array;
-}
-
 // The payload of draw.dataset.click is defined in shared/ with the other event payloads
 export type { DatasetClickEventPayload } from '../shared/types/events.js';
+export type {
+  PointPictureRequest,
+  PointPictureResult,
+  PointPictureSource,
+} from '../view/layer/picture-places.js';
 
 /**
  * The payload of the `click` event of a {@link Dataset}.

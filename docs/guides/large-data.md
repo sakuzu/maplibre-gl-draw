@@ -758,6 +758,9 @@ texture unit, put back any state of WebGL you change. Until the program
 that draws the rows in one draw is ready, and where it cannot be made,
 the points are drawn in their shape.
 
+The points of the layers are drawn with pictures of the same kind of
+source by [`extensions.layerPictures`](custom-types.md#drawing-the-points-of-the-layers-with-pictures).
+
 ## Taking a picture
 
 On screen, a large dataset fills in over several drawings. A map that is

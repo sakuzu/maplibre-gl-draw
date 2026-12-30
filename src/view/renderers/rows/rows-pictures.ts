@@ -59,6 +59,27 @@ export interface RowsChunkPictures {
 }
 
 /**
+ * The pictures of a chunk with those of rows written into it in place: the ones the rows had
+ * before stay, as another row may still have them
+ *
+ * @internal
+ */
+export function withPictures(
+  held: RowsChunkPictures | null | undefined,
+  written: RowsChunkPictures | null | undefined,
+): RowsChunkPictures | null {
+  if (!written) return held ?? null;
+  if (!held) return written;
+  const radii = new Map<number, number>();
+  for (const { numbers, radii: each } of [held, written]) {
+    numbers.forEach((number, i) => {
+      radii.set(number, Math.max(radii.get(number) ?? 0, each[i]));
+    });
+  }
+  return { numbers: Int32Array.from(radii.keys()), radii: Float32Array.from(radii.values()) };
+}
+
+/**
  * What the pictures of a chunk are drawn from: the table of their places, and the atlas
  *
  * @internal

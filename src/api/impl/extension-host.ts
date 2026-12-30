@@ -52,6 +52,7 @@ import type { Context } from './engine-context.js';
 import type { ExtensionRegistries, Installer } from './extensions.js';
 import {
   createExtensionsCollections,
+  createLayerPicturesSlot,
   createRegistry,
   createTransformProviderStack,
   OVERRIDABLE_TYPES,
@@ -256,6 +257,7 @@ export function createExtensionHost(deps: ExtensionHostDeps): ExtensionHost {
       }),
     ),
     transformProviders: createTransformProviderStack(),
+    layerPictures: createLayerPicturesSlot((pictures) => customLayer.setPointPictures(pictures)),
   };
   const collections = createExtensionsCollections(registries);
 
@@ -519,6 +521,7 @@ export function createExtensionHost(deps: ExtensionHostDeps): ExtensionHost {
       registries.handleProviders.clear();
       registries.snapProviders.clear();
       registries.overlays.clear();
+      registries.layerPictures.clear();
       registries.featureTypes.clear();
       registries.modes.clear();
       registries.transformProviders.clear();

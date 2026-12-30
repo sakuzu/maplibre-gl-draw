@@ -387,13 +387,15 @@ export class FrameKeys {
       readonly revision: string;
       readonly classification?: string;
     },
-    entry: Pick<DrawnRowGroup, 'group' | 'generation'>,
+    entry: Pick<DrawnRowGroup, 'group' | 'generation' | 'pictures'>,
   ): FrameKey {
+    // The frame of a point follows the shape of its picture, and nothing else of it does
+    const generation = `${entry.generation}|${entry.pictures?.arrived ?? 0}`;
     const placed = placedOf(rows.reader);
     if (!placed || rows.classification === undefined) {
       const { styleWrites, valueWrites } = rows.reader;
       return {
-        key: `${rows.revision}|${entry.generation}`,
+        key: `${rows.revision}|${generation}`,
         styles: styleWrites,
         values: valueWrites,
       };
@@ -401,7 +403,7 @@ export class FrameKeys {
     this.follow(placed);
     const counts = this.writes.get(entry.group.handle);
     return {
-      key: `${rows.classification}|${entry.generation}|${this.epoch}|${counts?.[0] ?? 0}`,
+      key: `${rows.classification}|${generation}|${this.epoch}|${counts?.[0] ?? 0}`,
       styles: counts?.[1] ?? 0,
       values: counts?.[2] ?? 0,
     };

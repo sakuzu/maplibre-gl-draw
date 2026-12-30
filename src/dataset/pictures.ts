@@ -4,39 +4,19 @@
 /**
  * The pictures the points of a dataset are drawn with (`DatasetPictures`)
  *
- * The side that makes the pictures holds them in one texture, the atlas, and is asked for two
- * things: the name of the picture of a row, once when the row is packed (`rows.ts` keeps the
- * answers as numbers), and where the pictures in view are in the atlas, on every draw. The places go
- * into the table the shader reads (`RowsPictures`), so a picture that arrives or moves builds no
- * chunk again. Asking on every draw also tells the other side which pictures are on screen, so that
- * it does not drop them.
+ * The side that makes the pictures is asked for two things: the name of the picture of a row, once
+ * when the row is packed (`rows.ts` keeps the answers as numbers), and where the pictures in view
+ * are in its atlas, on every draw (`view/layer/picture-places.ts`).
  *
  * What throws on the other side does not stop the drawing: the points are drawn as they are without
  * a picture, and the error is told once.
  */
 
 import type { Feature } from '../shared/types/model.js';
-import {
-  type DrawnPictures,
-  PLACE_VALUES,
-  RowsPictures,
-} from '../view/renderers/rows/rows-pictures.js';
-import { ROWS_PART, type RowsChunk } from '../view/renderers/rows/rows-renderer.js';
-import type { DatasetFrame, DatasetPointPictures, PointPictureResult } from './types.js';
-
-/**
- * What the places of the pictures are asked for with
- *
- * @internal
- */
-export interface PicturesAsked {
-  readonly frame: DatasetFrame;
-  readonly pixelRatio: number;
-  /** The factor of the sizes of the draw */
-  readonly scale: number;
-  /** The name of a picture by its number */
-  nameOf(number: number): string;
-}
+import { PicturePlaces, type PicturesAsked } from '../view/layer/picture-places.js';
+import type { DrawnPictures } from '../view/renderers/rows/rows-pictures.js';
+import type { RowsChunk } from '../view/renderers/rows/rows-renderer.js';
+import type { DatasetPointPictures } from './types.js';
 
 /**
  * The pictures of the points of one dataset
@@ -45,11 +25,9 @@ export interface PicturesAsked {
  */
 export class DatasetPictures {
   private given: DatasetPointPictures | null = null;
-  private table: RowsPictures | null = null;
+  private readonly places = new PicturePlaces((error) => this.tell('source', error));
   /** The methods of what was given that threw, told once each */
   private readonly told = new Set<keyof DatasetPointPictures>();
-  /** The height of each picture in view (CSS px), by its number */
-  private readonly heights = new Map<number, number>();
 
   constructor(private readonly datasetId: string) {}
 
@@ -60,7 +38,7 @@ export class DatasetPictures {
 
   /** What the chunks are drawn with now (null: every point without a picture) */
   get drawn(): DrawnPictures | null {
-    return this.table?.drawn ?? null;
+    return this.places.drawn;
   }
 
   /**
@@ -85,57 +63,12 @@ export class DatasetPictures {
 
   /** Asks where the pictures of the chunks about to be drawn are, and writes it into the table */
   resolve(chunks: Iterable<RowsChunk>, asked: PicturesAsked): void {
-    const { given, heights } = this;
-    if (!given) return;
-    heights.clear();
-    for (const { data } of chunks) {
-      const { pictures } = data;
-      if (!pictures) continue;
-      const { numbers, radii } = pictures;
-      for (let i = 0; i < numbers.length; i++) {
-        const height = radii[i] * 2 * asked.scale;
-        if (height > (heights.get(numbers[i]) ?? -1)) heights.set(numbers[i], height);
-      }
-    }
-    if (heights.size === 0) return;
-    const numbers = [...heights.keys()];
-    const places = this.ask(given, numbers, asked);
-    if (!places) {
-      this.table?.clear();
-      return;
-    }
-    const { gl, ledger } = asked.frame;
-    this.table ??= new RowsPictures(gl, ledger, ROWS_PART);
-    this.table.write(places.texture, numbers, places.places);
+    if (this.given) this.places.resolve(this.given.source, chunks, asked);
   }
 
   /** Releases the table (it is made again by the next draw with a picture) */
   release(): void {
-    this.table?.dispose();
-    this.table = null;
-  }
-
-  private ask(
-    { source }: DatasetPointPictures,
-    numbers: readonly number[],
-    { frame, pixelRatio, nameOf }: PicturesAsked,
-  ): PointPictureResult | null {
-    try {
-      const result = source.resolve({
-        gl: frame.gl,
-        pixelRatio,
-        settled: frame.settled,
-        pictures: numbers.map(nameOf),
-        heights: Float32Array.from(this.heights.values()),
-      });
-      if (result && result.places.length < numbers.length * PLACE_VALUES) {
-        throw new Error(`places must hold ${PLACE_VALUES} values for each picture`);
-      }
-      return result;
-    } catch (error) {
-      this.tell('source', error);
-      return null;
-    }
+    this.places.release();
   }
 
   private tell(what: keyof DatasetPointPictures, error: unknown): void {

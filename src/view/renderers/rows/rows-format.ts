@@ -490,8 +490,11 @@ export interface RowsChunkLayout extends PackedExtent {
    * style of a row alone keeps it
    */
   centers?: Float32Array | null;
-  /** The pictures its points are drawn with (null, or left out, for a chunk without any) */
-  readonly pictures?: RowsChunkPictures | null;
+  /**
+   * The pictures its points are drawn with (null, or left out, for a chunk without any); a row
+   * written in place adds its own
+   */
+  pictures?: RowsChunkPictures | null;
 }
 
 /**

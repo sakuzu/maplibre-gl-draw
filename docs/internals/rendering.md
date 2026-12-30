@@ -2061,6 +2061,27 @@ only.
 - What `getPicture` or `resolve` throws is told once on the console, and the
   points are drawn in their shape
 
+`extensions.layerPictures` draws the points of the layers in the same way,
+and `view/layer/picture-places.ts` keeps the table of the places for both.
+What differs is in `view/layer/layer-pictures.ts`:
+
+- The picture is picked from the style the point holds and from the value of
+  one attribute, read from the row without a feature made. The attribute is
+  told in advance (`property`), so that a write of it packs the row again
+  (`ruleKeyWritten`), and a write of another does not. A sketch that shows
+  another value changes no picture, as it changes no color of a style rule
+- A layer is asked for its picker when its base style changes and when the
+  extensions change, with its styles (`TableLayerRenderer.layerCache`)
+- A point with a picture is in a chunk whatever definition takes its type
+  (`classifyRow`). The definition is asked for the hits, and for the extent of
+  the frame of a selection
+- Every group of a layer is advanced before the first is drawn, and the places
+  are asked for once for all the chunks about to be drawn
+  (`RowChunks.chunksToDraw`), with those of the other frames that the points of
+  a chunk of the drape are drawn from while it waits
+- A write that changes the style of a point with a picture packs the row, as
+  the largest height of a picture is kept with the chunk
+
 ## Globe and Mercator
 
 maplibre supports both the Mercator and the globe projection. A custom

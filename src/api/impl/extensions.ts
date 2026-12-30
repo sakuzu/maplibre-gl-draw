@@ -36,13 +36,14 @@ import type { OverlayRenderer } from '../extension/render.js';
 import type {
   ExtensionsCollections,
   FeatureTypesCollection,
+  LayerPointPictures,
   ModesCollection,
   OverlaysCollection,
   PluginsCollection,
   ProvidersCollection,
 } from '../extensions.js';
 import { invalidInput, notFound } from './shared.js';
-import { validateTransformProvider } from './validate-extension.js';
+import { validateLayerPictures, validateTransformProvider } from './validate-extension.js';
 
 /**
  * How one kind of extension is installed into the engine
@@ -201,6 +202,56 @@ export interface TransformProviderStack {
 }
 
 /**
+ * The one place for what decides the pictures of the points of the layers
+ *
+ * @internal
+ */
+export interface LayerPicturesSlot {
+  /**
+   * Fills it
+   *
+   * @returns The function that empties it again
+   * @throws `DrawError` with the code `alreadyExists` when it is filled
+   */
+  fill(pictures: LayerPointPictures): () => void;
+  /** Empties it (the instance is destroyed) */
+  clear(): void;
+}
+
+/**
+ * Creates the place for what decides the pictures of the points of the layers of one instance
+ *
+ * @param changed Told of what it holds whenever that changes
+ * @internal
+ */
+export function createLayerPicturesSlot(
+  changed: (pictures: LayerPointPictures | null) => void,
+): LayerPicturesSlot {
+  let held: LayerPointPictures | null = null;
+  const take = (pictures: LayerPointPictures | null): void => {
+    held = pictures;
+    changed(pictures);
+  };
+  return {
+    fill(pictures) {
+      if (held) {
+        throw new DrawError('alreadyExists', 'The pictures of the layers are already set');
+      }
+      take(pictures);
+      let removed = false;
+      return () => {
+        if (removed) return;
+        removed = true;
+        take(null);
+      };
+    },
+    clear() {
+      if (held) take(null);
+    },
+  };
+}
+
+/**
  * Creates the stack of the computations of moves, rotations and scalings of one instance
  *
  * @internal
@@ -251,6 +302,7 @@ export interface ExtensionRegistries {
   readonly companionProviders: Registry<CompanionProvider>;
   readonly fileProviders: Registry<FileProvider>;
   readonly transformProviders: TransformProviderStack;
+  readonly layerPictures: LayerPicturesSlot;
 }
 
 /**
@@ -379,6 +431,14 @@ export function createExtensionsCollections(
       record?.(remove);
       return remove;
     },
+    layerPictures: {
+      set(pictures) {
+        validateLayerPictures(pictures);
+        const remove = registries.layerPictures.fill(pictures);
+        record?.(remove);
+        return remove;
+      },
+    },
   };
 }
 
@@ -421,6 +481,7 @@ const asGiven = (feature: FeatureCandidate): FeatureCandidate => ({
   type: feature.type,
   style: feature.style,
   getProperty: (key) => feature.getProperty(key),
+  layerId: feature.layerId,
 });
 
 /**

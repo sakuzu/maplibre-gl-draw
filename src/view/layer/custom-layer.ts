@@ -101,6 +101,7 @@ import {
   placedRowsIn,
   StyleZoom,
 } from './frame-state.js';
+import type { LayerPointPictures } from './layer-pictures.js';
 import {
   type AggregateAsked,
   fewFrames,
@@ -225,6 +226,8 @@ export interface CustomLayerInterface extends BaseCustomLayerInterface {
    *   registration of the same type)
    */
   registerFeatureRenderer(type: string, renderer: FeatureTypeHandler['renderer']): () => void;
+  /** Takes what the pictures of the points of the layers come from (null for none) */
+  setPointPictures(pictures: LayerPointPictures | null): void;
   /** The list of slots (the first = the backmost). Just itself when there is no separator */
   getStackSlots(): StackSlot[];
   /**
@@ -374,6 +377,8 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
 
   // Map of the custom feature handlers
   const customRenderers = new Map<string, FeatureTypeHandler['renderer']>();
+  /** What the pictures of the points of the layers come from (null for none) */
+  let pointPictures: LayerPointPictures | null = null;
   if (customFeatureHandlers) {
     for (const handler of customFeatureHandlers) {
       customRenderers.set(handler.type, handler.renderer);
@@ -688,6 +693,7 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
           drawnByKind: tellDrawnByKind,
           highlights: rowsOfSets()?.lit,
         });
+        engine.tableRetained.setPointPictures(pointPictures);
         engine.rowExtents = new RowExtents(gl, renderScope.gpu);
         engine.gathers = new GatherSource(gl, renderScope.gpu);
         engine.readback =
@@ -855,7 +861,7 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
       engine.builtPixelRatio = dpr;
     }
     // The work of the tables and what this client hides and selects, before the frame is built
-    engine.tableRetained?.beginFrame();
+    engine.tableRetained?.beginFrame(settled);
     // The extents of the rows moved, when prerender did not bring them up to date
     if (!engine.extentsPrepared) runExtents(1);
     engine.extentsPrepared = false;
@@ -1149,6 +1155,12 @@ export function createCustomLayer(deps: CustomLayerDeps): CustomLayerInterface {
         if (engine.renderers && engine.gl && !isRegisteredRenderer(renderer)) renderer.onRemove();
         engine.mapInstance?.triggerRepaint();
       };
+    },
+
+    setPointPictures(pictures: LayerPointPictures | null): void {
+      pointPictures = pictures;
+      engine.tableRetained?.setPointPictures(pictures);
+      engine.mapInstance?.triggerRepaint();
     },
 
     getStackSlots(): StackSlot[] {
