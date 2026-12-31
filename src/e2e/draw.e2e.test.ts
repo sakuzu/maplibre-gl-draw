@@ -306,15 +306,12 @@ describe('drawing with the real pointer on a flat map', () => {
     const start = await page.evaluate(() => (window as unknown as E2EWindow).map.getZoom());
     const cdp = await page.context().newCDPSession(page);
     let time = Date.now() / 1000;
-    /** Two taps of a finger, their events stamped, so a slow page does not change the gap */
-    async function twoTaps(first: PagePoint, second: PagePoint, gapMs: number): Promise<number> {
+    /** Taps of a finger, their events stamped, so a slow page does not change the gaps */
+    async function tapsAt(taps: readonly (readonly [PagePoint, number])[]): Promise<number> {
       time += 2;
-      for (const [point, at0] of [
-        [first, 0],
-        [second, gapMs / 1000],
-      ] as const) {
+      for (const [point, ms] of taps) {
         const touchPoints = [{ x: point.x, y: point.y }];
-        const timestamp = time + at0;
+        const timestamp = time + ms / 1000;
         await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints, timestamp });
         await cdp.send('Input.dispatchTouchEvent', {
           type: 'touchEnd',
@@ -333,9 +330,28 @@ describe('drawing with the real pointer on a flat map', () => {
       }, start);
     }
 
+    const taps = (point: PagePoint, times: number[]) =>
+      tapsAt(times.map((ms) => [point, ms] as const));
+    const twoTaps = (first: PagePoint, second: PagePoint, gapMs: number) =>
+      tapsAt([
+        [first, 0],
+        [second, gapMs],
+      ]);
+
     // On the empty map
     expect(await twoTaps(at(0, 0), at(0, 0), 150)).toBeCloseTo(1, 6);
     expect(await twoTaps(at(0, 0), at(0, 0), 150)).toBeCloseTo(1, 6);
+
+    // The two taps after the first, which MapLibre alone pairs with it
+    expect(await taps(at(0, 0), [0, 400, 550])).toBeCloseTo(1, 6);
+    // The camera an application moves on the dblclick of two taps, with the zoom off, goes on
+    await page.evaluate(() => {
+      const { map } = window as unknown as E2EWindow;
+      map.doubleClickZoom.disable();
+      map.once('dblclick', () => map.easeTo({ zoom: map.getZoom() - 1, duration: 100 }));
+    });
+    expect(await twoTaps(at(0, 0), at(0, 0), 150)).toBeCloseTo(-1, 6);
+    await page.evaluate(() => (window as unknown as E2EWindow).map.doubleClickZoom.enable());
 
     // On a feature: a double tap, and two taps MapLibre alone pairs (in time, in distance)
     const ring = await Promise.all(

@@ -517,19 +517,19 @@ Each item has the same five parts.
   a feature does not zoom.
 - Upstream behavior (double tap) — `TapZoomHandler` reads the `touchend`
   itself, after the listeners of the map event, and no flag of the event
-  stops it. A handler that is off is skipped, checked per event.
-  It counts the taps itself (`ui/handler/tap_recognizer.ts`): 500 ms and
-  30 px apart at most, where the normalizer forms a dblclick from 300 ms and
-  20 px.
-- What we rely on (double tap) — `src/dispatcher/tap-zoom-guard.ts` lets
-  only a double tap zoom that the normalizer delivered as a dblclick and that
-  nothing consumed. It repeats the count and the limits of maplibre, and on
-  a second tap that must not zoom it turns `map.doubleClickZoom` off inside
-  the `touchend`, and on again in a microtask, which runs once maplibre has
-  handled the event. The compatibility `dblclick` a browser may emit for the
-  same taps is prevented by the normalizer, or it would zoom as one of the
-  mouse. `TapDragZoomHandler` belongs to `touchZoomRotate` and is
-  left alone: a second tap that moves still zooms by its movement / 128.
+  stops it. A handler that is off is skipped, checked per event. It pairs
+  taps up to 500 ms and 30 px apart, where the normalizer forms a dblclick
+  from 300 ms and 20 px.
+- What we rely on (double tap) — replacement. For every touch the normalizer
+  delivers, `src/dispatcher/double-tap-zoom.ts` turns `map.doubleClickZoom`
+  off inside the `touchend`, and on again in a microtask, which runs once
+  maplibre has handled the event. It zooms the map with `easeTo`, as
+  maplibre does, for a dblclick nothing consumed. The compatibility
+  `dblclick` a browser may emit for two taps is skipped in the same way; its
+  `preventDefault()` would make maplibre stop the camera. A tap on a DOM
+  marker is not delivered and stays with maplibre, and so do the two finger
+  tap and `TapDragZoomHandler`, which belongs to `touchZoomRotate`: a second
+  tap that moves zooms by its movement / 128.
 - Upstream behavior (keyboard) — maplibre's keyboard handler (arrow keys,
   `+`, `-`) listens for keydown on the map container, the canvas's parent.
 - What we rely on (keyboard) — the normalizer listens on the canvas and
@@ -563,11 +563,10 @@ Each item has the same five parts.
   moves the selection and pans. On touch screens pinch zoom stops working, a
   tap is delivered twice, or the host's click handlers never fire.
 - Check when upgrading — `npm run test:e2e` drives the real mouse and
-  keyboard, and the double taps. See that the limits of
-  `ui/handler/tap_recognizer.ts` are those of the guard. By hand on a touch
-  screen, see that one finger drags a feature,
-  two fingers pinch the map, a tap adds one vertex, and a double tap zooms
-  on the empty map but not on a feature.
+  keyboard, and the double taps. See that `ui/handler/tap_zoom.ts` still
+  zooms as `double-tap-zoom.ts` does. By hand on a touch screen, see that
+  one finger drags a feature, two fingers pinch the map, a tap adds one
+  vertex, and a double tap zooms on the empty map but not on a feature.
 - Conditions for removal — none.
 
 ## 18. `EXTENT` Is 8192

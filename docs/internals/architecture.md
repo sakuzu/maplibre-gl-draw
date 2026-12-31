@@ -490,9 +490,9 @@ long press, double tap) are closed inside the normalizer. Further rules:
 - Gestures of two or more fingers are left to maplibre. A second finger,
   `touchcancel`, losing window focus, or Escape during a drag all end the
   press with `dragcancel` and nothing else; that Escape is not delivered.
-- The normalizer never calls `preventDefault` on a touch event, so maplibre
-  keeps its pan and pinch; a mode that takes over a press disables
-  `dragPan`.
+- The normalizer calls `preventDefault` on no touch event but the `touchend`
+  of a double tap it zooms on, so maplibre keeps its pan and pinch; a mode
+  that takes over a press disables `dragPan`.
 - A mouse press whose button is found up on a `mousemove` is released at its
   last position, without a `click`.
 - The canvas is focused on a mouse press, because a mode that consumes
@@ -501,8 +501,8 @@ long press, double tap) are closed inside the normalizer. Further rules:
 - A mode consumes a `dblclick` by returning `true` and a key with
   `originalEvent.preventDefault()`; the normalizer then also keeps
   maplibre's double click zoom or its keyboard handler from acting on it. A
-  double tap zooms the map only when it was delivered as a `dblclick` and
-  nothing consumed it (`src/dispatcher/tap-zoom-guard.ts`).
+  double tap nothing consumed is zoomed by the normalizer, in place of
+  maplibre (`src/dispatcher/double-tap-zoom.ts`).
 
 How maplibre's own handlers are kept intact is described in
 [maplibre-coupling.md](./maplibre-coupling.md).

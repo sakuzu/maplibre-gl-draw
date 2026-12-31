@@ -31,7 +31,7 @@
 import type { Map as MapLibreMap, MapMouseEvent, MapTouchEvent } from 'maplibre-gl';
 import { nearestLongitude } from '../shared/math/longitude.js';
 import { deepFreeze } from '../shared/utils/deep-freeze.js';
-import { createTapZoomGuard } from './tap-zoom-guard.js';
+import { createDoubleTapZoom } from './double-tap-zoom.js';
 import type {
   DragNormalizedEvent,
   KeyNormalizedEvent,
@@ -252,8 +252,8 @@ export function createInputNormalizer(
   let lastTouchEnd = { input: Number.NEGATIVE_INFINITY, handled: Number.NEGATIVE_INFINITY };
   /** The last tap and when its finger was lifted (for forming a dblclick from two taps) */
   let lastTap: { point: Point; time: number } | null = null;
-  /** Keeps MapLibre from zooming on a double tap other than one nothing consumed */
-  const tapZoom = createTapZoomGuard(map);
+  /** Zooms the map on a double tap nothing consumed, in place of MapLibre */
+  const doubleTapZoom = createDoubleTapZoom(map);
 
   /** The tabIndex the canvas had before attach, given back by detach */
   let hostTabIndex: number | null = null;
@@ -562,8 +562,9 @@ export function createInputNormalizer(
     // Ignore double clicks outside the canvas
     if (e.originalEvent.target !== canvas) return;
     if (isTouchCompat(e.originalEvent)) {
-      // The touches decided already whether the two taps zoom the map (see TapZoomGuard)
-      e.preventDefault();
+      // The touches were delivered already, and zoomed the map if they were to. Not prevented,
+      // which would stop a movement of the camera a listener of the application starts on it
+      doubleTapZoom.skip();
       return;
     }
 
@@ -659,18 +660,13 @@ export function createInputNormalizer(
     // The point of a touchend is the lifted finger (changedTouches)
     const point = { x: e.point.x, y: e.point.y };
     const lngLat = { lng: e.lngLat.lng, lat: e.lngLat.lat };
-    const now = inputTime(e.originalEvent);
 
-    const isDoubleTap = deliverTouchRelease(current, point, lngLat, now, e.originalEvent);
-    tapZoom.released(
-      {
-        startPoint: current.startPoint,
-        startTime: current.startTime,
-        endPoint: point,
-        endTime: now,
-      },
-      isDoubleTap && !e.originalEvent.defaultPrevented,
-    );
+    const isDoubleTap = deliverTouchRelease(current, point, lngLat, e.originalEvent);
+    if (isDoubleTap && !e.originalEvent.defaultPrevented) {
+      doubleTapZoom.zoomIn(point, e.originalEvent);
+    } else {
+      doubleTapZoom.skip();
+    }
   }
 
   /**
@@ -682,7 +678,6 @@ export function createInputNormalizer(
     current: Press,
     point: Point,
     lngLat: LngLat,
-    now: number,
     originalEvent: PointerOriginalEvent,
   ): boolean {
     if (!releasePress(current, point, lngLat, originalEvent)) {
@@ -694,6 +689,7 @@ export function createInputNormalizer(
 
     // Two taps close in time and place form a dblclick, after the second click (the
     // same order as the mouse)
+    const now = inputTime(originalEvent);
     if (
       lastTap &&
       now - lastTap.time <= DOUBLE_TAP_TIME &&
@@ -711,7 +707,6 @@ export function createInputNormalizer(
     activeTouches = e.originalEvent.touches.length;
     if (activeTouches === 0) recordTouchEnd(e.originalEvent);
     lastTap = null;
-    tapZoom.reset();
     if (press?.source === 'touch') cancelPress(press, e.originalEvent);
   }
 
@@ -809,7 +804,6 @@ export function createInputNormalizer(
     swallowNextClick = false;
     activeTouches = 0;
     lastTap = null;
-    tapZoom.reset();
 
     // Keyboard
     canvas.removeEventListener('keydown', handleKeyDown);

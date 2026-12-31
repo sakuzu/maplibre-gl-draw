@@ -53,6 +53,9 @@ function createCanvas(): FakeCanvas {
 
 class FakeMap {
   readonly canvas = createCanvas();
+  /** The zooms the normalizer asks for */
+  readonly easeTo = vi.fn();
+  /** Whether MapLibre, which reads an event after the normalizer, would zoom on a double tap */
   zoomsOnDoubleTap = true;
   readonly doubleClickZoom = {
     isEnabled: () => this.zoomsOnDoubleTap,
@@ -84,6 +87,9 @@ class FakeMap {
     let count = 0;
     for (const set of this.handlers.values()) count += set.size;
     return count;
+  }
+  getZoom(): number {
+    return 14;
   }
   /** Screen pixels map to degrees one to one, which keeps the expectations readable */
   unproject([x, y]: [number, number]): { lng: number; lat: number } {
@@ -315,34 +321,42 @@ describe('InputNormalizer', () => {
       expect(types().slice(-2)).toEqual(['click', 'dblclick']);
     });
 
-    describe('the zoom of MapLibre on a double tap', () => {
+    describe('the zoom on a double tap', () => {
       const finger = { x: 100, y: 100 };
 
-      /** Whether MapLibre, which reads the touchend after the normalizer, may zoom on two taps */
-      function mayZoom(gapMs: number): boolean {
-        for (let tap = 0; tap < 2; tap++) {
+      /** Taps the gaps apart, none of which MapLibre may zoom on, and counts the zooms */
+      async function zooms(...gaps: number[]): Promise<number> {
+        map.easeTo.mockClear();
+        vi.advanceTimersByTime(1000);
+        for (const gap of [0, ...gaps]) {
+          vi.advanceTimersByTime(gap);
           touch('touchstart', [finger]);
           touch('touchend', [], { changed: [finger] });
-          if (tap === 0) vi.advanceTimersByTime(gapMs);
+          expect(map.zoomsOnDoubleTap).toBe(false);
+          await Promise.resolve();
+          expect(map.zoomsOnDoubleTap).toBe(true);
         }
-        return map.zoomsOnDoubleTap;
+        return map.easeTo.mock.calls.length;
       }
 
-      it('is left to a double tap nothing consumed, and is on again after the touchend', async () => {
-        expect(mayZoom(150)).toBe(true);
+      it('follows the dblclick alone', async () => {
+        expect(await zooms(150)).toBe(1);
+        expect(map.easeTo.mock.calls[0][0]).toMatchObject({
+          zoom: 15,
+          around: { lng: 100, lat: 100 },
+        });
+        // MapLibre would pair the first two
+        expect(await zooms(400)).toBe(0);
+        expect(await zooms(400, 150)).toBe(1);
+        expect(await zooms(150, 150, 150)).toBe(2);
+      });
 
-        vi.advanceTimersByTime(1000);
+      it('does not come when something consumed the dblclick', async () => {
         normalizer.on((e) => {
           if (e.type === 'dblclick') e.originalEvent.preventDefault();
         });
-        expect(mayZoom(150)).toBe(false);
-        await Promise.resolve();
-        expect(map.zoomsOnDoubleTap).toBe(true);
-      });
-
-      it('does not come from two taps that are two clicks here', () => {
-        expect(mayZoom(400)).toBe(false);
-        expect(types()).not.toContain('dblclick');
+        expect(await zooms(150)).toBe(0);
+        expect(types()).toContain('dblclick');
       });
     });
 
@@ -471,26 +485,30 @@ describe('InputNormalizer', () => {
   });
 
   describe('compatibility mouse events after a tap', () => {
-    it('keeps the dblclick of two taps from zooming the map, and one of the mouse does not', () => {
-      const dblclick = () => {
-        const event = {
+    it('do not zoom the map with their dblclick, and leave it to the application', () => {
+      const preventDefault = vi.fn();
+      const dblclick = () =>
+        map.fire('dblclick', {
           type: 'dblclick',
           point: { x: 100, y: 100 },
           lngLat: { lng: 100, lat: 100 },
           originalEvent: { target: map.canvas, button: 0, ...modifiers, preventDefault() {} },
-          preventDefault: vi.fn(),
-        };
-        map.fire('dblclick', event);
-        return event.preventDefault;
-      };
+          preventDefault,
+        });
       touch('touchstart', [{ x: 100, y: 100 }]);
       touch('touchend', [], { changed: [{ x: 100, y: 100 }] });
-      expect(dblclick()).toHaveBeenCalled();
+      map.zoomsOnDoubleTap = true;
+      dblclick();
+      expect(map.zoomsOnDoubleTap).toBe(false);
       expect(types()).not.toContain('dblclick');
 
+      // One of the mouse is delivered, and zooms
+      map.zoomsOnDoubleTap = true;
       vi.advanceTimersByTime(2000);
-      expect(dblclick()).not.toHaveBeenCalled();
+      dblclick();
+      expect(map.zoomsOnDoubleTap).toBe(true);
       expect(types()).toContain('dblclick');
+      expect(preventDefault).not.toHaveBeenCalled();
     });
 
     it('are not delivered a second time', () => {
