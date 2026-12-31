@@ -9,19 +9,26 @@ the project follows semantic versioning.
 ## [3.3.0] - 2026-12-31
 
 The geometry is part of the library again, and the library no longer depends on
-`@sakuzu/geo-shapes`. Code written for 3.2 works as it is.
+`@sakuzu/geo-shapes`. Code written for 3.2 that does not import
+`@sakuzu/geo-shapes` itself works as it is.
 
 ### Changed in 3.3.0
 
 - The functions of `@sakuzu/maplibre-gl-draw/geometry` are in the library
-  again, which depends on `polygon-clipping` instead of `@sakuzu/geo-shapes`.
-  Their files, in `dist/geometry/`, stay under the Apache License 2.0. The
-  package `@sakuzu/geo-shapes` gets no new versions: a program that imports it
-  takes the same functions from `@sakuzu/maplibre-gl-draw/geometry`. The
-  `GeometryError` of `@sakuzu/geo-shapes` is another class than the one of the
-  library now. A page that names its modules in an import map, or a project
-  that lists the packages it allows, puts `polygon-clipping` in the place of
-  `@sakuzu/geo-shapes`.
+  again, with the same names and results. Their files, in `dist/geometry/`,
+  stay under the Apache License 2.0. The library depends on `polygon-clipping`
+  instead of `@sakuzu/geo-shapes`.
+- The package `@sakuzu/geo-shapes` gets no new versions. A program that imports
+  it takes the same functions, and `GeometryError`, from
+  `@sakuzu/maplibre-gl-draw/geometry`. The `GeometryError` of
+  `@sakuzu/geo-shapes` is another class now, so `instanceof` with it is false
+  for the errors of the library. The functions on arrays of coordinates of
+  `@sakuzu/geo-shapes/coordinates` have no public entry any more: use those of
+  `/geometry`, which take GeoJSON, where there is one.
+- A page that names its modules in an import map, or a project that lists the
+  packages it allows, no longer needs `@sakuzu/geo-shapes` and
+  `@sakuzu/geo-shapes/coordinates`. It keeps `polygon-clipping`, which the
+  library now imports itself.
 
 ## [3.2.0] - 2026-12-31
 

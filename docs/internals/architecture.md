@@ -1062,12 +1062,12 @@ declaration refers to is exported (a layer 1 declaration only by layer 1).
 
 ## Dependencies
 
-The runtime dependencies are `earcut` (triangulation), `rbush` (the
-spatial index of the Store), `polygon-clipping` (boolean operations in
-`geometry/`, and the only dependency of that sub-entry), `ulid` (ids; the
-random bytes are drawn in batches, `shared/utils/id.ts`) and
-`@types/geojson`. The `table` sub-entry (`table/index.ts`) has no runtime
-dependency.
+The runtime dependencies are `@sakuzu/kasane` (the rows of the Store),
+`earcut` (triangulation), `rbush` (the spatial index of the Store),
+`polygon-clipping` (boolean operations in `geometry/`, and the only
+dependency of that sub-entry), `ulid` (ids; the random bytes are drawn in
+batches, `shared/utils/id.ts`) and `@types/geojson`. The `table` sub-entry
+(`table/index.ts`) has no runtime dependency.
 
 - `@types/geojson` is a runtime dependency because the emitted declarations
   refer to the `geojson` types.

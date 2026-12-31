@@ -348,7 +348,8 @@ export default defineConfig({
     socialLinks: [{ icon: 'github', link: REPO }],
     editLink: { pattern: `${REPO}/edit/main/docs/:path`, text: 'Edit this page on GitHub' },
     footer: {
-      message: 'Released under AGPL-3.0-only. A commercial license is available from Kasika, Inc.',
+      message:
+        'Released under AGPL-3.0-only, the geometry functions under Apache-2.0. A commercial license is available from Kasika, Inc.',
       copyright: 'Copyright (C) 2026 SAKAIDA Atsushi',
     },
   },

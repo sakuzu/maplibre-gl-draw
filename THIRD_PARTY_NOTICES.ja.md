@@ -20,9 +20,9 @@ Apache License 2.0 です (それぞれのディレクトリーの `LICENSE` を
    連結
 4. earcut (ISC) — 三角形分割の移植
 
-npm の `dependencies` として取得する @types/geojson、earcut、
-polygon-clipping、rbush、ulid と、その推移的な依存 (robust-predicates、
-splaytree、quickselect) には、それぞれのパッケージに同梱されている
+npm の `dependencies` として取得する @sakuzu/kasane、@types/geojson、
+earcut、polygon-clipping、rbush、ulid と、その推移的な依存 (@sakuzu/tabane、
+robust-predicates、splaytree、quickselect) には、それぞれのパッケージに同梱されている
 ライセンス表示が適用されます。
 
 ---

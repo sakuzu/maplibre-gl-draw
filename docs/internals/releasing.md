@@ -152,9 +152,7 @@ published files to the tagged commit.
    ```
 
 5. Commit the version and the changelog together, tag the commit, and
-   push both. The tag starts the release workflow. When the commit
-   releases the geometry too, push `main` alone first, and the tag as
-   step 1 says.
+   push both. The tag starts the release workflow.
 
    ```sh
    git commit -am "Release vX.Y.Z"

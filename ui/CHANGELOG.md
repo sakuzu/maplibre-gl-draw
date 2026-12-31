@@ -7,9 +7,9 @@ follows semantic versioning.
 
 ## [Unreleased]
 
-### Added
+These changes will be released as 2.2.0.
 
-- `layersOpen: false` of `createDrawUI` starts with the left panel (the
+- Added: `layersOpen: false` of `createDrawUI` starts with the left panel (the
   layers and the legend) closed, behind its button at the top left of
   the map, for a map in a small frame. The button and Shift+L open it.
 
