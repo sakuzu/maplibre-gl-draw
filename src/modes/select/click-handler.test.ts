@@ -28,7 +28,7 @@ import {
 } from '../../view/feature-companion.js';
 import { createSelectionScope } from '../../view/ui/selection-scope.js';
 import type { EngineModeContext } from '../handler.js';
-import { handleSelectClick } from './click-handler.js';
+import { handleSelectClick, handleSelectDoubleClick } from './click-handler.js';
 
 function polygon(id: string, layerId: string): Feature {
   return {
@@ -251,6 +251,33 @@ describe('a click while a plugin is busy', () => {
 
     expect(finish).toHaveBeenCalledTimes(1);
     expect(store.getSelection().type).toBeNull();
+  });
+
+  it('keeps the map from zooming on a double click whose second click started it', () => {
+    store.setSelection('feature', ['f1']);
+    const setSelection = vi.spyOn(store, 'setSelection');
+    const handleFeatureDoubleClick = vi.fn();
+    context = {
+      ...context,
+      plugins: { ...context.plugins, handleFeatureDoubleClick },
+    } as unknown as EngineModeContext;
+    const doubleClick = (): ReturnType<typeof vi.fn> => {
+      const preventDefault = vi.fn();
+      const originalEvent = { target: {}, preventDefault } as unknown as MouseEvent;
+      handleSelectDoubleClick({ ...clickEvent(), type: 'dblclick', originalEvent }, context);
+      return preventDefault;
+    };
+
+    top = { kind: 'store', feature: store.getFeature('f1') as Feature };
+    expect(doubleClick()).toHaveBeenCalledTimes(1);
+    // The empty map is left to MapLibre
+    top = null;
+    expect(doubleClick()).not.toHaveBeenCalled();
+
+    // Nothing else happens while the plugin is busy
+    expect(setSelection).not.toHaveBeenCalled();
+    expect(handleFeatureDoubleClick).not.toHaveBeenCalled();
+    expect(finish).not.toHaveBeenCalled();
   });
 
   it('consumes a click inside the container', () => {

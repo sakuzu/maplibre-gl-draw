@@ -69,19 +69,21 @@ export function handleSelectClick(
  *
  * A double click on a feature is consumed (its default action is prevented, so MapLibre does
  * not zoom); a double click on the empty map is left to MapLibre.
+ *
+ * It is consumed while a plugin is interacting too, and does nothing else then: its second click
+ * may have started the interaction (a text field opened on the feature the first click selected).
  */
 export function handleSelectDoubleClick(
   event: MouseNormalizedEvent,
   context: EngineModeContext,
 ): void {
-  if (context.plugins?.isPluginInteracting()) return;
-
-  const { store } = context;
-
   // Store features are not grabbed when a dataset is in the foreground
   const top = context.hitTestTopmost(event.point);
   if (top?.kind !== 'store') return;
   event.originalEvent.preventDefault();
+  if (context.plugins?.isPluginInteracting()) return;
+
+  const { store } = context;
 
   const filtered = filteredCandidates(context, store.featureSetOf([top.feature.id]));
   if (filtered.count() > 0) {
