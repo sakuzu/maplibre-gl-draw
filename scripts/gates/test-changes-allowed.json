@@ -1925,6 +1925,21 @@
       "path": "src/view/layer/row-chunks.test.ts",
       "change": "one test added: the pictures of the chunks borrowed from the other side; the tests that were there do not change",
       "unit": "the pictures of the points of the layers (layer-point-icons)"
+    },
+    {
+      "path": "src/e2e/playground.e2e.test.ts",
+      "change": "the tests follow the new page: its drawing, its sizes, the line that says what to try first and its addresses; those of the buttons and of the card of actions go with them, and the edits they ran are tested in src/e2e/bulk-edits.e2e.test.ts",
+      "unit": "the playground made for a first visit (core-playground)"
+    },
+    {
+      "path": "ui/test/layer-panel.test.ts",
+      "change": "a test of the option layersOpen is added, and the test of no left region gives the option too",
+      "unit": "the playground made for a first visit (core-playground)"
+    },
+    {
+      "path": "ui/e2e/ui.e2e.test.ts",
+      "change": "a comment no longer names the playground; the tests do not change",
+      "unit": "the playground made for a first visit (core-playground)"
     }
   ]
 }

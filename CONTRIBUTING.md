@@ -297,7 +297,7 @@ repository's Pages (the `base` of the VitePress configuration), which
 - `src/` — the library
 - `examples/` — the examples, served by `npm run dev`; their pages and
   the gallery are in `docs/examples/`
-- `playground/` — one page to try every feature
+- `playground/` — the page a visitor tries the library on
 - `bench/` — pages that measure frame times, for contributors
 - `docs/` — getting started, the guides, the reference and the internals
   (`docs/README.md` is the index)

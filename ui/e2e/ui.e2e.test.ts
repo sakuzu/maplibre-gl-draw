@@ -1394,7 +1394,7 @@ describe('WebKit on a narrow map', () => {
     page.on('console', (message) => {
       if (message.text().includes('ResizeObserver')) errors.push(message.text());
     });
-    // As the playground: a credit long enough to wrap, actions in the card at the bottom left,
+    // A credit long enough to wrap, actions in the card at the bottom left,
     // then a feature selected, which opens the inspector as a sheet
     await page.evaluate(() => {
       const w = window as unknown as E2EWindow;

@@ -11,7 +11,7 @@ hero:
       link: /ja/getting-started
     - theme: alt
       text: Playground を試す
-      link: /playground/
+      link: /playground/?locale=ja
       target: _self
     - theme: alt
       text: 例
@@ -55,7 +55,7 @@ maplibre-gl を使います。まだ入っていなければ、npm 7 以降は�
 東京の中心の上の playground の描画、同じ描画を傾けて回した地図、
 地球儀、3D の地形、208,073 の編集できる地物の街です。
 
-![東京の中心の上の playground。円、線、輪郭が実線と破線と点線の面、頂点のハンドル付きで選ばれた穴あきの面、記号、画像、スタイルの規則で塗り分けた区画、別の規則で塗り分けた六角形、レイヤーとグループとデータセットを並べたレイヤーのパネル (その凡例のタブに規則が出ます)](images/overview.jpg)
+![東京の中心の上の playground。街の催しの計画で、催しの道の太い線、破線の回り道、駅の画像、円、2 つの面、4 つの形の点があり、選んだ市場の面に枠と頂点のハンドルが付いています。左にレイヤーのパネル、右に市場の色と線を変えるパネルがあります](images/overview.jpg)
 
 ![最初の絵の描画を、地図を傾けて回し、北が上でない向きで見たところ](images/tilted.jpg)
 

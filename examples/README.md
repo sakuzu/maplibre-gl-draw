@@ -109,7 +109,8 @@ the examples and the catalog list the same names.
 
 ## Other pages
 
-- [playground/](../playground/) has every feature in one editor, with
-  the standard UI (`npm run dev:playground`, on port 3300)
+- [playground/](../playground/) is the page a visitor tries the library
+  on: a small drawing under the standard UI (`npm run dev:playground`,
+  on port 3300)
 - [bench/](../bench/) has the performance measurements for contributors
   (`npm run dev:bench`)

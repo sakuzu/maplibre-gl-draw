@@ -29,6 +29,8 @@ export interface ShowcaseScene {
   /** The style of the basemap */
   basemap: string;
   camera: ShowcaseCamera;
+  /** The box the map is fitted to before the drawing loads, clear of the panels, from the camera */
+  bounds?: [west: number, south: number, east: number, north: number];
   /** The largest pitch of the map, when the camera is tilted beyond the default 60 degrees */
   maxPitch?: number;
   /**
@@ -38,7 +40,7 @@ export interface ShowcaseScene {
   mapOnly?: boolean;
   /** Loads the drawing and sets up the map. Called on the map's load */
   load(context: ShowcaseContext): Promise<void>;
-  /** Selects a feature and adds the legend, once the drawing is loaded */
+  /** Makes the picture of the scene, such as by selecting a feature, once the drawing is loaded */
   finish?(context: ShowcaseContext): Promise<void>;
 }
 

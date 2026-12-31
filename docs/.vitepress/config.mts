@@ -270,7 +270,7 @@ const nav = (lang: 'en' | 'ja'): DefaultTheme.NavItem[] => {
     { text: t('Guides', 'ガイド'), link: `${p}/getting-started`, activeMatch: '/(ja/)?(getting-started|guides/)' },
     { text: t('Examples', '例'), link: `${p}/examples/`, activeMatch: '/(ja/)?examples/' },
     { text: 'API', link: '/api/', activeMatch: '/api/' },
-    { text: 'Playground', link: '/playground/', target: '_self' },
+    { text: 'Playground', link: t('/playground/', '/playground/?locale=ja'), target: '_self' },
   ];
 };
 

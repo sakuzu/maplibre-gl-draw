@@ -19,71 +19,35 @@ body {
   inset: 0;
 }
 
-/*
- * The buttons that move, turn and scale the selection (transforms.ts): one above the other in the
- * middle, just above the bar of the drawing tools (48px high, 14px from the bottom), so that they
- * stay clear of it and of the panels at the left and at the right on a page 900px wide
- */
-.pg-transforms {
+/* The line that tells what to try first (hint.ts), between the buttons at the two top corners */
+.pg-hint {
   position: absolute;
-  bottom: 72px;
+  top: 14px;
   left: 50%;
   z-index: 2;
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  transform: translateX(-50%);
-}
-
-.pg-edits {
-  position: absolute;
-  bottom: 184px;
-  left: 50%;
-  z-index: 2;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  transform: translateX(-50%);
-}
-
-.pg-select {
-  position: absolute;
-  bottom: 256px;
-  left: 50%;
-  z-index: 2;
-  display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(calc(100% - 136px), 40rem);
+  margin: 0;
+  padding: 6px 6px 6px 14px;
+  border-radius: 8px;
+  background: #1f2937;
+  color: #ffffff;
   transform: translateX(-50%);
 }
 
-.pg-back {
-  position: absolute;
-  bottom: 320px;
-  left: 50%;
-  z-index: 2;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  transform: translateX(-50%);
-}
-
-.pg-select output {
-  padding: 2px 8px;
+.pg-hint button {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border: 0;
   border-radius: 6px;
-  background: rgb(255 255 255 / 0.85);
-  font-size: 12px;
-}
-
-.pg-back button,
-.pg-select button,
-.pg-edits button,
-.pg-transforms button {
-  padding: 4px 10px;
-  border: 1px solid #b8bec6;
-  border-radius: 6px;
-  background: #ffffff;
-  font: inherit;
+  background: transparent;
+  color: inherit;
+  font-size: 18px;
+  line-height: 1;
   cursor: pointer;
 }

@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * End-to-end test of the playground: the page opens on the overview scene with the standard UI
- * and its added tools, `?plain` opens it empty, the switches in the card of actions work by a
- * press and by their keys, the buttons that move, turn and scale the selection lie clear of the
- * bar of the drawing tools and of the panels, and nothing throws an error
+ * End-to-end test of the playground: the page opens for a visitor on its small drawing, with
+ * nothing selected, no shape under a part of the interface at the sizes of the frame of its page,
+ * of a wide window and of a phone, and the line that says what to try first, which goes away at the
+ * first thing done; it holds none of the controls of a test; `?showcase=overview` opens it as its
+ * picture is taken, and `?plain` empty; and nothing throws an error
  *
  * The playground is built with its own vite configuration (in memory, the library from its
  * sources and the standard UI from ui/dist/) and served to headless Chromium from that build.
@@ -61,6 +62,15 @@ afterAll(async () => {
   await browser?.close();
 });
 
+/** The sizes of the page: the frame of docs/examples/playground.md, also at its lowest, a wide
+ * window and a phone */
+const SIZES = [
+  { width: 688, height: 560 },
+  { width: 688, height: 420 },
+  { width: 1440, height: 860 },
+  { width: 390, height: 760 },
+];
+
 /**
  * Opens the playground at the given query (after the replaced basemap), in a page of the given
  * size, and waits for its map
@@ -95,100 +105,227 @@ async function open(
   return { page, context, errors };
 }
 
+/** Waits until the drawing of the scene is in and the map has settled */
+async function ready(page: Page): Promise<void> {
+  await page.waitForFunction(
+    () => document.documentElement.dataset.showcase === 'ready',
+    undefined,
+    { timeout: testTimeout(30_000) },
+  );
+  await settle(page);
+}
+
+/** The point of the page where a coordinate is drawn (the map takes the whole page) */
+function pointOf(page: Page, lngLat: [number, number]): Promise<{ x: number; y: number }> {
+  return page.evaluate((at) => {
+    const { x, y } = (window as unknown as E2EWindow).map.project(at);
+    return { x, y };
+  }, lngLat);
+}
+
+const selected = (page: Page) =>
+  page.evaluate(() => (window as unknown as E2EWindow).draw.selection.get().ids.toArray());
+
+/** A point inside the market away from the star that stands in it */
+const IN_THE_MARKET: [number, number] = [139.7758, 35.6783];
+
+const HINT = '.pg-hint';
+
 describe('the playground', () => {
-  it('opens on the overview by default: five layers, the dataset under them, the area with a hole selected and both rules in the Legend tab', {
+  it('opens on a small drawing in three layers, with nothing selected and no control of a test', {
     timeout: testTimeout(60_000),
   }, async () => {
     const { page, context, errors } = await open();
-    await page.waitForFunction(
-      () => document.documentElement.dataset.showcase === 'ready',
-      undefined,
-      {
-        timeout: testTimeout(30_000),
-      },
-    );
+    await ready(page);
     const drawing = await page.evaluate(() => {
       const { draw } = window as unknown as E2EWindow;
-      const selected = draw.selection
-        .get()
-        .ids.toArray()
-        .map((id) => draw.features.get(id));
       return {
-        layers: draw.layers
-          .list()
-          .map((layer) => [layer.name, layer.opacity, layer.styleRule?.kind]),
-        groups: draw.groups.list().map((group) => group.name),
-        types: [...new Set(draw.features.list().map((feature) => feature.type))].sort(),
+        layers: draw.layers.list().map((layer) => layer.name),
+        features: draw.features.list().map((feature) => [feature.properties.name, feature.type]),
         active: draw.layers.getActive()?.name,
-        selected: selected.map((feature) => [
-          feature?.properties.name,
-          feature?.geometry.type === 'Polygon' ? feature.geometry.coordinates.length : 0,
-        ]),
-        datasets: draw.datasets
-          .list()
-          .map((dataset) => [dataset.id, dataset.order, dataset.getStyleRule()?.kind]),
+        selected: draw.selection.get().ids.count(),
       };
     });
     expect(drawing).toEqual({
-      layers: [
-        ['Land use', 1, 'categorical'],
-        ['Draft (50%)', 0.5, undefined],
-        ['Zones', 1, undefined],
-        ['Routes', 1, undefined],
-        ['Notes', 1, undefined],
+      layers: ['Areas', 'Routes', 'Places'],
+      features: [
+        ['Five minutes on foot', 'Circle'],
+        ['Market', 'Polygon'],
+        ['Garden', 'Polygon'],
+        ['Way around', 'LineString'],
+        ['Parade', 'LineString'],
+        ['Start', 'Point'],
+        ['Stage', 'Point'],
+        ['Information', 'Point'],
+        ['Goal', 'Point'],
+        ['Station', 'Image'],
       ],
-      groups: ['Fill opacity', 'Outlines', 'Coverage', 'Trails', 'Markers'],
-      types: ['Circle', 'Freehand', 'Image', 'LineString', 'MultiPolygon', 'Point', 'Polygon'],
-      active: 'Notes',
-      // The area with a hole: its outer ring and the hole
-      selected: [['Courtyard block', 2]],
-      datasets: [['Density', 'belowLayers', 'graduated']],
+      active: 'Places',
+      selected: 0,
     });
-
-    await page.getByRole('button', { name: 'Stamp', exact: true }).waitFor();
-    await page.getByRole('button', { name: 'Route', exact: true }).waitFor();
-    // The stack lists the layers from the front, and the dataset under them
-    const rows = page.locator(
-      '[data-role="layer-panel"] [role="treeitem"][data-node][aria-level="1"]',
-    );
+    // The tools a visitor knows, and no card of actions nor a button of the page but the hint's
+    const tools = page.locator('.mgd-ui [data-role="drawbar"] button');
     expect(
-      await rows.evaluateAll((items) => items.map((item) => item.getAttribute('data-id'))),
+      await tools.evaluateAll((buttons) => buttons.map((b) => b.getAttribute('aria-label'))),
     ).toEqual([
-      'layer-notes',
-      'layer-routes',
-      'layer-zones',
-      'layer-draft',
-      'layer-landuse',
-      'Density',
+      'Select',
+      'Point',
+      'Line',
+      'Polygon',
+      'Circle',
+      'Freehand',
+      'Image',
+      'Delete',
+      'Snapping',
     ]);
-    // The Legend tab lists the categorical rule of Land use and the graduated rule of Density
-    await page.getByRole('button', { name: 'Legend', exact: true }).click();
-    const lists = page.locator('[data-role="legend"] [role="list"]');
+    expect(await page.locator('.mgd-ui [data-role="actions"]').count()).toBe(0);
+    expect(
+      await page.locator('#map > :not(.mgd-ui):not(.maplibregl-control-container) button').count(),
+    ).toBe(1);
+    await context.close();
+    expect(errors).toEqual([]);
+  });
+
+  it('shows every shape clear of the parts of the interface, in its frame, in a wide window and on a phone', {
+    timeout: testTimeout(120_000),
+  }, async () => {
+    for (const size of SIZES) {
+      const { page, context, errors } = await open('', size);
+      await ready(page);
+      const covered = await page.evaluate(() => {
+        const { draw, map } = window as unknown as E2EWindow;
+        const canvas = map.getCanvas();
+        const under: string[] = [];
+        for (const feature of draw.features.list()) {
+          const { geometry } = feature;
+          // Every corner of a line and of an area, and the place of a point, a circle and an image
+          const corners =
+            geometry.type === 'Point'
+              ? [geometry.coordinates]
+              : geometry.type === 'LineString'
+                ? geometry.coordinates
+                : geometry.type === 'Polygon'
+                  ? geometry.coordinates[0]
+                  : [];
+          if (corners.length === 0) under.push(`${feature.id}: no corners`);
+          for (const [lng, lat] of corners) {
+            const { x, y } = map.project([lng, lat]);
+            const hit = document.elementFromPoint(x, y);
+            if (hit !== canvas) under.push(`${feature.id} at ${Math.round(x)}, ${Math.round(y)}`);
+          }
+        }
+        return under;
+      });
+      expect(covered, `${size.width} x ${size.height}`).toEqual([]);
+      await context.close();
+      expect(errors).toEqual([]);
+    }
+  });
+
+  it('selects the area clicked in its frame, opens the inspector on it and keeps it in view', {
+    timeout: testTimeout(60_000),
+  }, async () => {
+    const { page, context, errors } = await open('', SIZES[0]);
+    await ready(page);
+    const at = await pointOf(page, IN_THE_MARKET);
+    await page.mouse.click(at.x, at.y);
+    await page.locator('.mgd-ui [data-role="inspector"]').waitFor();
+    expect(await selected(page)).toEqual(['market']);
+    // The map moves the area out from under the panel
     await expect
       .poll(
-        () => lists.evaluateAll((items) => items.map((item) => item.getAttribute('aria-label'))),
-        { timeout: testTimeout(5_000) },
+        async () => {
+          const now = await pointOf(page, IN_THE_MARKET);
+          return page.evaluate(
+            ({ x, y }) =>
+              document.elementFromPoint(x, y) === (window as unknown as E2EWindow).map.getCanvas(),
+            now,
+          );
+        },
+        { timeout: testTimeout(10_000) },
       )
-      .toEqual(['Land use', 'Density']);
-    const entries = (name: string) =>
-      page
-        .locator(`[data-role="legend"] [role="list"][aria-label="${name}"] [data-role="list-item"]`)
-        .allInnerTexts();
-    expect((await entries('Land use')).map((text) => text.trim())).toEqual([
-      'Residential',
-      'Commercial',
-      'Park',
-      'Civic',
-      'Other',
-    ]);
-    expect((await entries('Density')).map((text) => text.trim())).toEqual([
-      'Below 20',
-      '20 to below 40',
-      '40 to below 60',
-      '60 to below 80',
-      '80 or more',
-      'Other',
-    ]);
+      .toBe(true);
+    await context.close();
+    expect(errors).toEqual([]);
+  });
+
+  it('says what to try first until a shape is selected, a tool is taken or the line is closed', {
+    timeout: testTimeout(120_000),
+  }, async () => {
+    const ways: Array<[string, (page: Page) => Promise<void>]> = [
+      [
+        'a shape selected',
+        async (page) => {
+          const at = await pointOf(page, IN_THE_MARKET);
+          await page.mouse.click(at.x, at.y);
+        },
+      ],
+      [
+        'a tool taken',
+        (page) => page.getByRole('button', { name: 'Polygon', exact: true }).click(),
+      ],
+      ['closed', (page) => page.locator(`${HINT} button`).click()],
+    ];
+    for (const [name, act] of ways) {
+      const { page, context, errors } = await open();
+      await ready(page);
+      expect(await page.locator(HINT).innerText(), name).toContain('Click a shape');
+      await act(page);
+      await expect
+        .poll(() => page.locator(HINT).count(), { message: name, timeout: testTimeout(5_000) })
+        .toBe(0);
+      // Not again, after the selection and the mode change once more
+      await page.evaluate(() => {
+        const { draw } = window as unknown as E2EWindow;
+        draw.setMode('line');
+        draw.setMode('select');
+        draw.selection.set('feature', ['garden']);
+        draw.selection.clear();
+      });
+      await settle(page);
+      expect(await page.locator(HINT).count(), name).toBe(0);
+      await context.close();
+      expect(errors).toEqual([]);
+    }
+  });
+
+  it('?showcase=overview opens as its picture is taken: the market selected and no line over the map', {
+    timeout: testTimeout(60_000),
+  }, async () => {
+    const { page, context, errors } = await open('&showcase=overview');
+    await ready(page);
+    expect(await selected(page)).toEqual(['market']);
+    expect(await page.locator(HINT).count()).toBe(0);
+    await context.close();
+    expect(errors).toEqual([]);
+  });
+
+  it('opens for a visitor with the name of a scene there is not', {
+    timeout: testTimeout(60_000),
+  }, async () => {
+    const { page, context, errors } = await open('&showcase=none');
+    await ready(page);
+    expect(await selected(page)).toEqual([]);
+    expect(await page.locator(HINT).count()).toBe(1);
+    await context.close();
+    expect(errors).toEqual([]);
+  });
+
+  it('?locale=ja names the drawing, the interface and the line in Japanese', {
+    timeout: testTimeout(60_000),
+  }, async () => {
+    const { page, context, errors } = await open('&locale=ja');
+    await ready(page);
+    const names = await page.evaluate(() => {
+      const { draw } = window as unknown as E2EWindow;
+      return [
+        ...draw.layers.list().map((layer) => layer.name),
+        draw.features.get('market')?.properties.name,
+      ];
+    });
+    expect(names).toEqual(['エリア', '道', '場所', '市場']);
+    expect(await page.locator(HINT).innerText()).toContain('図形をクリックすると');
+    await page.getByRole('button', { name: '選択', exact: true }).waitFor();
     await context.close();
     expect(errors).toEqual([]);
   });
@@ -204,329 +341,8 @@ describe('the playground', () => {
       };
     });
     expect(drawing).toEqual({ features: 0, layers: 1, showcase: null });
-    await page.getByRole('button', { name: 'Stamp', exact: true }).waitFor();
-    await context.close();
-    expect(errors).toEqual([]);
-  });
-
-  it('shows the buttons that move, turn and scale the selection whole, clear of the bar of the drawing tools and of the panels, on a page 900 and 1280 pixels wide', {
-    timeout: testTimeout(60_000),
-  }, async () => {
-    for (const width of [900, 1280]) {
-      const { page, context, errors } = await open('&plain', { width, height: 757 });
-      await page.getByRole('button', { name: 'Stamp', exact: true }).waitFor();
-      /** The boxes of the buttons, of the bar and of the panels, and what a press in each button meets */
-      const layout = () =>
-        page.evaluate(() => {
-          const box = (element: Element) => {
-            const r = element.getBoundingClientRect();
-            return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
-          };
-          const buttons = Array.from(document.querySelectorAll('.pg-transforms button'));
-          return {
-            page: { width: window.innerWidth, height: window.innerHeight },
-            buttons: buttons.map((button) => {
-              const b = box(button);
-              const hit = document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2);
-              return { ...b, pressed: hit === button || button.contains(hit) };
-            }),
-            others: Array.from(
-              document.querySelectorAll(
-                '.mgd-ui [data-role="drawbar"], .mgd-ui [data-role="floating"]',
-              ),
-            )
-              .map(box)
-              .filter((b) => b.right > b.left && b.bottom > b.top),
-          };
-        });
-      const check = async (when: string) => {
-        const { page: size, buttons, others } = await layout();
-        expect(buttons, `${width} ${when}`).toHaveLength(3);
-        for (const b of buttons) {
-          expect(b.pressed, `${width} ${when}`).toBe(true);
-          expect(b.left >= 0 && b.top >= 0, `${width} ${when}`).toBe(true);
-          expect(b.right <= size.width && b.bottom <= size.height, `${width} ${when}`).toBe(true);
-          for (const o of others) {
-            const meets =
-              b.left < o.right && o.left < b.right && b.top < o.bottom && o.top < b.bottom;
-            expect(meets, `${width} ${when}: ${JSON.stringify(b)} meets ${JSON.stringify(o)}`).toBe(
-              false,
-            );
-          }
-        }
-        // The bar of the drawing tools is among the boxes compared
-        expect(others.length, `${width} ${when}`).toBeGreaterThan(0);
-      };
-      await check('with nothing selected');
-      // A feature selected opens the panel at the right
-      await page.evaluate(() => {
-        const { draw, map } = window as unknown as E2EWindow;
-        const { lng, lat } = map.getCenter();
-        const ring = [
-          [lng, lat],
-          [lng + 0.01, lat],
-          [lng + 0.01, lat + 0.01],
-          [lng, lat],
-        ];
-        const feature = draw.features.create({
-          type: 'Polygon',
-          geometry: { type: 'Polygon', coordinates: [ring] },
-        });
-        if (feature) draw.selection.set('feature', [feature.id]);
-      });
-      await settle(page);
-      // The panel at the right is open: a floating panel in the right half, as tall as the page
-      await page.waitForFunction(
-        () =>
-          Array.from(document.querySelectorAll('.mgd-ui [data-role="floating"]')).some((panel) => {
-            const r = panel.getBoundingClientRect();
-            return r.left > window.innerWidth / 2 && r.height > window.innerHeight / 2;
-          }),
-        undefined,
-        { timeout: testTimeout(10_000) },
-      );
-      await check('with a feature selected');
-      await context.close();
-      expect(errors).toEqual([]);
-    }
-  });
-
-  it('copies the selection and paints it with its buttons, which stand clear of the other buttons, of the bar of the drawing tools and of the panels', {
-    timeout: testTimeout(60_000),
-  }, async () => {
-    for (const width of [900, 1280]) {
-      const { page, context, errors } = await open('&plain', { width, height: 757 });
-      await page.getByRole('button', { name: 'Stamp', exact: true }).waitFor();
-      const ids = await page.evaluate(() => {
-        const { draw, map } = window as unknown as E2EWindow;
-        const { lng, lat } = map.getCenter();
-        const made: string[] = [];
-        for (const dx of [0, 0.02]) {
-          const ring = [
-            [lng + dx, lat],
-            [lng + dx + 0.01, lat],
-            [lng + dx + 0.01, lat + 0.01],
-            [lng + dx, lat],
-          ];
-          const feature = draw.features.create({
-            type: 'Polygon',
-            geometry: { type: 'Polygon', coordinates: [ring] },
-          });
-          if (feature) made.push(feature.id);
-        }
-        draw.selection.set('feature', made);
-        return made;
-      });
-      await settle(page);
-      const boxes = await page.evaluate(() => {
-        const box = (element: Element) => {
-          const r = element.getBoundingClientRect();
-          return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
-        };
-        return {
-          page: { width: window.innerWidth, height: window.innerHeight },
-          buttons: Array.from(document.querySelectorAll('.pg-edits button')).map((button) => {
-            const b = box(button);
-            const hit = document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2);
-            return { ...b, pressed: hit === button || button.contains(hit) };
-          }),
-          others: Array.from(
-            document.querySelectorAll(
-              '.pg-transforms button, .mgd-ui [data-role="drawbar"], .mgd-ui [data-role="floating"]',
-            ),
-          )
-            .map(box)
-            .filter((b) => b.right > b.left && b.bottom > b.top),
-        };
-      });
-      expect(boxes.buttons, `${width}`).toHaveLength(2);
-      for (const b of boxes.buttons) {
-        expect(b.pressed, `${width}`).toBe(true);
-        expect(b.left >= 0 && b.top >= 0, `${width}`).toBe(true);
-        expect(b.right <= boxes.page.width && b.bottom <= boxes.page.height, `${width}`).toBe(true);
-        for (const o of boxes.others) {
-          const meets =
-            b.left < o.right && o.left < b.right && b.top < o.bottom && o.top < b.bottom;
-          expect(meets, `${width}: ${JSON.stringify(b)} meets ${JSON.stringify(o)}`).toBe(false);
-        }
-      }
-      // The copies stand next to their originals, and the selection stays on the originals
-      await page.locator('.pg-edits button[data-edit="duplicate"]').click();
-      await page.waitForFunction(
-        () => (window as unknown as E2EWindow).draw.features.count() === 4,
-        undefined,
-        { timeout: testTimeout(10_000) },
-      );
-      const selected = await page.evaluate(() =>
-        (window as unknown as E2EWindow).draw.selection.get().ids.toArray(),
-      );
-      expect(selected).toEqual(ids);
-      // The same look on every feature selected
-      await page.locator('.pg-edits button[data-edit="updateAll"]').click();
-      await page.waitForFunction(
-        (wanted) => {
-          const { draw } = window as unknown as E2EWindow;
-          return wanted.every((id) => draw.features.get(id)?.style.fillColor === '#f08c00');
-        },
-        ids,
-        { timeout: testTimeout(10_000) },
-      );
-      await context.close();
-      expect(errors).toEqual([]);
-    }
-  });
-
-  it('selects every feature of the layers with its button, and shows how many are selected', {
-    timeout: testTimeout(60_000),
-  }, async () => {
-    const { page, context, errors } = await open('&plain');
-    await page.getByRole('button', { name: 'Stamp', exact: true }).waitFor();
-    const made = await page.evaluate(() => {
-      const { draw, map } = window as unknown as E2EWindow;
-      const { lng, lat } = map.getCenter();
-      const first = draw.layers.getActive()?.id;
-      const second = draw.layers.create({ name: 'second' });
-      const ids: string[] = [];
-      for (let i = 0; i < 6; i++) {
-        const feature = draw.features.create({
-          type: 'Point',
-          geometry: { type: 'Point', coordinates: [lng + i * 0.001, lat] },
-          layerId: i >= 4 && second ? second.id : first,
-        });
-        if (feature) ids.push(feature.id);
-      }
-      // Two of them in a group, whose features are selected with those of their layer
-      draw.groups.create({ name: 'pair', featureIds: ids.slice(0, 2) });
-      draw.selection.clear();
-      return ids.length;
-    });
-    await settle(page);
-    const count = page.locator('.pg-select output[data-select="count"]');
-    expect(await count.textContent()).toBe('0 selected');
-    await page.locator('.pg-select button[data-select="layers"]').click();
-    await page.waitForFunction(
-      (wanted) => (window as unknown as E2EWindow).draw.selection.get().ids.count() === wanted,
-      made,
-      { timeout: testTimeout(10_000) },
-    );
-    expect(await count.textContent()).toBe(`${made} selected`);
-    await context.close();
-    expect(errors).toEqual([]);
-  });
-
-  it('takes the last edit back with its button, a step a press, and the button stands clear of the others', {
-    timeout: testTimeout(60_000),
-  }, async () => {
-    const { page, context, errors } = await open('&plain', { width: 1024, height: 757 });
-    await page.getByRole('button', { name: 'Stamp', exact: true }).waitFor();
-    const button = page.locator('.pg-back button[data-back="last"]');
-    expect(await button.textContent()).toBe('Take back (0)');
-    const id = await page.evaluate(() => {
-      const { draw, map } = window as unknown as E2EWindow;
-      const { lng, lat } = map.getCenter();
-      const feature = draw.features.create({
-        type: 'Point',
-        geometry: { type: 'Point', coordinates: [lng, lat] },
-        properties: { name: 'one' },
-      });
-      if (feature) draw.features.update(feature.id, { properties: { name: 'two' } });
-      return feature?.id as string;
-    });
-    await settle(page);
-    expect(await button.textContent()).toBe('Take back (2)');
-    const boxes = await page.evaluate(() => {
-      const box = (element: Element) => {
-        const r = element.getBoundingClientRect();
-        return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
-      };
-      const own = document.querySelector('.pg-back button') as Element;
-      const b = box(own);
-      const hit = document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2);
-      return {
-        page: { width: window.innerWidth, height: window.innerHeight },
-        button: { ...b, pressed: hit === own || own.contains(hit) },
-        others: Array.from(
-          document.querySelectorAll(
-            '.pg-transforms button, .pg-edits button, .pg-select button, .pg-select output, .mgd-ui [data-role="drawbar"], .mgd-ui [data-role="floating"]',
-          ),
-        )
-          .map(box)
-          .filter((o) => o.right > o.left && o.bottom > o.top),
-      };
-    });
-    expect(boxes.button.pressed).toBe(true);
-    expect(boxes.button.left >= 0 && boxes.button.top >= 0).toBe(true);
-    for (const o of boxes.others) {
-      const b = boxes.button;
-      const meets = b.left < o.right && o.left < b.right && b.top < o.bottom && o.top < b.bottom;
-      expect(meets, `${JSON.stringify(b)} meets ${JSON.stringify(o)}`).toBe(false);
-    }
-    await button.click();
-    await page.waitForFunction(
-      (feature) =>
-        (window as unknown as E2EWindow).draw.features.get(feature)?.properties.name === 'one',
-      id,
-      { timeout: testTimeout(10_000) },
-    );
-    expect(await button.textContent()).toBe('Take back (1)');
-    await button.click();
-    await page.waitForFunction(
-      () => (window as unknown as E2EWindow).draw.features.count() === 0,
-      undefined,
-      { timeout: testTimeout(10_000) },
-    );
-    expect(await button.textContent()).toBe('Take back (0)');
-    expect(await button.isDisabled()).toBe(true);
-    await context.close();
-    expect(errors).toEqual([]);
-  });
-
-  it('has its switches in the card of actions, which a press and Shift with a letter run, and which show changes made by code', {
-    timeout: testTimeout(60_000),
-  }, async () => {
-    const { page, context, errors } = await open('&plain');
-    const card = page.locator('.mgd-ui [data-role="actions"]');
-    const checked = (label: string) =>
-      card.getByRole('switch', { name: label, exact: true }).isChecked();
-    const state = () =>
-      page.evaluate(() => {
-        const { draw } = window as unknown as E2EWindow;
-        return { readOnly: draw.isReadOnly(), locked: draw.isInteractionLocked() };
-      });
-    expect(
-      await card.locator('[data-action]').evaluateAll((rows) => rows.map((r) => r.dataset.action)),
-    ).toEqual(['terrain', 'cells', 'read-only', 'interaction-lock', 'big', 'save', 'open']);
-
-    // A press on the switch
-    await card.getByText('Read-only', { exact: true }).click();
-    await settle(page);
-    expect(await state()).toEqual({ readOnly: true, locked: false });
-    expect(await checked('Read-only')).toBe(true);
-
-    // Shift with its letter
-    await page.mouse.move(600, 300);
-    await page.keyboard.press('Shift+K');
-    await settle(page);
-    expect(await state()).toEqual({ readOnly: true, locked: true });
-    expect(await checked('Interaction lock')).toBe(true);
-
-    // A change made by code shows too
-    await page.evaluate(() => {
-      const { draw } = window as unknown as E2EWindow;
-      draw.setReadOnly(false);
-      draw.setInteractionLocked(false);
-    });
-    await settle(page);
-    expect(await checked('Read-only')).toBe(false);
-    expect(await checked('Interaction lock')).toBe(false);
-
-    // The dataset of 10,000 cells comes and goes
-    await card.getByText('10,000 cells', { exact: true }).click();
-    await settle(page);
-    expect(
-      await page.evaluate(() => !!(window as unknown as E2EWindow).draw.datasets.get('cells')),
-    ).toBe(true);
-    expect(await checked('10,000 cells')).toBe(true);
+    await page.getByRole('button', { name: 'Polygon', exact: true }).waitFor();
+    expect(await page.locator(HINT).count()).toBe(0);
     await context.close();
     expect(errors).toEqual([]);
   });
