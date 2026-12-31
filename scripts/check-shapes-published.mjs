@@ -32,7 +32,7 @@ if (git('fetch', ...depth, 'origin', `refs/tags/${tag}`).status !== 0) {
   console.error(`the tag ${tag} cannot be fetched`);
   process.exit(1);
 }
-const paths = ['shapes/src', 'shapes/package.json', ':(exclude)shapes/src/**/*.test.ts'];
+const paths = ['shapes/src', 'shapes/package.json', ':(exclude,glob)shapes/src/**/*.test.ts'];
 const changed = git('diff', '--name-only', 'FETCH_HEAD', 'HEAD', '--', ...paths);
 if (changed.status !== 0 || changed.stdout) {
   console.error(`shapes/ is not that of ${tag}: raise its version, and release it first`);

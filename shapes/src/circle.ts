@@ -4,8 +4,8 @@
 /**
  * Circle generation
  *
- * Approximates a geodesic circle with a polygon (64 vertices by default). Rendering of the
- * Circle feature and the buffer of a point share this implementation. The vertices come
+ * Approximates a geodesic circle with a polygon (64 vertices by default). `circle` and the
+ * buffer of a point share this implementation. The vertices come
  * from {@link destinationPoint}, the direct problem on the sphere, so every vertex lies at
  * the radius from the center in haversine distance at any latitude; only the straight
  * edges between the vertices fall inside the circle.
