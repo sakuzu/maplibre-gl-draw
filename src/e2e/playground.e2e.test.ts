@@ -316,7 +316,7 @@ describe('the playground', () => {
       .toBe(10);
     // The room of the layer panel is told to the map a moment after the page opens
     await page.waitForFunction(
-      () => (window as unknown as E2EWindow).map.getPadding().left > 0,
+      () => ((window as unknown as E2EWindow).map.getPadding().left ?? 0) > 0,
       undefined,
       { timeout: testTimeout(10_000) },
     );
