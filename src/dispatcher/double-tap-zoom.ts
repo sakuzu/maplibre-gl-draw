@@ -14,30 +14,30 @@
  * Both follow `map.doubleClickZoom`, which the application turns on and off.
  */
 
-import type { Map as MapLibreMap, PointLike } from 'maplibre-gl';
+import type { Map as MapLibreMap } from 'maplibre-gl';
 import type { PointerOriginalEvent } from './types.js';
 
 /** The duration of the zoom of MapLibre on a double tap (milliseconds) */
 const ZOOM_DURATION = 300;
+
+type Point = { x: number; y: number };
 
 /**
  * @internal
  */
 export interface DoubleTapZoom {
   /**
-   * Keeps MapLibre from zooming on the event being handled
+   * Delivers an event of a touch, and keeps MapLibre from zooming on it
    *
    * The handlers of MapLibre read an event after the listeners of the map, and one that is off is
-   * passed over. It is on again in a microtask, which runs once they have read the event.
+   * passed over. It is on again in a microtask, which runs once they have read the event. The
+   * microtask is queued before the delivery, so an application that turns the zoom off on the
+   * event, at once or in a microtask of its own, keeps it off.
    *
-   * @returns Whether the zoom was on
+   * @param deliver - Tells the receivers, and returns the point of the double tap it formed. The
+   *   map zooms in about it, unless a receiver prevented the default action of the event
    */
-  skip(): boolean;
-  /**
-   * Zooms the map in about a point, once MapLibre has read the touchend being handled, in place
-   * of MapLibre
-   */
-  zoomIn(point: { x: number; y: number }, originalEvent: PointerOriginalEvent): void;
+  handle(originalEvent: PointerOriginalEvent, deliver: () => Point | null): void;
 }
 
 /**
@@ -46,26 +46,26 @@ export interface DoubleTapZoom {
 export function createDoubleTapZoom(
   map: Pick<MapLibreMap, 'doubleClickZoom' | 'easeTo' | 'getZoom' | 'unproject'>,
 ): DoubleTapZoom {
-  function skip(): boolean {
-    const handler = map.doubleClickZoom;
-    if (!handler.isEnabled()) return false;
-    handler.disable();
-    queueMicrotask(() => handler.enable());
-    return true;
-  }
+  return {
+    handle(originalEvent, deliver): void {
+      const handler = map.doubleClickZoom;
+      let isOff = false;
+      let doubleTap: Point | null = null;
+      queueMicrotask(() => {
+        if (!isOff) return;
+        handler.enable();
+        // Read here, so that another draw instance on the map can have consumed it too
+        if (!doubleTap || originalEvent.defaultPrevented) return;
+        // The double tap is used up: the browser emits no mouse events for it, as with MapLibre
+        originalEvent.preventDefault();
+        const around = map.unproject([doubleTap.x, doubleTap.y]);
+        map.easeTo({ duration: ZOOM_DURATION, zoom: map.getZoom() + 1, around }, { originalEvent });
+      });
 
-  function zoomIn(point: { x: number; y: number }, originalEvent: PointerOriginalEvent): void {
-    if (!skip()) return;
-    // The double tap is used up: the browser emits no mouse events for it, as with MapLibre
-    originalEvent.preventDefault();
-    const at: PointLike = [point.x, point.y];
-    queueMicrotask(() => {
-      map.easeTo(
-        { duration: ZOOM_DURATION, zoom: map.getZoom() + 1, around: map.unproject(at) },
-        { originalEvent },
-      );
-    });
-  }
-
-  return { skip, zoomIn };
+      doubleTap = deliver();
+      if (!handler.isEnabled()) return;
+      handler.disable();
+      isOff = true;
+    },
+  };
 }

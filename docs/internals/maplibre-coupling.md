@@ -526,10 +526,12 @@ Each item has the same five parts.
   maplibre has handled the event. It zooms the map with `easeTo`, as
   maplibre does, for a dblclick nothing consumed. The compatibility
   `dblclick` a browser may emit for two taps is skipped in the same way; its
-  `preventDefault()` would make maplibre stop the camera. A tap on a DOM
-  marker is not delivered and stays with maplibre, and so do the two finger
-  tap and `TapDragZoomHandler`, which belongs to `touchZoomRotate`: a second
-  tap that moves zooms by its movement / 128.
+  `preventDefault()` would make maplibre stop the camera. What the
+  normalizer does not deliver stays with maplibre: a tap on a DOM marker, a
+  tap while another finger rests on the page, the two finger tap. So does
+  `TapDragZoomHandler`, which belongs to `touchZoomRotate`: a second tap
+  that moves zooms by its movement / 128, and the `easeTo` that follows ends
+  that movement without a `moveend` of its own, which maplibre fires.
 - Upstream behavior (keyboard) — maplibre's keyboard handler (arrow keys,
   `+`, `-`) listens for keydown on the map container, the canvas's parent.
 - What we rely on (keyboard) — the normalizer listens on the canvas and
@@ -550,14 +552,15 @@ Each item has the same five parts.
   subscribes to the four touch map events, never calls `preventDefault` on
   them, and leaves every gesture with two or more fingers to maplibre (a
   second finger cancels the one-finger press with `dragcancel`).
-  Compatibility mouse events after a tap are filtered inside the
-  normalizer instead of being suppressed, so the host's `map.on('click')`
-  keeps working on touch screens. maplibre's long-press `contextmenu`
-  arrives while the finger is still down, so the same filter drops it and
-  the normalizer's own long press stays the only one a mode sees. A mode
-  that takes over a one-finger press calls `dragPan.disable()`; maplibre
-  checks `isEnabled()` per event, so disabling it inside the `touchstart`
-  listener applies to that touch.
+  Compatibility mouse events after a tap are filtered inside the normalizer
+  instead of being suppressed, so the host's `map.on('click')` keeps working
+  on touch screens; only the `touchend` of a double tap that zooms the map
+  suppresses them, as maplibre's own zoom does. maplibre's long-press
+  `contextmenu` arrives while the finger is still down, so the same filter
+  drops it and the normalizer's own long press stays the only one a mode
+  sees. A mode that takes over a one-finger press calls `dragPan.disable()`;
+  maplibre checks `isEnabled()` per event, so disabling it inside the
+  `touchstart` listener applies to that touch.
 - Symptoms when it breaks — the map stops panning in editing modes; a double
   click or a double tap that finishes a line also zooms; an arrow key both
   moves the selection and pans. On touch screens pinch zoom stops working, a

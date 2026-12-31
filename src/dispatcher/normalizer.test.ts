@@ -384,6 +384,18 @@ describe('InputNormalizer', () => {
   });
 
   describe('two fingers', () => {
+    it('leaves the zoom of MapLibre on, which zooms out on a tap of two fingers', () => {
+      const fingers = [
+        { x: 100, y: 100 },
+        { x: 200, y: 100 },
+      ];
+      touch('touchstart', fingers.slice(0, 1));
+      touch('touchstart', fingers);
+      touch('touchend', fingers.slice(0, 1), { changed: fingers.slice(1) });
+      touch('touchend', [], { changed: fingers.slice(0, 1) });
+      expect(map.zoomsOnDoubleTap).toBe(true);
+    });
+
     it('leaves a two-finger gesture to MapLibre (nothing is emitted)', () => {
       touch('touchstart', [
         { x: 100, y: 100 },

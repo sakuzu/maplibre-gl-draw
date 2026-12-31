@@ -564,7 +564,7 @@ export function createInputNormalizer(
     if (isTouchCompat(e.originalEvent)) {
       // The touches were delivered already, and zoomed the map if they were to. Not prevented,
       // which would stop a movement of the camera a listener of the application starts on it
-      doubleTapZoom.skip();
+      doubleTapZoom.handle(e.originalEvent, () => null);
       return;
     }
 
@@ -661,12 +661,9 @@ export function createInputNormalizer(
     const point = { x: e.point.x, y: e.point.y };
     const lngLat = { lng: e.lngLat.lng, lat: e.lngLat.lat };
 
-    const isDoubleTap = deliverTouchRelease(current, point, lngLat, e.originalEvent);
-    if (isDoubleTap && !e.originalEvent.defaultPrevented) {
-      doubleTapZoom.zoomIn(point, e.originalEvent);
-    } else {
-      doubleTapZoom.skip();
-    }
+    doubleTapZoom.handle(e.originalEvent, () =>
+      deliverTouchRelease(current, point, lngLat, e.originalEvent) ? point : null,
+    );
   }
 
   /**
