@@ -11,7 +11,7 @@
 
 import { generateCirclePolygon } from '../../shared/math/index.js';
 import { coordinatesOf } from '../../shared/utils/coordinates.js';
-import { getCircleRadius, getCreatedZoom } from '../../shared/utils/property.js';
+import { getCircleRadius, resolveCreatedZoom } from '../../shared/utils/property.js';
 import type { Coordinate, Feature, Layer } from '../../store/types.js';
 import { toLineBatchItem, toPointInstanceData } from '../renderers/batch-manager.js';
 import type { LineBatchItem, RetainedLineBatch } from '../renderers/line/line-types.js';
@@ -62,7 +62,7 @@ export function buildKindBatch(
     const items: LineBatchItem[] = [];
     for (const feature of features) {
       const strokeStyle = styles.getLineStringStrokeStyle(feature, layer);
-      const createdZoom = getCreatedZoom(feature);
+      const createdZoom = resolveCreatedZoom(feature, layer);
       const push = (coords: Coordinate[] | undefined): void => {
         if (!coords || coords.length < 2) return;
         const item = toLineBatchItem(
@@ -89,7 +89,7 @@ export function buildKindBatch(
     for (const feature of features) {
       const { fillColor, strokeStyle } = styles.getPolygonStyles(feature, layer);
       const hasStroke = strokeStyle.opacity > 0 && strokeStyle.width > 0;
-      const createdZoom = getCreatedZoom(feature);
+      const createdZoom = resolveCreatedZoom(feature, layer);
       const strokeWidth = hasStroke
         ? createdZoom === undefined
           ? -strokeStyle.width

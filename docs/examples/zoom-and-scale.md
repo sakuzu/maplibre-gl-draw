@@ -29,8 +29,10 @@ the browser console logs the state.
 
 The two layers get the same features, those of the first with the
 property `maplibre-gl-draw:createdZoom` and those of the second without
-it (2). The reference zoom belongs to each feature, so
-`draw.features.update` changes it for one (3). The option
+it (2). The reference zoom of a feature is its own, so
+`draw.features.update` changes it for one (3); a layer can hold one for
+its features without their own
+([Styles](../guides/styles.md#the-reference-zoom-of-a-layer)). The option
 `scaleWithZoom` decides whether the drawing tools write the zoom they
 draw at into what they draw, and it changes with
 `draw.options.update`, from a switch the page adds to the standard UI

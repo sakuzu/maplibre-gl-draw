@@ -124,6 +124,7 @@ import {
   newGroupCache,
   newLayerCache,
   type TableChunk,
+  takeLayer,
 } from './table-group-cache.js';
 import {
   extensionReads,
@@ -866,20 +867,19 @@ export class TableLayerRenderer {
       this.layers.set(layerId, cache);
       this.deltaStale.add(layerId);
     }
-    cache.layer = layer;
+    const { rebased, restyled } = takeLayer(cache, layer);
     cache.deps = deps;
     const resolver = deps.renderers.styles;
     // What the classification reads: the resolution of the styles, the providers of companions
     // (where the chunks are cut at their rows); a new style rule changes the colors, and a new base
-    // style any of the look (the shapes of the points included)
+    // style any of the look (the shapes of the points included); the zoom the widths of the layer
+    // are measured at is packed with its rows
     const companions = companionsCutRows(drawing)
       ? deps.companions.generation()
       : cache.companionsGeneration;
-    const rebased = cache.base !== layer.baseStyle;
     if (
       cache.slots?.resolver !== resolver ||
-      cache.slots.rule !== layer.styleRule ||
-      rebased ||
+      restyled ||
       cache.companionsGeneration !== companions
     ) {
       // What picks the pictures follows from the base style and from what the extensions registered
@@ -887,7 +887,6 @@ export class TableLayerRenderer {
       if (rebased || !cache.slots) cache.pictures.ask(this.pointPictures, layer);
       const decide = styleDecisionOf(layer);
       cache.slots = new RowStyleSlots(resolver, cache.rows, layer.styleRule, decide);
-      cache.base = layer.baseStyle;
       cache.companionsGeneration = companions;
       cache.generation++;
       this.deltaStale.add(layerId);

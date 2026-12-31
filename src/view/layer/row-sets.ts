@@ -277,5 +277,8 @@ export function withoutDrapedRows<G extends object>(rows: RowsToDraw<G>): RowsTo
     styleEpochOf: (number) => rows.styleEpochOf(number),
     pictureNumberOf: (group, row) => rows.pictureNumberOf(group, row),
     featureIdOf: (group, row) => rows.featureIdOf(group, row),
+    get layerZoom() {
+      return rows.layerZoom;
+    },
   };
 }

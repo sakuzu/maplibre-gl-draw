@@ -9,8 +9,8 @@
  * shared/properties.ts, which own their keys.
  */
 
-import { getDrawProperty, setDrawProperty } from '../properties.js';
-import type { Feature, ImageProperties } from '../types/model.js';
+import { getDrawProperty, readDrawProperty, setDrawProperty } from '../properties.js';
+import type { Feature, FeatureType, ImageProperties, Layer } from '../types/model.js';
 
 /**
  * Gets the zoom at which the feature was created (`maplibre-gl-draw:createdZoom` in
@@ -24,6 +24,51 @@ import type { Feature, ImageProperties } from '../types/model.js';
  */
 export function getCreatedZoom(feature: Feature): number | undefined {
   return getDrawProperty(feature, 'createdZoom');
+}
+
+/** The types drawn with a line or an outline, whose width a zoom of reference scales */
+const STROKED_TYPES: ReadonlySet<FeatureType> = new Set([
+  'LineString',
+  'MultiLineString',
+  'Freehand',
+  'Polygon',
+  'MultiPolygon',
+  'Circle',
+]);
+
+/**
+ * Whether the zoom of reference of a layer applies to a type: the lines and the areas the library
+ * draws, and no other (a point keeps its size on the screen, and an Image its own zoom)
+ *
+ * @internal
+ */
+export function takesLayerZoom(type: FeatureType): boolean {
+  return STROKED_TYPES.has(type);
+}
+
+/**
+ * The zoom of reference a layer holds for the widths of its lines and outlines
+ * (`maplibre-gl-draw:createdZoom` in `metadata`), undefined for none
+ *
+ * @internal
+ */
+export function layerCreatedZoom(layer: Pick<Layer, 'metadata'> | undefined): number | undefined {
+  const zoom = readDrawProperty(layer?.metadata, 'createdZoom');
+  return Number.isFinite(zoom) ? zoom : undefined;
+}
+
+/**
+ * The zoom the width of a feature is measured at (see `resolveCreatedZoom` of the public entry)
+ *
+ * @internal
+ */
+export function resolveCreatedZoom(
+  feature: Pick<Feature, 'type' | 'properties'>,
+  layer: Pick<Layer, 'metadata'> | undefined,
+): number | undefined {
+  const own = getDrawProperty(feature, 'createdZoom');
+  if (own !== undefined) return own;
+  return takesLayerZoom(feature.type) ? layerCreatedZoom(layer) : undefined;
 }
 
 /**

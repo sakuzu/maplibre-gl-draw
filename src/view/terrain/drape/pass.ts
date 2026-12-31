@@ -19,7 +19,7 @@
  */
 
 import { coordinatesOf } from '../../../shared/utils/coordinates.js';
-import { getCreatedZoom } from '../../../shared/utils/property.js';
+import { getCreatedZoom, resolveCreatedZoom } from '../../../shared/utils/property.js';
 import type { DocumentAccess } from '../../../store/document-access.js';
 import { getDisplayFeatures, isLocallyHidden } from '../../../store/local-visibility.js';
 import type { Coordinate, Feature } from '../../../store/types.js';
@@ -373,7 +373,7 @@ function collectStoreFeature(
       type: feature.type,
       key: feature,
       coordinates: coordinatesOf(feature),
-      createdZoom: getCreatedZoom(feature),
+      createdZoom: resolveCreatedZoom(feature, layer),
       polygonStyles: () => context.styles.getPolygonStyles(feature, layer),
       lineStyle: () => context.styles.getLineStringStrokeStyle(feature, layer),
     },

@@ -83,7 +83,11 @@ draw.features.update(featureId, {
 - The drawing modes write the reference zoom unless the option
   `scaleWithZoom` is `false`. A feature without it (one created with
   `features.create`, or drawn with that option off) keeps its width in
-  pixels on the screen at every zoom
+  pixels on the screen at every zoom, unless its layer has a reference
+  zoom
+- A layer gives a reference zoom to its lines and outlines that have none
+  of their own with the same key in its `metadata`
+  ([below](#the-reference-zoom-of-a-layer))
 - A point keeps its size on screen at every zoom
 - `pointShape` is `circle`, `square`, `triangle` or `star`, and wins over
   the shape of the defaults, so the points of one instance can mix
@@ -191,6 +195,35 @@ import { resolveLayerStyle } from '@sakuzu/maplibre-gl-draw';
 
 const style = resolveLayerStyle(feature.style, draw.layers.get(layerId), feature.type);
 ```
+
+## The reference zoom of a layer
+
+Features created from code, such as those of an imported file, have no
+reference zoom, and their lines stay as wide on the screen at every zoom.
+To have them grow and shrink with the map as drawn lines do, give their
+layer one, with the key `maplibre-gl-draw:createdZoom` in its `metadata`:
+
+```ts
+draw.layers.create({
+  name: 'Roads',
+  metadata: { 'maplibre-gl-draw:createdZoom': map.getZoom() },
+});
+```
+
+- It applies to the lines, the freehand strokes, the areas and the
+  circles without a reference zoom of their own. Points, images and
+  features of a custom type do not take it
+- The features are not written, so a layer of any size changes in one
+  write
+- `features.move` and `groups.move` to a layer with another reference
+  zoom, or with none, write the one of the layer they leave to the
+  features that took it, so that their widths stay as they were. A feature
+  that had none takes that of the layer it goes to
+- It is saved with the document. An export to GeoJSON does not write it
+
+An extension that measures a width reads the zoom with
+`resolveCreatedZoom(feature, layer)`: the one of the feature, then that of
+the layer, or `undefined` when the width is fixed on the screen.
 
 ## Style rules
 
@@ -413,6 +446,7 @@ The words of the names the library gives new features, layers and groups
   [`getStyleRuleChannel`](../api/maplibre-gl-draw/functions/getStyleRuleChannel.md)
 - [`LayerBaseStyle`](../api/maplibre-gl-draw/type-aliases/LayerBaseStyle.md),
   [`resolveLayerStyle`](../api/maplibre-gl-draw/functions/resolveLayerStyle.md),
+  [`resolveCreatedZoom`](../api/maplibre-gl-draw/functions/resolveCreatedZoom.md),
   [`sanitizeBaseStyle`](../api/maplibre-gl-draw/store/functions/sanitizeBaseStyle.md)
   and
   [`sanitizeStyleRule`](../api/maplibre-gl-draw/store/functions/sanitizeStyleRule.md)

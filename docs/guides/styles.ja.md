@@ -81,7 +81,11 @@ draw.features.update(featureId, {
 - 描画モードは、オプション `scaleWithZoom` が `false` のとき以外は
   基準のズームを書きます。基準のズームを持たない地物
   (`features.create` で作った地物や、このオプションを切って描いた地物)
-  は、どのズームでも画面上のピクセルでの幅を保ちます
+  は、レイヤーに基準のズームがなければ、どのズームでも画面上の
+  ピクセルでの幅を保ちます
+- レイヤーは、`metadata` の同じキーで、自分の基準のズームを持たない線と
+  輪郭に基準のズームを与えます
+  ([下で説明します](#レイヤーの基準のズーム))
 - 点は、どのズームでも画面上の大きさを保ちます
 - `pointShape` は `circle`、`square`、`triangle`、`star` のどれかで、
   既定値の形より優先されます。そのため、1 つのインスタンスの中で
@@ -189,6 +193,34 @@ import { resolveLayerStyle } from '@sakuzu/maplibre-gl-draw';
 
 const style = resolveLayerStyle(feature.style, draw.layers.get(layerId), feature.type);
 ```
+
+## レイヤーの基準のズーム
+
+読み込んだファイルの地物のように、コードから作った地物には基準の
+ズームが付かず、線の太さは、どのズームでも画面の上で同じです。描いた線
+と同じく、地図に合わせて太くも細くもするには、レイヤーの `metadata` の
+キー `maplibre-gl-draw:createdZoom` に基準のズームを入れます。
+
+```ts
+draw.layers.create({
+  name: '道路',
+  metadata: { 'maplibre-gl-draw:createdZoom': map.getZoom() },
+});
+```
+
+- 自分の基準のズームを持たない線、フリーハンド、面、円に効きます。点、
+  画像、独自の型の地物には効きません
+- 地物には書き込まないので、どんな大きさのレイヤーも 1 回の書き込みで
+  変わります
+- `features.move` と `groups.move` で、基準のズームが違うか、持たない
+  レイヤーに移すと、元のレイヤーの値で描かれていた地物にその値を書き
+  ます。太さは移す前のままです。元のレイヤーに値がなかった地物は、移した
+  先のレイヤーの値で描かれます
+- 文書と一緒に保存されます。GeoJSON への書き出しには入りません
+
+太さを測る拡張は、基準のズームを `resolveCreatedZoom(feature, layer)` で
+読みます。地物の値、レイヤーの値の順に答え、画面の上で太さが決まっている
+ときは `undefined` を返します。
 
 ## スタイル規則
 
@@ -412,6 +444,7 @@ deriveLegend(rule, { legendOther: 'Autres' });
   [`getStyleRuleChannel`](../api/maplibre-gl-draw/functions/getStyleRuleChannel.md)
 - [`LayerBaseStyle`](../api/maplibre-gl-draw/type-aliases/LayerBaseStyle.md)、
   [`resolveLayerStyle`](../api/maplibre-gl-draw/functions/resolveLayerStyle.md)、
+  [`resolveCreatedZoom`](../api/maplibre-gl-draw/functions/resolveCreatedZoom.md)、
   [`sanitizeBaseStyle`](../api/maplibre-gl-draw/store/functions/sanitizeBaseStyle.md)、
   [`sanitizeStyleRule`](../api/maplibre-gl-draw/store/functions/sanitizeStyleRule.md)
 - [`RuntimeOptions`](../api/maplibre-gl-draw/interfaces/RuntimeOptions.md)

@@ -346,6 +346,10 @@ Both formats write the keys as they are.
 The full key is the prefix followed by the name in the table, such as
 `maplibre-gl-draw:createdZoom`.
 
+The `metadata` of a layer may hold `maplibre-gl-draw:createdZoom` too, a
+number: the reference zoom of its lines and outlines without one of their
+own ([Styles](../guides/styles.md#the-reference-zoom-of-a-layer)).
+
 The library reads `name` and `description` as the name and the
 description of a feature; they are plain keys, which other tools read too.
 New features get a name from the `autoName` option.

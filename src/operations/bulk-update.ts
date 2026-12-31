@@ -31,6 +31,7 @@ import {
   isSameAxes,
   kindOfAxes,
 } from '../shared/utils/position-axes.js';
+import { layerCreatedZoom, takesLayerZoom } from '../shared/utils/property.js';
 import type { FeatureRowField } from '../store/built-in/types.js';
 import type { FeatureValuesRead, InstanceDocument } from '../store/document-access.js';
 import type { Feature, FeatureStyle, PositionAxes } from '../store/types.js';
@@ -189,7 +190,7 @@ function onlyLockOrVisibility(patch: SamePatch): boolean {
 export function createUpdateAllWork(
   layer: Pick<
     InstanceDocument,
-    'readFeatureValues' | 'getFeature' | 'getFeatureProperty' | 'updateFeature'
+    'readFeatureValues' | 'getFeature' | 'getFeatureProperty' | 'getLayer' | 'updateFeature'
   >,
   given: SamePatch | PatchOfLook,
   patchMade: () => void = () => {},
@@ -248,9 +249,20 @@ export function createUpdateAllWork(
     Map<string, Map<number | undefined, Map<string | undefined, KindWrite>>>
   >();
 
-  /** The zoom of creation a kind of row is told by (none for the same patch) */
-  const zoomOf = (createdZoom: unknown): number | undefined =>
-    ofLook && typeof createdZoom === 'number' ? createdZoom : undefined;
+  /**
+   * The zoom a kind of row is told by: the one its width is measured at, its own or that of its
+   * layer (none for the same patch; see `resolveCreatedZoom`)
+   */
+  const zoomOf = (
+    createdZoom: unknown,
+    type: string,
+    layerId: string | undefined,
+  ): number | undefined => {
+    if (!ofLook) return undefined;
+    if (typeof createdZoom === 'number') return createdZoom;
+    if (layerId === undefined || !takesLayerZoom(type)) return undefined;
+    return layerCreatedZoom(layer.getLayer(layerId));
+  };
 
   /** The layer a kind of row is told by (none for the same patch) */
   const layerOf = (read: FeatureValuesRead): string | undefined =>
@@ -327,7 +339,7 @@ export function createUpdateAllWork(
     id: string,
   ): boolean => {
     try {
-      const zoom = zoomOf(createdZoom);
+      const zoom = zoomOf(createdZoom, type, layerId);
       const kind = madeKind(type, style, zoom, layerId) ?? makeKind(type, style, zoom, layerId);
       if (kind.patch !== null && !isChecked(kind, id)) {
         const axes = layer.getFeature(id)?.axes;
@@ -353,7 +365,7 @@ export function createUpdateAllWork(
     layerId: string | undefined,
     id: string,
   ): KindWrite | undefined => {
-    const zoom = zoomOf(createdZoom);
+    const zoom = zoomOf(createdZoom, type, layerId);
     const kind = madeKind(type, style, zoom, layerId);
     if (!ofLook) return kind ?? makeKind(type, style, zoom, layerId);
     return kind && isChecked(kind, id) ? kind : undefined;

@@ -13,7 +13,7 @@ import { toColor } from '../../shared/color.js';
 import type { FeatureStyleConfig } from '../../shared/config/feature-style.js';
 import { generateCirclePolygon } from '../../shared/math/index.js';
 import { coordinatesOf } from '../../shared/utils/coordinates.js';
-import { getCircleRadius, getCreatedZoom } from '../../shared/utils/property.js';
+import { getCircleRadius, resolveCreatedZoom } from '../../shared/utils/property.js';
 import type { Coordinate, Feature, FeatureStyle, Layer } from '../../store/types.js';
 import { StyleRuleCache } from '../cache/style-rule.js';
 import type { GpuLedger } from '../gpu-ledger.js';
@@ -101,12 +101,12 @@ export class FeatureDrawer {
       this.drawPointShape(coord, pointStyle, zoom, feature.id);
     } else if (feature.type === 'LineString') {
       const coords = coordinatesOf(feature) as Coordinate[];
-      const createdZoom = getCreatedZoom(feature) ?? zoom;
+      const createdZoom = resolveCreatedZoom(feature, layer) ?? zoom;
       const strokeStyle = strokeWithOpacity(this.getLineStringStrokeStyle(feature, layer), opacity);
       this.drawLineStringStroke(coords, strokeStyle, projectionData, zoom, createdZoom, feature.id);
     } else if (feature.type === 'Polygon') {
       const rings = coordinatesOf(feature) as Coordinate[][];
-      const createdZoom = getCreatedZoom(feature) ?? zoom;
+      const createdZoom = resolveCreatedZoom(feature, layer) ?? zoom;
       const { fillColor, strokeStyle } = polygonWithOpacity(
         this.getPolygonStyles(feature, layer),
         opacity,
@@ -130,7 +130,7 @@ export class FeatureDrawer {
     } else if (feature.type === 'MultiLineString') {
       // Draw a line for each part
       const parts = coordinatesOf(feature) as Coordinate[][];
-      const createdZoom = getCreatedZoom(feature) ?? zoom;
+      const createdZoom = resolveCreatedZoom(feature, layer) ?? zoom;
       const strokeStyle = strokeWithOpacity(this.getLineStringStrokeStyle(feature, layer), opacity);
       for (let i = 0; i < parts.length; i++) {
         this.drawLineStringStroke(
@@ -145,7 +145,7 @@ export class FeatureDrawer {
     } else if (feature.type === 'MultiPolygon') {
       // Draw a hole-aware polygon for each part
       const parts = coordinatesOf(feature) as Coordinate[][][];
-      const createdZoom = getCreatedZoom(feature) ?? zoom;
+      const createdZoom = resolveCreatedZoom(feature, layer) ?? zoom;
       const { fillColor, strokeStyle } = polygonWithOpacity(
         this.getPolygonStyles(feature, layer),
         opacity,
@@ -171,7 +171,7 @@ export class FeatureDrawer {
     } else if (feature.type === 'Freehand') {
       // Freehand uses the same rendering logic as LineString
       const coords = coordinatesOf(feature) as Coordinate[];
-      const createdZoom = getCreatedZoom(feature) ?? zoom;
+      const createdZoom = resolveCreatedZoom(feature, layer) ?? zoom;
       const strokeStyle = strokeWithOpacity(this.getLineStringStrokeStyle(feature, layer), opacity);
       this.drawLineStringStroke(coords, strokeStyle, projectionData, zoom, createdZoom, feature.id);
     }
@@ -394,7 +394,7 @@ export class FeatureDrawer {
 
     if (!radiusMeters || radiusMeters <= 0) return;
 
-    const createdZoom = getCreatedZoom(feature) ?? zoom;
+    const createdZoom = resolveCreatedZoom(feature, layer) ?? zoom;
     const { fillColor, strokeStyle } = polygonWithOpacity(
       this.getPolygonStyles(feature, layer),
       opacity,

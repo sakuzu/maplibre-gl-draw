@@ -11,7 +11,7 @@
 import type { ProjectionData } from 'maplibre-gl';
 import { generateCirclePolygon } from '../../shared/math/index.js';
 import { coordinatesOf } from '../../shared/utils/coordinates.js';
-import { getCircleRadius, getCreatedZoom } from '../../shared/utils/property.js';
+import { getCircleRadius, resolveCreatedZoom } from '../../shared/utils/property.js';
 import type { Coordinate, Feature, Layer } from '../../store/types.js';
 import { densifyPathForGlobe } from '../globe-subdivision.js';
 import { TerrainContext } from '../terrain/context.js';
@@ -482,8 +482,9 @@ export class BatchManager {
     // passed to the GPU as a negative fixed width and does not go through the shader's zoom
     // conversion (the same convention as retained mode; at scale = 1, 2^(zoom - zoom) = 1, so
     // the look does not change).
-    const fixedWidth = getCreatedZoom(feature) === undefined;
-    const createdZoom = getCreatedZoom(feature) ?? this.zoom;
+    const widthZoom = resolveCreatedZoom(feature, this.layer);
+    const fixedWidth = widthZoom === undefined;
+    const createdZoom = widthZoom ?? this.zoom;
 
     // Compute the effective line width at the current zoom level (with the size factor of the
     // frame, which the shader multiplies into the width, so the dashes follow the drawn width)
@@ -638,8 +639,9 @@ export class BatchManager {
     const { fillColor, strokeStyle } = this.featureDrawer.getPolygonStyles(feature, this.layer);
     // The outline of a feature that has no createdZoom uses a negative fixed width (the same
     // convention as withFixedWidth; the rows packed in chunks have the same).
-    const fixedWidth = getCreatedZoom(feature) === undefined;
-    const createdZoom = getCreatedZoom(feature) ?? this.zoom;
+    const widthZoom = resolveCreatedZoom(feature, this.layer);
+    const fixedWidth = widthZoom === undefined;
+    const createdZoom = widthZoom ?? this.zoom;
     // The drawn width of the outline (with the size factor of the frame; the dashes follow it)
     const effectiveStrokeWidth =
       strokeStyle.width * 2 ** (this.zoom - createdZoom) * this.factors.scale;

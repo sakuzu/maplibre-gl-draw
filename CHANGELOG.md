@@ -18,6 +18,15 @@ These changes will be released as 3.2.0.
 - Added: `FeatureCandidate.layerId`, the layer of the feature `appliesTo` and
   `CompanionProvider.has` are asked about. `appliesTo` is asked again when the
   base style of the layer changes
+- Added: a layer gives a reference zoom to its lines and outlines that have
+  none of their own, with the key `maplibre-gl-draw:createdZoom` in its
+  `metadata`
+  ([Styles](docs/guides/styles.md#the-reference-zoom-of-a-layer)). A feature
+  moved to another layer takes it along, so its width stays.
+  `resolveCreatedZoom` gives the zoom a width is measured at, and
+  `FeatureStyleSample.createdZoom` of `features.updateAll` is that zoom.
+  Points keep their size on the screen. A layer that already held a number
+  there, which had no effect, is drawn with it
 - Changed: the functions of `@sakuzu/maplibre-gl-draw/geometry` are in a
   package of their own, `@sakuzu/geo-shapes`, which is under the Apache
   License 2.0. The library depends on it instead of `polygon-clipping`. The

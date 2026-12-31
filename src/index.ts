@@ -262,6 +262,7 @@ export {
   deriveLegend,
   evaluateStyleRule,
   getStyleRuleChannel,
+  resolveCreatedZoom,
   resolveLayerStyle,
 } from './api/model.js';
 

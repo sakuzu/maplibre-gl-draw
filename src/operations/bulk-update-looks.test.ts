@@ -217,6 +217,39 @@ describe('the function of the looks', () => {
     ]);
   });
 
+  it('is given the zoom of the layer for the lines without one of their own, and not for the points', async () => {
+    draw.layers.create({ id: 'm', name: 'm', metadata: { [ZOOM]: 16 } });
+    const line: [number, number][] = [
+      [0, 0],
+      [1, 1],
+    ];
+    const inputs: FeatureInput[] = [
+      { id: 'a', type: 'LineString', geometry: { type: 'LineString', coordinates: line } },
+      {
+        id: 'b',
+        type: 'LineString',
+        geometry: { type: 'LineString', coordinates: line },
+        properties: { [ZOOM]: 12 },
+      },
+      { id: 'c', type: 'Point', geometry: { type: 'Point', coordinates: [0, 0] } },
+    ];
+    const ids = inputs.map((input) => input.id as string);
+    draw.features.createMany(inputs.map((input) => ({ ...input, layerId: 'm' })));
+    const asked: unknown[] = [];
+    await finish(
+      draw.features.updateAll(ids, (sample) => {
+        asked.push([sample.type, sample.createdZoom]);
+        return widthOfLook(sample);
+      }),
+    );
+    expect(asked).toEqual([
+      ['LineString', 16],
+      ['LineString', 12],
+      ['Point', undefined],
+    ]);
+    expect(ids.map((id) => draw.features.get(id)?.style.strokeWidth)).toEqual([12, 3 / 4, 3]);
+  });
+
   it('writes the document update writes feature by feature, and counts as a patch given whole does', async () => {
     /** The patch of each look: one changes nothing, one is left as it is */
     const patchOf = (sample: FeatureStyleSample): FeaturePatch | null => {

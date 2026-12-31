@@ -164,6 +164,7 @@ const MAIN = [
   'RenderContext',
   'RenderedResource',
   'RenderingOptions',
+  'resolveCreatedZoom',
   'resolveLayerStyle',
   'RestoreOptions',
   'Rotation',

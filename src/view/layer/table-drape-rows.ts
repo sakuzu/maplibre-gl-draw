@@ -16,6 +16,7 @@
  * (`RowStyleSlots`), as the drawing of the rows resolves them.
  */
 
+import { layerCreatedZoom } from '../../shared/utils/property.js';
 import type { DeltaInsert, DrawnRows, RowGroup } from '../../store/built-in/drawn-rows.js';
 import type { DocumentAccess } from '../../store/document-access.js';
 import { hasRowBit } from '../../store/memory/row-filters.js';
@@ -44,13 +45,16 @@ export function drapeRowsOf(
   // What this client hides, read once for the collection
   const hidden = new Set(store.listHidden());
   const filteredRows = store.listFilteredRows();
-  const rows = rowsToDrawOf(reader);
+  // The zoom the widths of the layer read are measured at
+  let layerZoom: number | undefined;
+  const rows = rowsToDrawOf(reader, undefined, () => layerZoom);
   return {
     forEachRow(layerId, visit, hiddenRow) {
       const layer = store.getLayer(layerId);
       if (!layer || layer.visible === false || hidden.has(layerId)) return;
       const table = reader.table(layerId);
       if (!table) return;
+      layerZoom = layerCreatedZoom(layer);
       const filtered = filteredRows.get(layerId);
       const slots = new RowStyleSlots(resolver, rows, layer.styleRule, styleDecisionOf(layer));
       const inserts = new Map<number, DeltaInsert[]>();

@@ -1095,7 +1095,8 @@ in [Coordinate precision](./coordinate-precision.md).
 
 ### Fixed widths in shared batches
 
-Features without a `createdZoom` keep a constant width on screen. `u_zoom`
+Features without a `createdZoom`, of their own or of their layer, keep a
+constant width on screen. `u_zoom`
 is a per-batch uniform, so they could not share a batch with zoom-scaled
 features, which would split the batch and break z-order. A negative stroke
 width is used to express a fixed width instead (see
@@ -1767,6 +1768,11 @@ float lineWidth = strokeWidth * pow(2.0, u_zoom - createdZoom);
 ```
 
 - Lines and polygon outlines scale `strokeWidth` this way
+- The `createdZoom` of a line or an outline is that of the feature, then
+  that of its layer (the same key in `Layer.metadata`; `resolveCreatedZoom`
+  in `shared/utils/property.ts`). Every path of the drawing reads it there,
+  and the packed rows of a layer are packed again when the one of the layer
+  changes
 - Images keep the pixel size they had at `createdZoom`, scaled the same way
 - Computing it on the GPU keeps it out of the vertex data, which is what
   lets retained batches survive zooming
@@ -1791,7 +1797,7 @@ float lineWidth = strokeWidth >= 0.0
 
 Because `u_zoom` is per batch, the convention is what lets fixed-width and
 zoom-scaled features share a batch and keep their z-order. The Store path
-uses it for every feature without a `createdZoom`, in retained and
+uses it for every feature that resolves to no `createdZoom`, in retained and
 immediate mode alike (`withFixedWidth`, `collectPolygons`). Zero means
 something different per renderer: the per-batch `u_width` for lines, and
 no outline for polygons.

@@ -2189,7 +2189,11 @@ export interface Layer {
     styleRule: StyleRule | undefined;
     /** The look its features share; the key is not there for a layer without one */
     baseStyle?: LayerBaseStyle | undefined;
-    /** Values of the user */
+    /**
+     * Values of the user, and one of the library: `maplibre-gl-draw:createdZoom`, the zoom the
+     * widths of its lines and outlines are measured at, for the features without one of their own
+     * ({@link resolveCreatedZoom})
+     */
     metadata: Record<string, unknown> | undefined;
 }
 
@@ -2362,8 +2366,9 @@ export interface FeatureStyleSample {
     /** The style of the features, as they hold it (shared: not to be changed) */
     readonly style: Readonly<FeatureStyle>;
     /**
-     * The zoom the features were created at (`maplibre-gl-draw:createdZoom`), or `undefined`
-     * when they hold none
+     * The zoom the widths of the features are measured at: the one they were created at
+     * (`maplibre-gl-draw:createdZoom`), or that of their layer ({@link resolveCreatedZoom});
+     * `undefined` when there is none
      */
     readonly createdZoom?: number;
     /**
@@ -6477,6 +6482,21 @@ export declare function getStyleRuleChannel(type: FeatureType): 'point' | 'strok
  *   type, or that of the layer when the feature has none
  */
 export declare function resolveLayerStyle(style: FeatureStyle | undefined, layer: Pick<Layer, 'baseStyle'> | undefined, type: FeatureType): FeatureStyle | undefined;
+
+/**
+ * The zoom the width of the line or the outline of a feature is measured at: its own
+ * (`maplibre-gl-draw:createdZoom` in `properties`), then that of its layer (the same key in
+ * `Layer.metadata`), which applies to the lines and the areas of the library only. The width
+ * doubles with each zoom level in from there and halves with each level out.
+ *
+ * An extension that measures a width reads it here, with {@link resolveLayerStyle} for the width.
+ *
+ * @param feature - The feature
+ * @param layer - The layer the feature is in
+ * @returns The zoom, or undefined when neither has one (the width is then the same on the screen
+ *   at every zoom)
+ */
+export declare function resolveCreatedZoom(feature: Pick<Feature, 'type' | 'properties'>, layer: Pick<Layer, 'metadata'> | undefined): number | undefined;
 
 /**
  * The legend entries of a style rule, in the order to show them.

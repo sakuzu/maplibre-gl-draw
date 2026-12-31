@@ -93,6 +93,11 @@ export interface RowsToDraw<G extends object> {
   pictureNumberOf(group: G, row: number): number;
   /** The id of the feature of a row (undefined for none) */
   featureIdOf(group: G, row: number): string | undefined;
+  /**
+   * The zoom the widths of the rows without a created zoom of their own are measured at: that of
+   * the layer they are drawn in (undefined for none, and for a dataset)
+   */
+  readonly layerZoom?: number | undefined;
 }
 
 /**
@@ -101,10 +106,18 @@ export interface RowsToDraw<G extends object> {
  * @param rows The reader of the rows, asked at each read (the reader of the rows as drawn answers
  *   for the sketches applied then)
  * @param pictures The pictures of the points of the layer the rows are drawn in (none when omitted)
+ * @param layerZoom Gives the zoom the widths of the layer are measured at (none when omitted)
  * @internal
  */
-export function rowsToDrawOf(rows: DrawnRows, pictures?: LayerPictures): RowsToDraw<RowGroup> {
+export function rowsToDrawOf(
+  rows: DrawnRows,
+  pictures?: LayerPictures,
+  layerZoom?: () => number | undefined,
+): RowsToDraw<RowGroup> {
   return {
+    get layerZoom() {
+      return layerZoom?.();
+    },
     lengthOf: (group) => group.data.length,
     typeOf: (group, row) => rows.typeOf(group, row),
     hasGeometry: (group, row) => rows.hasGeometry(group, row),

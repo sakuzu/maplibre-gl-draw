@@ -509,17 +509,18 @@ export function rowGeometryOf<G extends object>(
 }
 
 /**
- * The created zoom of a row (undefined when its width is fixed on screen)
+ * The zoom the width of the row of a line or an area is measured at: its created zoom, or that of
+ * its layer (undefined when its width is fixed on screen; see `resolveCreatedZoom`)
  *
  * @internal
  */
 export function rowCreatedZoom<G extends object>(
-  rows: Pick<RowsToDraw<G>, 'attributeOf'>,
+  rows: Pick<RowsToDraw<G>, 'attributeOf' | 'layerZoom'>,
   group: G,
   row: number,
 ): number | undefined {
   const value = rows.attributeOf(group, row, CREATED_ZOOM_KEY);
-  return typeof value === 'number' ? value : undefined;
+  return typeof value === 'number' ? value : rows.layerZoom;
 }
 
 /**

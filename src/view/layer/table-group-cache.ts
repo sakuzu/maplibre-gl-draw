@@ -7,6 +7,7 @@
  */
 
 import type { BBox } from '@sakuzu/geo-shapes/coordinates';
+import { layerCreatedZoom } from '../../shared/utils/property.js';
 import type {
   DeltaPart,
   DrawnRows,
@@ -72,6 +73,8 @@ export interface LayerCache {
   slots: RowStyleSlots | null;
   /** The base style of the layer the slots were made with */
   base: Layer['baseStyle'];
+  /** The zoom the widths of the layer are measured at, for the rows without one of their own */
+  createdZoom: number | undefined;
   companionsGeneration: number;
   /** Advances whenever the rows are to be classified, or their styles resolved, again */
   generation: number;
@@ -171,14 +174,15 @@ export function newLayerCache(
   surfaceKind: TableLayerSurface['kind'],
 ): LayerCache {
   const pictures = new LayerPictures(layerId);
-  return {
+  const cache: LayerCache = {
     layerId,
     pictures,
-    rows: rowsToDrawOf(reader, pictures),
+    rows: rowsToDrawOf(reader, pictures, () => cache.createdZoom),
     groups: new Map(),
     extras: new Map(),
     slots: null,
     base: undefined,
+    createdZoom: undefined,
     companionsGeneration: -1,
     generation: 0,
     rowsStyles: null,
@@ -189,6 +193,28 @@ export function newLayerCache(
     surfaceKind,
     drawnFrame: -1,
   };
+  return cache;
+}
+
+/**
+ * Gives what is kept for a layer the layer as it is now
+ *
+ * @returns Whether its base style is another one, and whether anything of it the styles of the rows
+ *   are resolved with, or packed with (the zoom of the widths), is
+ * @internal
+ */
+export function takeLayer(
+  cache: LayerCache,
+  layer: Layer,
+): { readonly rebased: boolean; readonly restyled: boolean } {
+  const createdZoom = layerCreatedZoom(layer);
+  const rebased = cache.base !== layer.baseStyle;
+  const restyled =
+    rebased || cache.createdZoom !== createdZoom || cache.slots?.rule !== layer.styleRule;
+  cache.layer = layer;
+  cache.base = layer.baseStyle;
+  cache.createdZoom = createdZoom;
+  return { rebased, restyled };
 }
 
 /**
