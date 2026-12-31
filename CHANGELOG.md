@@ -6,10 +6,15 @@ the project follows semantic versioning.
 
 ## [Unreleased]
 
-These changes will be released as 3.3.0. Code written for 3.2 works as it is.
+## [3.3.0] - 2026-12-31
 
-- Changed: the functions of `@sakuzu/maplibre-gl-draw/geometry` are in the
-  library again, which depends on `polygon-clipping` instead of `@sakuzu/geo-shapes`.
+The geometry is part of the library again, and the library no longer depends on
+`@sakuzu/geo-shapes`. Code written for 3.2 works as it is.
+
+### Changed in 3.3.0
+
+- The functions of `@sakuzu/maplibre-gl-draw/geometry` are in the library
+  again, which depends on `polygon-clipping` instead of `@sakuzu/geo-shapes`.
   Their files, in `dist/geometry/`, stay under the Apache License 2.0. The
   package `@sakuzu/geo-shapes` gets no new versions: a program that imports it
   takes the same functions from `@sakuzu/maplibre-gl-draw/geometry`. The
@@ -1905,7 +1910,8 @@ available from Kasika, Inc.
 - A read-only mode and an interaction lock.
 - Plugins, custom modes and custom feature types.
 
-[Unreleased]: https://github.com/sakuzu/maplibre-gl-draw/compare/v3.2.0...HEAD
+[Unreleased]: https://github.com/sakuzu/maplibre-gl-draw/compare/v3.3.0...HEAD
+[3.3.0]: https://github.com/sakuzu/maplibre-gl-draw/compare/v3.2.0...v3.3.0
 [3.2.0]: https://github.com/sakuzu/maplibre-gl-draw/compare/v3.1.1...v3.2.0
 [3.1.1]: https://github.com/sakuzu/maplibre-gl-draw/compare/v3.1.0...v3.1.1
 [3.1.0]: https://github.com/sakuzu/maplibre-gl-draw/compare/v3.0.0...v3.1.0
