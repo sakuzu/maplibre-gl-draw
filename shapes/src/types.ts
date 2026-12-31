@@ -5,7 +5,7 @@
  * Type definitions of the geometry module
  *
  * GeoJSON-compatible array representations. They match the shape of the coordinates of
- * a core Feature structurally, so they can be passed through as they are with no
+ * a GeoJSON geometry structurally, so they can be passed through as they are with no
  * conversion. The geometry module does not depend on external type definitions; the
  * coordinate types are self-contained in this file alone.
  */

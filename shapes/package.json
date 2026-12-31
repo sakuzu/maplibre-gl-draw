@@ -40,6 +40,13 @@
     },
     "./package.json": "./package.json"
   },
+  "typesVersions": {
+    "*": {
+      "coordinates": [
+        "./dist/coordinates.d.ts"
+      ]
+    }
+  },
   "sideEffects": false,
   "engines": {
     "node": ">=22"

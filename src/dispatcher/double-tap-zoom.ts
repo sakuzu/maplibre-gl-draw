@@ -31,8 +31,9 @@ export interface DoubleTapZoom {
    *
    * The handlers of MapLibre read an event after the listeners of the map, and one that is off is
    * passed over. It is on again in a microtask, which runs once they have read the event. The
-   * microtask is queued before the delivery, so an application that turns the zoom off on the
-   * event, at once or in a microtask of its own, keeps it off.
+   * microtask is queued before the delivery, so a receiver that turns the zoom off on the event, at
+   * once or in a microtask of its own, keeps it off. A listener the application added to the map
+   * after this one cannot: the zoom is off already then, and nothing tells that call from no call.
    *
    * @param deliver - Tells the receivers, and returns the point of the double tap it formed. The
    *   map zooms in about it, unless a receiver prevented the default action of the event

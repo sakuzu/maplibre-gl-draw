@@ -134,6 +134,10 @@ published files to the tagged commit.
    node scripts/check-shapes-published.mjs
    ```
 
+   When one commit releases both, leave this check until step 5: push the
+   commit first, release the geometry from it, run the check, and push the
+   tag of the library last.
+
 2. Set the new version without committing yet (`major`, `minor` or
    `patch`, as the first sentence of the `## [Unreleased]` section
    names it).

@@ -25,7 +25,10 @@ if (status !== 0 || stdout.trim() !== version) {
 const tag = `shapes-v${version}`;
 // A checkout of a workflow has the released commit only
 const git = (...args) => spawnSync('git', args, { encoding: 'utf8', cwd: ROOT });
-if (git('fetch', '--depth=1', 'origin', `refs/tags/${tag}`).status !== 0) {
+// --depth would cut the history of a full clone, so only a shallow one is fetched into with it
+const isShallow = git('rev-parse', '--is-shallow-repository').stdout.trim() === 'true';
+const depth = isShallow ? ['--depth=1'] : [];
+if (git('fetch', ...depth, 'origin', `refs/tags/${tag}`).status !== 0) {
   console.error(`the tag ${tag} cannot be fetched`);
   process.exit(1);
 }
