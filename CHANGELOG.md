@@ -6,46 +6,58 @@ the project follows semantic versioning.
 
 ## [Unreleased]
 
-These changes will be released as 3.2.0.
+## [3.2.0] - 2026-12-31
 
-- Added: `extensions.layerPictures` draws the `Point` features of the layers
-  with pictures, such as emoji or map symbols, picked by the style of the
-  point and by the value of one attribute. They are drawn in batches, in the
-  order of the layer
+An extension draws the points of the layers with pictures in batches, and a
+layer gives its lines and outlines the zoom their widths are measured at. The
+geometry is a package of its own, `@sakuzu/geo-shapes`, for programs that need
+no map. Code written for 3.1 works as it is.
+
+### Added in 3.2.0
+
+- `extensions.layerPictures` draws the `Point` features of the layers with
+  pictures, such as emoji or map symbols, picked by the style of the point and
+  by the value of one attribute. They are drawn in batches, in the order of
+  the layer
   ([Custom types](docs/guides/custom-types.md#drawing-the-points-of-the-layers-with-pictures)).
   The types are `LayerPointPictures`, `LayerPicturePicker` and
-  `LayerPicturesApi`
-- Added: `FeatureCandidate.layerId`, the layer of the feature `appliesTo` and
+  `LayerPicturesApi`.
+- `FeatureCandidate.layerId`, the layer of the feature `appliesTo` and
   `CompanionProvider.has` are asked about. `appliesTo` is asked again when the
-  base style of the layer changes
-- Added: a layer gives a reference zoom to its lines and outlines that have
-  none of their own, with the key `maplibre-gl-draw:createdZoom` in its
-  `metadata`
+  base style of the layer changes.
+- A layer gives a reference zoom to its lines and outlines that have none of
+  their own, with the key `maplibre-gl-draw:createdZoom` in its `metadata`
   ([Styles](docs/guides/styles.md#the-reference-zoom-of-a-layer)). A feature
   moved to another layer takes it along, so its width stays.
   `resolveCreatedZoom` gives the zoom a width is measured at, and
   `FeatureStyleSample.createdZoom` of `features.updateAll` is that zoom.
   Points keep their size on the screen. A layer that already held a number
-  there, which had no effect, is drawn with it
-- Changed: the functions of `@sakuzu/maplibre-gl-draw/geometry` are in a
-  package of their own, `@sakuzu/geo-shapes`, which is under the Apache
-  License 2.0. The library depends on it instead of `polygon-clipping`. The
-  entry gives the same functions as before, and code that imports it works as
-  it is. A page that names its modules in an import map, or a project that
-  lists the packages it allows, adds `@sakuzu/geo-shapes` and its entry
-  `@sakuzu/geo-shapes/coordinates`
-- Fixed: a double click on a feature that is not selected no longer zooms the
-  map when its second click starts the interaction of a plugin, such as a text
-  field
-- Fixed: a double tap on a feature, or while drawing, no longer zooms the map,
-  as a double click does not. Two taps too far apart to be a double click, more
-  than 300 ms or 20 pixels, no longer zoom it either
-- Fixed: a point of a layer whose `pointRadius` is 0 is drawn and hit at that
-  size, as a row of a dataset is, and not at the default one
-- Fixed: every feature of a selection of more than 1,024, and of a highlight,
-  has its frame again where a definition overrides its type and takes only some
-  of its features (`appliesTo`), as the points with an icon of an extension.
-  The features the definition left to the built-in type had none
+  there, which had no effect, is drawn with it.
+
+### Changed in 3.2.0
+
+- The functions of `@sakuzu/maplibre-gl-draw/geometry` are in a package of
+  their own, `@sakuzu/geo-shapes`, which is under the Apache License 2.0. The
+  library depends on it instead of `polygon-clipping`. The entry gives the
+  same functions as before, and code that imports it works as it is. A page
+  that names its modules in an import map, or a project that lists the
+  packages it allows, adds `@sakuzu/geo-shapes` and its entry
+  `@sakuzu/geo-shapes/coordinates`.
+
+### Fixed in 3.2.0
+
+- A double click on a feature that is not selected no longer zooms the map
+  when its second click starts the interaction of a plugin, such as a text
+  field.
+- A double tap on a feature, or while drawing, no longer zooms the map, as a
+  double click does not. Two taps too far apart to be a double click, more
+  than 300 ms or 20 pixels, no longer zoom it either.
+- A point of a layer whose `pointRadius` is 0 is drawn and hit at that size,
+  as a row of a dataset is, and not at the default one.
+- Every feature of a selection of more than 1,024, and of a highlight, has
+  its frame again where a definition overrides its type and takes only some of
+  its features (`appliesTo`), as the points with an icon of an extension. The
+  features the definition left to the built-in type had none.
 
 ## [3.1.1] - 2026-12-30
 
@@ -1881,7 +1893,8 @@ available from Kasika, Inc.
 - A read-only mode and an interaction lock.
 - Plugins, custom modes and custom feature types.
 
-[Unreleased]: https://github.com/sakuzu/maplibre-gl-draw/compare/v3.1.1...HEAD
+[Unreleased]: https://github.com/sakuzu/maplibre-gl-draw/compare/v3.2.0...HEAD
+[3.2.0]: https://github.com/sakuzu/maplibre-gl-draw/compare/v3.1.1...v3.2.0
 [3.1.1]: https://github.com/sakuzu/maplibre-gl-draw/compare/v3.1.0...v3.1.1
 [3.1.0]: https://github.com/sakuzu/maplibre-gl-draw/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/sakuzu/maplibre-gl-draw/compare/v2.2.0...v3.0.0
