@@ -62,8 +62,11 @@ afterAll(async () => {
   await browser?.close();
 });
 
-/** The sizes of the page: the frame of docs/examples/playground.md in a small window, also at its
- * lowest, a wide window, a phone, the frame in a wide window, and a window where the width beside the layer panel limits the drawing */
+/**
+ * The sizes of the page: the frame of docs/examples/playground.md in a small window, also at its
+ * lowest, a wide window, a phone, the frame in a wide window, and a window where the width beside
+ * the layer panel limits the drawing
+ */
 const SIZES = [
   { width: 688, height: 560 },
   { width: 688, height: 420 },
@@ -115,12 +118,24 @@ async function open(
   return { page, context, errors };
 }
 
-/** Waits until the drawing of the scene is in and the map has settled */
+/**
+ * Waits until the drawing of the scene is in and the map has drawn it. The page is ready before
+ * that, and software WebGL then stops it for some ten seconds to compile the shaders of the first
+ * drawing, which a wait after a click would run out in.
+ */
 async function ready(page: Page): Promise<void> {
   await page.waitForFunction(
     () => document.documentElement.dataset.showcase === 'ready',
     undefined,
     { timeout: testTimeout(30_000) },
+  );
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        const { map } = window as unknown as E2EWindow;
+        map.once('idle', () => resolve());
+        map.triggerRepaint();
+      }),
   );
   await settle(page);
 }
