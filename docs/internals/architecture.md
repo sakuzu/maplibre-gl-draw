@@ -201,15 +201,17 @@ Every area has a height. From the bottom: `geometry/`; `shared/` together
 with `src/messages.ts`; `extension/`; `store/`; `view/`; `dataset/`;
 `operations/` and `snapping/` at the same height; `modes/`; `dispatcher/`;
 `api/`; and the entry file `src/index.ts`, with `src/webgl/` at the same
-height. An import
-may point to a lower area or stay inside its own area, with the exceptions
-of rules 4, 5, 6, 9 and 10.
+height. An import may point to a lower area or stay inside its own area,
+with the exceptions of rules 4, 5, 6, 7, 9 and 10.
 
 - A runtime import against the rules fails the check.
 - A runtime import cycle between files fails the check.
 - An import of `src/webgl/` from outside it fails the check, even a
   type-only one (rule 10).
-- A type-only import against the rules (`import type`, `export type`, an
+- An import of a file of `src/geometry/` other than `index.ts` and
+  `coordinates.ts` from outside it fails the check, even a type-only one
+  (rule 7).
+- Any other type-only import against the rules (`import type`, `export type`, an
   import whose specifiers are all `type X`, or `import('...')` in a type
   position) is listed but does not fail. Types are erased at build time,
   so it adds no edge to the running code.
