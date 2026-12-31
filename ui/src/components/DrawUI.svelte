@@ -16,7 +16,7 @@
     type ShellLayout,
     type Shortcut,
   } from '@sakuzu/kata/svelte';
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { type ActionsState, actionShortcuts } from '../actions.js';
   import type { BasemapControl } from '../basemaps.js';
   import type { StyleEdits } from '../inspector/style-edits.js';
@@ -82,6 +82,7 @@
     actions,
     actionsTitle,
     actionsOpen = true,
+    layersOpen = true,
     corner,
   }: {
     draw: DrawUIDraw & LayerPanelDraw & LegendDraw & InspectorDraw;
@@ -121,6 +122,8 @@
     actionsTitle?: string;
     /** Whether the card of the actions starts unfolded */
     actionsOpen?: boolean;
+    /** Whether the left region is open at the start */
+    layersOpen?: boolean;
     /** The element whose bottom left corner holds maplibre-gl's controls (the map's container) */
     corner?: HTMLElement | null;
   } = $props();
@@ -166,9 +169,9 @@
       : [],
   );
   const side = $derived(left.get());
-  // The left region is open at first; the shell closes it (Escape, the scrim, the sheet's close
+  // The left region is open at first, unless the application asks for it closed; the shell closes it (Escape, the scrim, the sheet's close
   // button) and Shift+L opens and closes it
-  let leftOpen = $state(true);
+  let leftOpen = $state(untrack(() => layersOpen));
   const LAYERS_ICON = Layers as unknown as IconComponent;
   const leftKeys = $derived<Shortcut[]>(
     shortcuts && side

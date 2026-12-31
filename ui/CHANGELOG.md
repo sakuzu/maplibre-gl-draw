@@ -7,6 +7,12 @@ follows semantic versioning.
 
 ## [Unreleased]
 
+### Added
+
+- `layersOpen: false` of `createDrawUI` starts with the left panel (the
+  layers and the legend) closed, behind its button at the top left of
+  the map, for a map in a small frame. The button and Shift+L open it.
+
 ## [2.1.0] - 2026-12-29
 
 Built with kata 2.0.0: the rows of the layer panel are dragged in a new

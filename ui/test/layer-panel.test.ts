@@ -670,10 +670,44 @@ describe('createDrawUI on the left', () => {
     expect(reopen()).toBeNull();
   });
 
+  it('starts with the left region closed with layersOpen: false, and its button and Shift+L open it', () => {
+    const left = (ui: DrawUI) => ui.element.querySelector('[data-region="left"]');
+    const button = (ui: DrawUI) =>
+      ui.element.querySelector<HTMLButtonElement>('[data-role="reopen"] button');
+    const opened: Array<[string, (ui: DrawUI) => void]> = [
+      ['the button', (ui) => button(ui)?.click()],
+      [
+        'Shift+L',
+        () =>
+          document.body.dispatchEvent(
+            new KeyboardEvent('keydown', {
+              key: 'L',
+              shiftKey: true,
+              bubbles: true,
+              cancelable: true,
+            }),
+          ),
+      ],
+    ];
+    for (const [name, open] of opened) {
+      const ui = createDrawUI(sample().asDraw, { layersOpen: false });
+      flushSync();
+      expect(left(ui), name).toBeNull();
+      expect(button(ui), name).not.toBeNull();
+      open(ui);
+      flushSync();
+      expect(left(ui), name).not.toBeNull();
+      expect(button(ui), name).toBeNull();
+      ui.destroy();
+    }
+  });
+
   it('has no button to open a left region it does not have', () => {
     const fake = sample();
-    const ui = createDrawUI(fake.asDraw, { layers: false, legend: false });
+    const ui = createDrawUI(fake.asDraw, { layers: false, legend: false, layersOpen: false });
     handle = ui;
+    flushSync();
+    expect(ui.element.querySelector('[data-role="reopen"]')).toBeNull();
     document.body.dispatchEvent(
       new KeyboardEvent('keydown', { key: 'L', shiftKey: true, bubbles: true, cancelable: true }),
     );

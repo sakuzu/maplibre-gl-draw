@@ -145,6 +145,12 @@ export interface DrawUIOptions extends BasemapOptions {
    * folded whatever this says. A press on its title folds and unfolds it
    */
   actionsOpen?: boolean;
+  /**
+   * Whether the left panel (the layers and the legend) is open at the start; true when left out.
+   * Closed, it is a button at the top left of the map, which opens it, as Shift+L does: for a map
+   * in a small frame, which the panel would cover. It is read once, whatever the width of the map
+   */
+  layersOpen?: boolean;
 }
 
 /**

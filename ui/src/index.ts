@@ -277,6 +277,7 @@ export function createDrawUI(draw: Draw, options: DrawUIOptions = {}): DrawUI {
       actions,
       actionsTitle: options.actionsTitle,
       actionsOpen: options.actionsOpen,
+      layersOpen: options.layersOpen,
       corner: map.getContainer(),
     },
   });
