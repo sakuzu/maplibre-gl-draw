@@ -38,7 +38,8 @@ These changes will be released as 3.2.0.
   map when its second click starts the interaction of a plugin, such as a text
   field
 - Fixed: a double tap on a feature, or while drawing, no longer zooms the map,
-  as a double click does not
+  as a double click does not. Two taps too far apart to be a double click, more
+  than 300 ms or 20 pixels, no longer zoom it either
 - Fixed: a point of a layer whose `pointRadius` is 0 is drawn and hit at that
   size, as a row of a dataset is, and not at the default one
 - Fixed: every feature of a selection of more than 1,024, and of a highlight,

@@ -500,8 +500,9 @@ long press, double tap) are closed inside the normalizer. Further rules:
   the canvas.
 - A mode consumes a `dblclick` by returning `true` and a key with
   `originalEvent.preventDefault()`; the normalizer then also keeps
-  maplibre's double click zoom, its double tap zoom or its keyboard handler
-  from acting on it.
+  maplibre's double click zoom or its keyboard handler from acting on it. A
+  double tap zooms the map only when it was delivered as a `dblclick` and
+  nothing consumed it (`src/dispatcher/tap-zoom-guard.ts`).
 
 How maplibre's own handlers are kept intact is described in
 [maplibre-coupling.md](./maplibre-coupling.md).
@@ -566,7 +567,7 @@ The methods are all optional:
 - Pointer: `onClick`, `onDoubleClick`, `onMouseMove`, `onMouseDown`,
   `onMouseUp`, `onDragStart`, `onDragMove`, `onDragEnd`, `onDragCancel`.
   `onMouseDown` returns `true` to consume the press, which stops it from
-  reaching maplibre
+  reaching maplibre, and `onDoubleClick` to keep maplibre from zooming
 - Keyboard: `onKeyDown`, `onKeyUp`
 - Vertices while drawing: `undoVertex`, `redoVertex`
 - Snapping: `isSnapEnabledFor(type)` declines snapping per input kind;

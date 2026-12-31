@@ -301,6 +301,74 @@ describe('drawing with the real pointer on a flat map', () => {
     expect(await mode(page)).toBe('select');
   });
 
+  it('zooms on a double tap on the empty map only, not on a feature or while drawing', async () => {
+    await clearAll(page);
+    const start = await page.evaluate(() => (window as unknown as E2EWindow).map.getZoom());
+    const cdp = await page.context().newCDPSession(page);
+    let time = Date.now() / 1000;
+    /** Two taps of a finger, their events stamped, so a slow page does not change the gap */
+    async function twoTaps(first: PagePoint, second: PagePoint, gapMs: number): Promise<number> {
+      time += 2;
+      for (const [point, at0] of [
+        [first, 0],
+        [second, gapMs / 1000],
+      ] as const) {
+        const touchPoints = [{ x: point.x, y: point.y }];
+        const timestamp = time + at0;
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints, timestamp });
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchEnd',
+          touchPoints: [],
+          timestamp: timestamp + 0.03,
+        });
+      }
+      // Long enough for the zoom animation
+      await page.waitForTimeout(400);
+      await settle(page);
+      return page.evaluate((zoom) => {
+        const { map } = window as unknown as E2EWindow;
+        const zoomed = map.getZoom() - zoom;
+        map.jumpTo({ zoom, center: [139.7, 35.68] });
+        return zoomed;
+      }, start);
+    }
+
+    // On the empty map
+    expect(await twoTaps(at(0, 0), at(0, 0), 150)).toBeCloseTo(1, 6);
+    expect(await twoTaps(at(0, 0), at(0, 0), 150)).toBeCloseTo(1, 6);
+
+    // On a feature: a double tap, and two taps MapLibre alone pairs (in time, in distance)
+    const ring = await Promise.all(
+      [at(-60, -60), at(60, -60), at(60, 60), at(-60, 60), at(-60, -60)].map((p) =>
+        lngLatOf(page, p),
+      ),
+    );
+    await page.evaluate((coordinates) => {
+      (window as unknown as E2EWindow).draw.features.create({
+        type: 'Polygon',
+        geometry: { type: 'Polygon', coordinates: [coordinates] },
+      });
+    }, ring);
+    await settle(page);
+    expect(await twoTaps(at(0, 0), at(0, 0), 150)).toBe(0);
+    expect(await selectedIds(page)).toHaveLength(1);
+    expect(await twoTaps(at(0, 0), at(0, 0), 400)).toBe(0);
+    expect(await twoTaps(at(0, 0), at(25, 0), 150)).toBe(0);
+
+    // While drawing: two vertices 25 pixels apart, then a double tap
+    await setMode(page, 'drawLine');
+    expect(await twoTaps(at(-120, 100), at(-95, 100), 200)).toBe(0);
+    expect(await isDrawing(page)).toBe(true);
+    expect(await twoTaps(at(120, 100), at(120, 100), 150)).toBe(0);
+    expect(await isDrawing(page)).toBe(false);
+
+    expect(
+      await page.evaluate(() => (window as unknown as E2EWindow).map.doubleClickZoom.isEnabled()),
+    ).toBe(true);
+    await cdp.detach();
+    await clearAll(page);
+  });
+
   it('leaves the pan on after a freehand click, and a double click does not zoom the map', async () => {
     await clearAll(page);
     const zoom = await page.evaluate(() => (window as unknown as E2EWindow).map.getZoom());
