@@ -62,14 +62,15 @@ afterAll(async () => {
   await browser?.close();
 });
 
-/** The sizes of the page: the frame of docs/examples/playground.md, also at its lowest, a wide
- * window, a phone, and a window where the width beside the layer panel limits the drawing */
+/** The sizes of the page: the frame of docs/examples/playground.md in a small window, also at its
+ * lowest, a wide window, a phone, the frame in a wide window, and a window where the width beside the layer panel limits the drawing */
 const SIZES = [
   { width: 688, height: 560 },
   { width: 688, height: 420 },
   { width: 1440, height: 860 },
   { width: 390, height: 760 },
-  { width: 1100, height: 1000 },
+  { width: 1040, height: 640 },
+  { width: 1280, height: 1300 },
 ];
 
 /**

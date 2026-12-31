@@ -41,8 +41,9 @@ const draw = createDraw(map, {
 });
 
 // 2. The standard UI: the tools, the layers and the features selected. None over a scene that
-// shows the map alone. The layer panel starts open where there is room for it beside the drawing
-const layersOpen = map.getContainer().clientWidth >= 1024;
+// shows the map alone. The layer panel starts open where the inspector leaves the
+// map half the width beside it, which the frame of the page of the playground does not
+const layersOpen = map.getContainer().clientWidth >= 1280;
 const ui = scene?.mapOnly
   ? null
   : createDrawUI(draw, {
