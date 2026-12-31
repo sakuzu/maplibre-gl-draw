@@ -6,12 +6,7 @@
  * their groups, groups moved and placed, and a group made with features put in it
  */
 
-import { drawProperties } from '../../../shared/properties.js';
-import {
-  getCreatedZoom,
-  layerCreatedZoom,
-  takesLayerZoom,
-} from '../../../shared/utils/property.js';
+import { layerCreatedZoom, zoomTaken } from '../../../shared/utils/property.js';
 import { countWork, type WorkCounts } from '../../../shared/work-counts.js';
 import type {
   FeatureRowField,
@@ -87,21 +82,13 @@ export function createMoveWrites(
   };
 
   /**
-   * The attributes a feature takes to another layer: the zoom its width is measured at, when it has
-   * it from the layer it leaves and the other layer would give it another, so that its width stays
-   * (undefined when it takes nothing). The moves a user makes write it; `features.restore` puts
-   * back what the rows held.
+   * What a feature takes to another layer (see `zoomTaken`). The moves a user makes write it;
+   * `features.restore` puts back what the rows held.
    */
-  const zoomTaken = (
-    feature: Feature,
-    layerId: string,
-  ): Pick<Feature, 'properties'> | undefined => {
-    if (feature.layerId === layerId || !takesLayerZoom(feature.type)) return undefined;
-    const createdZoom = layerCreatedZoom(getLayer(feature.layerId));
-    if (createdZoom === undefined || getCreatedZoom(feature) !== undefined) return undefined;
-    if (createdZoom === layerCreatedZoom(getLayer(layerId))) return undefined;
-    return { properties: { ...feature.properties, ...drawProperties({ createdZoom }) } };
-  };
+  const takenTo = (feature: Feature, layerId: string): Pick<Feature, 'properties'> | undefined =>
+    feature.layerId === layerId
+      ? undefined
+      : zoomTaken(feature, getLayer(feature.layerId), getLayer(layerId));
 
   /** Moves features: false when the Store refused one of the writes (see `attempt`) */
   const moveFeatures = (ids: readonly string[], to: MoveDestination): boolean =>
@@ -126,7 +113,7 @@ export function createMoveWrites(
         if (feature.layerId !== layerId || feature.groupId !== undefined) {
           updateFeatureRow(
             id,
-            { layerId, groupId: undefined, ...zoomTaken(feature, layerId) },
+            { layerId, groupId: undefined, ...takenTo(feature, layerId) },
             {
               parent: layerId,
               key: keys[i],
@@ -155,7 +142,7 @@ export function createMoveWrites(
         if (feature.groupId !== groupId) {
           updateFeatureRow(
             id,
-            { layerId: group.layerId, groupId, ...zoomTaken(feature, group.layerId) },
+            { layerId: group.layerId, groupId, ...takenTo(feature, group.layerId) },
             {
               parent: groupId,
               key: keys[i],
@@ -251,7 +238,7 @@ export function createMoveWrites(
       told();
     }, notify.writeSource());
 
-  /** Writes to the features of a group what they take to another layer (see `zoomTaken`) */
+  /** Writes to the features of a group what they take to another layer (see `takenTo`) */
   const takeZooms = (id: string, layerId: string): void => {
     const source = store.getGroup(id)?.layerId;
     if (source === undefined || source === layerId) return;
@@ -261,7 +248,7 @@ export function createMoveWrites(
     beforeWrite(memberIds);
     for (const memberId of memberIds) {
       const member = getFeature(memberId);
-      const taken = member && zoomTaken(member, layerId);
+      const taken = member && takenTo(member, layerId);
       if (taken) updateFeatureRow(memberId, taken);
     }
   };

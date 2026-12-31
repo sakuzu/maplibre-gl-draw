@@ -153,7 +153,8 @@ export interface GroupsCollection {
    */
   deleteMany(ids: readonly string[]): boolean;
   /**
-   * Moves a group to another layer, or to another position in its layer.
+   * Moves a group to another layer, or to another position in its layer. Its features take to
+   * another layer what they take with `features.move`.
    *
    * @returns True when it moved, false when the move is refused (read-only, a lock)
    * @throws `DrawError` with the code `notFound` when the group or the target does not

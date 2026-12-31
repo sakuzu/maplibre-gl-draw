@@ -249,7 +249,7 @@ export interface EngineModeContext {
    * When it is true, a mode writes the zoom of the commit into `properties` under
    * `maplibre-gl-draw:createdZoom`, and the widths of the feature grow and shrink with the map
    * from there. When it is false, it writes no created zoom and the widths stay the same on
-   * the screen.
+   * the screen, unless the layer has a zoom of its own (`resolveCreatedZoom`).
    */
   scaleWithZoom: boolean;
 }

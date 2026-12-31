@@ -16,7 +16,9 @@ import { DRAW_PROPERTY_KEYS } from '../../shared/properties.js';
 import { settle } from '../../test-support/turns.js';
 import { createCountedInstance } from '../../test-utils.js';
 import { BatchManager } from '../renderers/batch-manager.js';
+import type { FeatureDrawer } from '../renderers/drawer.js';
 import { SDFLineRenderer } from '../renderers/line/sdf-line.js';
+import { FillShaderManager } from '../renderers/polygon/fill.js';
 import { SDFPolygonRenderer } from '../renderers/polygon/sdf-polygon.js';
 import { type RowsChunk, RowsRenderer } from '../renderers/rows/rows-renderer.js';
 import { collectDrapeElements } from '../terrain/drape/pass.js';
@@ -107,6 +109,7 @@ function settledManager(instance: Instance): BatchManager {
 }
 
 const DRAPE = 'the drape of the terrain';
+const DRAPE_ALONE = 'the drape of the terrain, feature by feature';
 
 /** What each way of drawing gives the widths of the feature of a scene */
 const WAYS: Readonly<Record<string, (instance: Instance) => unknown>> = {
@@ -157,12 +160,39 @@ const WAYS: Readonly<Record<string, (instance: Instance) => unknown>> = {
       ({ strokeWidthPx, widthZoom }) => [strokeWidthPx, widthZoom],
     );
   },
+  [DRAPE_ALONE]: (instance) => {
+    const styles = settledManager(instance).getRetainedRenderers()?.styles;
+    if (!styles) throw new Error('the instance draws no rows');
+    const { store } = instance.engine.context;
+    return collectDrapeElements(store, styles, 1, 1, [], (feature) => feature).elements.map(
+      ({ strokeWidthPx, widthZoom }) => [strokeWidthPx, widthZoom],
+    );
+  },
+  'a feature drawn alone': (instance) => {
+    const drawn: unknown[] = [];
+    const { featureDrawer } = settledManager(instance) as unknown as {
+      featureDrawer: FeatureDrawer;
+    };
+    vi.spyOn(FillShaderManager.prototype, 'drawPolygonRings').mockImplementation(() => {});
+    vi.spyOn(FillShaderManager.prototype, 'drawPolygon').mockImplementation(() => {});
+    vi.spyOn(SDFLineRenderer.prototype, 'draw').mockImplementation((_, style, options) => {
+      drawn.push([style.width, options.createdZoom]);
+    });
+    vi.spyOn(SDFLineRenderer.prototype, 'drawClosed').mockImplementation((_, style, options) => {
+      drawn.push([style.width, options.createdZoom]);
+    });
+    const { store } = instance.engine.context;
+    const feature = store.getFeature(FEATURE);
+    if (!feature) throw new Error('the feature is gone');
+    featureDrawer.drawFeature(feature, {} as ProjectionData, 14, store.getLayer(LAYER));
+    return drawn;
+  },
 };
 
 describe('the zoom of a layer', () => {
   for (const [way, widthsOf] of Object.entries(WAYS)) {
     // A Circle is not put on the drape
-    const types = way === DRAPE ? STROKED.filter(([type]) => type !== 'Circle') : STROKED;
+    const types = way.startsWith(DRAPE) ? STROKED.filter(([type]) => type !== 'Circle') : STROKED;
     it.each(types)(`gives a %s its width in ${way}`, (type, geometry) => {
       const widths = (place: Place) => {
         const given = widthsOf(sceneOf(type, geometry, place));

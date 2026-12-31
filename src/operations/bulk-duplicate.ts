@@ -24,6 +24,7 @@
  */
 
 import { axesField } from '../shared/utils/position-axes.js';
+import { zoomTaken } from '../shared/utils/property.js';
 import type { CreatedPlace, InstanceDocument } from '../store/document-access.js';
 import type { DocumentFeature, MadeFeature } from '../store/types.js';
 import type { BulkBatchWork } from './bulk-work.js';
@@ -39,6 +40,7 @@ export interface DuplicateDeps {
     InstanceDocument,
     | 'getFeature'
     | 'getGroup'
+    | 'getLayer'
     | 'countGroupFeatures'
     | 'listGroupFeatureIds'
     | 'createFeaturesAt'
@@ -128,18 +130,23 @@ export function createDuplicateWork(deps: DuplicateDeps): BulkBatchWork {
             groupId = undefined;
           }
         }
+        // A group of copies may be in another layer than its original, moved since it was made
+        const layerId =
+          (groupId !== undefined && layer.getGroup(groupId)?.layerId) || original.layerId;
         const copy: MadeFeature<DocumentFeature> = {
           id: copyId,
           type: original.type,
           geometry: original.geometry,
           ...axesField(original.axes),
-          // A group of copies may be in another layer than its original, moved since it was made
-          layerId: (groupId !== undefined && layer.getGroup(groupId)?.layerId) || original.layerId,
+          layerId,
           groupId,
           properties: original.properties,
           style: original.style,
           visible: original.visible,
           locked: original.locked,
+          // As the copies already in it took when it was moved
+          ...(layerId !== original.layerId &&
+            zoomTaken(original, layer.getLayer(original.layerId), layer.getLayer(layerId))),
         };
         copies.push(copy as DocumentFeature);
         places.push(place);

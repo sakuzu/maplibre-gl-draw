@@ -299,4 +299,47 @@ describe('features.duplicate', () => {
     expect(operations.size).toBe(1);
     expect(draw.features.count()).toBe(600);
   });
+
+  it('gives the copies made after their group went to another layer the zoom of the layer they are from', async () => {
+    const zoom = 'maplibre-gl-draw:createdZoom';
+    draw.layers.create({ id: 'at15', name: 'at15', metadata: { [zoom]: 15 } });
+    draw.layers.create({ id: 'at9', name: 'at9', metadata: { [zoom]: 9 } });
+    const ids = Array.from({ length: 300 }, (_, i) => `n${i}`);
+    draw.features.createMany(
+      ids.map((id, i) => ({
+        id,
+        type: 'LineString',
+        layerId: 'at15',
+        geometry: {
+          type: 'LineString',
+          coordinates: [
+            [i * 0.001, 0],
+            [i * 0.001, 1],
+          ],
+        },
+      })),
+    );
+    draw.groups.create({ id: 'g', featureIds: ids });
+    const original = store.createRows.bind(store);
+    store.createRows = (values) => {
+      clock += values.ids.length;
+      return original(values);
+    };
+    let parts = 0;
+    let copies: string | undefined;
+    draw.document.subscribe(() => {
+      parts += 1;
+      if (copies !== undefined) return;
+      copies = draw.groups.list().find((group) => group.id !== 'g')?.id;
+      if (copies === undefined) return;
+      const moved = copies;
+      setTimeout(() => draw.groups.move(moved, { layerId: 'at9' }), 0);
+    });
+    const counts = await finish(draw.features.duplicate(ids));
+    expect(parts).toBeGreaterThan(2);
+    const made = copiesOf(counts).map((id) => draw.features.get(id));
+    expect(made).toHaveLength(300);
+    expect(new Set(made.map((copy) => copy?.layerId))).toEqual(new Set(['at9']));
+    expect(new Set(made.map((copy) => copy?.properties[zoom]))).toEqual(new Set([15]));
+  });
 });

@@ -9,7 +9,12 @@
  * shared/properties.ts, which own their keys.
  */
 
-import { getDrawProperty, readDrawProperty, setDrawProperty } from '../properties.js';
+import {
+  drawProperties,
+  getDrawProperty,
+  readDrawProperty,
+  setDrawProperty,
+} from '../properties.js';
 import type { Feature, FeatureType, ImageProperties, Layer } from '../types/model.js';
 
 /**
@@ -69,6 +74,25 @@ export function resolveCreatedZoom(
   const own = getDrawProperty(feature, 'createdZoom');
   if (own !== undefined) return own;
   return takesLayerZoom(feature.type) ? layerCreatedZoom(layer) : undefined;
+}
+
+/**
+ * The attributes a feature takes from a layer to another: the zoom its width is measured at, when it
+ * has it from the first and the other would give it another, so that its width stays (undefined when
+ * it takes nothing)
+ *
+ * @internal
+ */
+export function zoomTaken(
+  feature: Pick<Feature, 'type' | 'properties'>,
+  from: Pick<Layer, 'metadata'> | undefined,
+  to: Pick<Layer, 'metadata'> | undefined,
+): Pick<Feature, 'properties'> | undefined {
+  if (!takesLayerZoom(feature.type)) return undefined;
+  const createdZoom = layerCreatedZoom(from);
+  if (createdZoom === undefined || createdZoom === layerCreatedZoom(to)) return undefined;
+  if (getDrawProperty(feature, 'createdZoom') !== undefined) return undefined;
+  return { properties: { ...feature.properties, ...drawProperties({ createdZoom }) } };
 }
 
 /**

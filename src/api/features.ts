@@ -302,13 +302,18 @@ export interface FeaturesCollection {
    * Moves a feature to another layer, into a group or out of its group; `index` of the
    * target sets its position there.
    *
+   * A line or an area that has the zoom its width is measured at from the layer it leaves
+   * (`resolveCreatedZoom`) keeps it when the other layer has another one or none: it is written to its
+   * `properties` with the move.
+   *
    * @returns True when it moved, false when the move is refused (read-only, a lock)
    * @throws `DrawError` with the code `notFound` when the feature or the target does not
    *   exist
    */
   move(id: string, to: MoveTarget): boolean;
   /**
-   * Moves several features in one transaction, keeping their order: all of them or none.
+   * Moves several features in one transaction, keeping their order: all of them or none. What a
+   * feature takes to another layer is as with {@link FeaturesCollection.move}.
    *
    * @returns True when they moved, false when the move is refused
    * @throws `DrawError` with the code `notFound` when one of the features or the target does

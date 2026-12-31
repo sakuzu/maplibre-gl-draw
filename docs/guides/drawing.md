@@ -132,7 +132,8 @@ zoom when it was drawn, and its line widths then follow the map (see
 [Styles](styles.md)). An application that wants the widths to stay the
 same on the screen creates the instance with `scaleWithZoom: false`; a
 drawn feature then gets no reference zoom, like a feature created from
-code.
+code. In a layer with a reference zoom of its own, the widths follow that
+one ([Styles](styles.md#the-reference-zoom-of-a-layer)).
 
 When automatic names are on, every drawn feature also gets
 `properties.name`. The new feature goes into the active layer, or into the

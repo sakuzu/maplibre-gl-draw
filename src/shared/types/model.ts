@@ -195,8 +195,8 @@ export interface FeatureStyle {
    *
    * A feature drawn in a drawing mode records the zoom it was created at
    * ({@link getCreatedZoom}), and its width follows the map from there: it doubles with each
-   * zoom level in and halves with each level out. A feature without a created zoom keeps the
-   * same width on the screen at every zoom.
+   * zoom level in and halves with each level out. A feature without a created zoom takes that
+   * of its layer; without one there either, it keeps the same width on the screen at every zoom.
    *
    * @defaultValue `2`
    */
