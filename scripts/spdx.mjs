@@ -9,7 +9,7 @@
 //   // SPDX-FileCopyrightText: 2026 SAKAIDA Atsushi
 //   // SPDX-License-Identifier: AGPL-3.0-only
 //
-// The files of shapes/ are under the Apache License 2.0 instead.
+// The files of src/geometry/ are under the Apache License 2.0 instead.
 //
 // A CSS file uses a block comment, an HTML file an HTML comment after its doctype, and a Svelte
 // component an HTML comment on its first lines. A file that starts with a shebang keeps it on
@@ -44,8 +44,8 @@ const PORTS = {
   'src/view/renderers/polygon/earcut-sliced.ts': 'ISC',
 };
 
-/** The package of the geometry, which programs under other licenses use too */
-const APACHE = /^shapes\//;
+/** The geometry, which programs under other licenses use too */
+const APACHE = /^src\/geometry\//;
 
 /** Generated or third-party files that are not ours to label */
 const SKIP = [

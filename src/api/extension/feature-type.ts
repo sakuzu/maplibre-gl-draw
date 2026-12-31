@@ -6,8 +6,8 @@
  * resized
  */
 
-import type { BBox } from '@sakuzu/geo-shapes/coordinates';
 import type { Geometry, Position } from 'geojson';
+import type { BBox } from '../../geometry/coordinates.js';
 import type { ScreenPoint } from '../events.js';
 import type { Feature, FeaturePatch, FeatureStyle, FeatureType } from '../model.js';
 import type { HitTestContext, ScreenContext, SnapContext } from './context.js';

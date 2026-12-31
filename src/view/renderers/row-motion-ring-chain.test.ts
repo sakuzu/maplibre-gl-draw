@@ -10,8 +10,8 @@
  * factors and, along the east, the ratio of the cosines of the first and the last latitude.
  */
 
-import { generateCirclePolygon } from '@sakuzu/geo-shapes/coordinates';
 import { describe, expect, it } from 'vitest';
+import { generateCirclePolygon } from '../../geometry/coordinates.js';
 import { applyBuiltInTransform } from '../../shared/math/enu-transform.js';
 import type { TransformOperation } from '../../shared/types/model.js';
 import { MotionUniformValues, motionSlotOf, moveRingFloat32 } from './row-motion.js';

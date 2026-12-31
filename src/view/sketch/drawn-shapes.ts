@@ -53,9 +53,9 @@
  * @internal
  */
 
-import { circleBoundingBox } from '@sakuzu/geo-shapes/coordinates';
 import type { FeaturePatch, IdSet } from '../../api/model.js';
 import type { Sketch } from '../../api/sketches.js';
+import { circleBoundingBox } from '../../geometry/coordinates.js';
 import { sampleOf } from '../../shared/feature-sample.js';
 import { drawPropertyKey } from '../../shared/properties.js';
 import type { Fields, FieldsReader, FieldsResolver } from '../../shared/transform-fields.js';

@@ -9,8 +9,8 @@
  * or "grabbable but not visible" cannot occur.
  */
 
-import { destinationPoint, haversineDistanceMeters } from '@sakuzu/geo-shapes/coordinates';
 import { describe, expect, it } from 'vitest';
+import { destinationPoint, haversineDistanceMeters } from '../../geometry/coordinates.js';
 import { DEFAULT_SELECTION_CONFIG } from '../../shared/config/selection.js';
 import type { Coordinate, Feature } from '../../store/types.js';
 import type { PointShapeRenderer, PointStyle } from '../renderers/point/point-shape.js';

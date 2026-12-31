@@ -42,7 +42,7 @@ import { toDegrees, toRadians } from './units.js';
  *
  * @example
  * ```ts
- * import { distance } from '@sakuzu/geo-shapes';
+ * import { distance } from '@sakuzu/maplibre-gl-draw/geometry';
  *
  * distance([139.767, 35.681], [135.495, 34.702]); // about 403,139 m
  * ```
@@ -276,7 +276,7 @@ export function length(
  *
  * @example
  * ```ts
- * import { area } from '@sakuzu/geo-shapes';
+ * import { area } from '@sakuzu/maplibre-gl-draw/geometry';
  *
  * // A 1 x 1 degree square on the equator
  * area({ type: 'Polygon', coordinates: [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]] });

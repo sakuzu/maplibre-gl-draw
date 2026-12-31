@@ -24,7 +24,7 @@ import { splitArea } from './split.js';
  *
  * @example
  * ```ts
- * import { union } from '@sakuzu/geo-shapes';
+ * import { union } from '@sakuzu/maplibre-gl-draw/geometry';
  *
  * union([
  *   { type: 'Polygon', coordinates: [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]] },

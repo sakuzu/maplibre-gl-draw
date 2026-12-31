@@ -146,12 +146,12 @@ and the rest, in `src/api/impl/`) are built on the engine.
                  |
                shared/         types, math, config, utils
                  |
-               geometry/       pure geometry, from the package in shapes/
+               geometry/       pure geometry, no dependencies
 ```
 
 1. Only dependencies from top to bottom are allowed.
-2. `shared/` depends on nothing above it. Geodesic distance and angle
-   conversion are implemented in `@sakuzu/geo-shapes` and re-exported by
+2. `shared/` may depend only on `geometry/`. Geodesic distance and angle
+   conversion are implemented in `geometry/` and re-exported by
    `shared/math`, so the same computation exists once. `shared/types` holds
    the types every layer reads: the data model (`Coordinate`, `Feature`,
    `Layer`, `Group`, `UpdateSource` and the rest, re-exported by
@@ -167,11 +167,12 @@ and the rest, in `src/api/impl/`) are built on the engine.
    and nothing else of `view/`. It does not depend on `modes/`.
 6. `dataset/` does not depend on `store/`. It only borrows the renderers of
    `view/`.
-7. The pure functions of the geometry are the package `@sakuzu/geo-shapes`
-   in `shapes/`, which every layer may import. It imports nothing of `src/`,
-   and refers to neither maplibre, the DOM, the Store nor events. Its only
-   runtime dependency is polygon-clipping. `geometry/` only names its
-   functions again, as the entry `@sakuzu/maplibre-gl-draw/geometry`.
+7. `geometry/` is a set of pure functions that depends on nothing inside the
+   library, and that every layer may import, from its `index.ts` and
+   `coordinates.ts`. It is also published as
+   `@sakuzu/maplibre-gl-draw/geometry`. Its only runtime dependency is
+   polygon-clipping, and it refers to neither maplibre, the DOM, the Store nor
+   events.
 8. `store/` knows neither `view/` nor `dataset/`. `view/` reads the Store
    and subscribes to it (the RenderCoordinator for repaints, the CustomLayer
    for its caches), so a change reaches the screen through the subscription
@@ -696,28 +697,26 @@ How to use snapping and write a provider is in
 
 ## Geometry module
 
-The geometry is the package `@sakuzu/geo-shapes` in `shapes/`, a set of pure
-functions independent of rendering and editing: measurement, predicates,
-bounding boxes, boolean operations, buffer, split, simplification and
-coordinate helpers. It depends on neither maplibre, the DOM, the Store nor
-events; its only runtime dependency is polygon-clipping. The same inputs give
-the same results in Node, Bun, a worker or the browser, which is why it is
-published on its own. It is under the Apache License 2.0, so that programs
-that cannot take the license of the library can use it.
-`shapes/src/dependency.test.ts` checks that its imports stay closed.
+`src/geometry/` is a set of pure functions independent of rendering and
+editing: measurement, predicates, bounding boxes, boolean operations,
+buffer, split, simplification and coordinate helpers. It depends on neither
+maplibre, the DOM, the Store nor events; its only runtime dependency is
+polygon-clipping. The same inputs give the same results in Node, Bun, a
+worker or the browser, which is why it is published as the sub-entry
+`@sakuzu/maplibre-gl-draw/geometry`. Its files are under the Apache License
+2.0, so that a program that cannot take the license of the library can have
+them built into it, and the build puts the text of that license beside them.
+`src/geometry/dependency.test.ts` checks that its imports stay closed, and
+`src/geometry/tsconfig.json`, that it uses nothing of the DOM.
 
-- The entry `.` has the functions of the `public-*.ts` files, which take and
-  return GeoJSON geometries (`union`, `area`, `buffer`, `split` and so on).
-  The library gives them again as `@sakuzu/maplibre-gl-draw/geometry`
-- The entry `./coordinates` has the functions underneath that the library
-  uses. They work on coordinate arrays, so that what is calculated in every
-  frame of a drag is not wrapped into GeoJSON and back. Only the functions the
-  library uses are there, with the types they take and give, and no name of
-  `.` means another thing there
-
-The package is a workspace. `npm run build`, `npm test` and
-`npm run typecheck` build it first, and the tests, the examples, the
-playground and the benchmarks take it from its sources.
+- `index.ts` is the sub-entry. It exports the functions of the `public-*.ts`
+  files, which take and return GeoJSON geometries (`union`, `area`, `buffer`,
+  `split` and so on)
+- `coordinates.ts` has the functions underneath that the rest of the library
+  uses, and is not published. They work on coordinate arrays, so that what is
+  calculated in every frame of a drag is not wrapped into GeoJSON and back.
+  Only the functions the library uses are there, with the types they take and
+  give, and no name of `index.ts` means another thing there
 
 The operations on areas of `draw.features` (`union`, `difference`,
 `intersection`, `split` and `buffer` in `src/api/impl/features.ts`, with
@@ -733,12 +732,12 @@ reference.
 
 The boolean operations and buffers use polygon-clipping, not GEOS compiled
 to WebAssembly. Two suites decide this: a robustness suite
-(`shapes/src/robustness.test.ts`) that runs the operations on synthetic
+(`src/geometry/robustness.test.ts`) that runs the operations on synthetic
 data with the features of real boundaries (exclaves, holes, long jagged
 outlines, adjacent parcels) and on pathological input (self-intersections,
 slivers, duplicate and nearly collinear vertices), checking topology and
 area conservation; and a performance suite
-(`shapes/src/performance.test.ts`) at the scale of ten thousand features.
+(`src/geometry/performance.test.ts`) at the scale of ten thousand features.
 Both pass with the pure implementation. The one failure mode found, a
 single union of many circles and bands that polygon-clipping cannot close,
 is avoided by folding the inputs of `union` as a binary tree, which stays
@@ -1062,10 +1061,10 @@ declaration refers to is exported (a layer 1 declaration only by layer 1).
 ## Dependencies
 
 The runtime dependencies are `earcut` (triangulation), `rbush` (the
-spatial index of the Store), `@sakuzu/geo-shapes` (the geometry, in
-`shapes/`, which depends on `polygon-clipping` for its boolean operations),
-`ulid` (ids; the random bytes are drawn in batches, `shared/utils/id.ts`)
-and `@types/geojson`. The `table` sub-entry (`table/index.ts`) has no runtime
+spatial index of the Store), `polygon-clipping` (boolean operations in
+`geometry/`, and the only dependency of that sub-entry), `ulid` (ids; the
+random bytes are drawn in batches, `shared/utils/id.ts`) and
+`@types/geojson`. The `table` sub-entry (`table/index.ts`) has no runtime
 dependency.
 
 - `@types/geojson` is a runtime dependency because the emitted declarations
@@ -1105,7 +1104,7 @@ part.
 | `table/` | Tables of rows as columns (sub-entry) |
 | `extension/` | Engine contracts for types, overlays |
 | `shared/` | Types, math, config, utils |
-| `geometry/` | The entry of the geometry of `shapes/` |
+| `geometry/` | Pure geometry (sub-entry) |
 | `e2e/` | Browser end-to-end tests |
 
 Unit tests sit next to the file they test as `*.test.ts`. What each layer's

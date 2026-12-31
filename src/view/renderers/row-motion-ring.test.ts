@@ -21,8 +21,8 @@
  * north it is above half a pixel, and the drawing packs those Circles as drawn.
  */
 
-import { generateCirclePolygon } from '@sakuzu/geo-shapes/coordinates';
 import { describe, expect, it } from 'vitest';
+import { generateCirclePolygon } from '../../geometry/coordinates.js';
 import { applyBuiltInTransform } from '../../shared/math/enu-transform.js';
 import type { TransformInput, TransformOperation } from '../../shared/types/model.js';
 import { MotionUniformValues, motionSlotOf, moveRingFloat32 } from './row-motion.js';

@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 SAKAIDA Atsushi
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 
 /**
  * Geometry calculations that need no map.
@@ -18,8 +18,8 @@
  * console.log(area(zone) / 1e6, 'km²');
  * ```
  *
- * They are the functions of the package `@sakuzu/geo-shapes`, which this package installs, and are
- * the same ones under either name.
+ * The files of this entry (`dist/geometry/`) are under the Apache License 2.0, unlike the rest of
+ * the package.
  *
  * The functions take GeoJSON geometries, or anything with a `geometry` field whose geometry
  * they use (GeoJSON features and the features of the drawing), and return GeoJSON geometries. Lengths, distances, radii and tolerances are in meters, areas in
@@ -51,29 +51,27 @@ export {
   nearestPointOnLine,
   perimeter,
   pointOnSurface,
-} from '@sakuzu/geo-shapes';
+} from './public-measure.js';
 
 // Create
-export { buffer, circle } from '@sakuzu/geo-shapes';
+export { buffer, circle } from './public-create.js';
 
 // Combine
-export { difference, intersection, split, union } from '@sakuzu/geo-shapes';
+export { difference, intersection, split, union } from './public-combine.js';
 
 // Test
-export {
-  bboxContains,
-  bboxIntersects,
-  contains,
-  overlaps,
-  pointInPolygon,
-} from '@sakuzu/geo-shapes';
+export { bboxContains, bboxIntersects } from './bbox.js';
+export { contains, overlaps, pointInPolygon } from './public-predicates.js';
 
 // Repair
-export { makeValid, rewind, simplify } from '@sakuzu/geo-shapes';
+export { makeValid, rewind, simplify } from './public-repair.js';
 
 // Bounds and units
-export { bbox, metersToDegrees } from '@sakuzu/geo-shapes';
+export { bbox } from './public-bounds.js';
+export { metersToDegrees } from './units.js';
 
 // Types and errors
-export type { BBox, GeometryErrorCode } from '@sakuzu/geo-shapes';
-export { EARTH_RADIUS_METERS, GeometryError } from '@sakuzu/geo-shapes';
+export type { GeometryErrorCode } from './errors.js';
+export { GeometryError } from './errors.js';
+export type { BBox } from './types.js';
+export { EARTH_RADIUS_METERS } from './units.js';

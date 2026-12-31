@@ -1940,6 +1940,81 @@
       "path": "ui/e2e/ui.e2e.test.ts",
       "change": "a comment no longer names the playground; the tests do not change",
       "unit": "the playground made for a first visit (core-playground)"
+    },
+    {
+      "path": "shapes/src/boolean.test.ts",
+      "change": "moved to src/geometry/ with what it tests",
+      "unit": "the geometry back in the library"
+    },
+    {
+      "path": "shapes/src/buffer.test.ts",
+      "change": "moved to src/geometry/ with what it tests",
+      "unit": "the geometry back in the library"
+    },
+    {
+      "path": "shapes/src/coords.test.ts",
+      "change": "moved to src/geometry/ with what it tests",
+      "unit": "the geometry back in the library"
+    },
+    {
+      "path": "shapes/src/degenerate-input.test.ts",
+      "change": "moved to src/geometry/ with what it tests",
+      "unit": "the geometry back in the library"
+    },
+    {
+      "path": "shapes/src/dependency.test.ts",
+      "change": "moved to src/geometry/ with what it tests",
+      "unit": "the geometry back in the library"
+    },
+    {
+      "path": "shapes/src/distance.test.ts",
+      "change": "moved to src/geometry/ with what it tests",
+      "unit": "the geometry back in the library"
+    },
+    {
+      "path": "shapes/src/errors.test.ts",
+      "change": "moved to src/geometry/ with what it tests",
+      "unit": "the geometry back in the library"
+    },
+    {
+      "path": "shapes/src/index.test.ts",
+      "change": "moved to src/geometry/ with what it tests",
+      "unit": "the geometry back in the library"
+    },
+    {
+      "path": "shapes/src/measure.test.ts",
+      "change": "moved to src/geometry/ with what it tests",
+      "unit": "the geometry back in the library"
+    },
+    {
+      "path": "shapes/src/performance.test.ts",
+      "change": "moved to src/geometry/ with what it tests (performance.test.ts reads the clock of the machine, as the unit tests stop performance.now)",
+      "unit": "the geometry back in the library"
+    },
+    {
+      "path": "shapes/src/predicates.test.ts",
+      "change": "moved to src/geometry/ with what it tests",
+      "unit": "the geometry back in the library"
+    },
+    {
+      "path": "shapes/src/public.test.ts",
+      "change": "moved to src/geometry/ with what it tests",
+      "unit": "the geometry back in the library"
+    },
+    {
+      "path": "shapes/src/robustness.test.ts",
+      "change": "moved to src/geometry/ with what it tests",
+      "unit": "the geometry back in the library"
+    },
+    {
+      "path": "shapes/src/simplify.test.ts",
+      "change": "moved to src/geometry/ with what it tests",
+      "unit": "the geometry back in the library"
+    },
+    {
+      "path": "shapes/src/split.test.ts",
+      "change": "moved to src/geometry/ with what it tests",
+      "unit": "the geometry back in the library"
     }
   ]
 }

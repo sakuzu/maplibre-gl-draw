@@ -65,9 +65,9 @@
  * written, where the box of the corners moved lies more than 2 pixels outside.
  */
 
-import { generateCirclePolygon } from '@sakuzu/geo-shapes/coordinates';
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { generateCirclePolygon } from '../geometry/coordinates.js';
 import type { DrawDocument, Feature, Scaling, SketchInput, TransformOperation } from '../index.js';
 import { applyBuiltInTransform } from '../shared/math/enu-transform.js';
 import { testTimeout } from '../test-utils.js';

@@ -5,7 +5,7 @@
  * `draw.features`: the features of the document
  */
 
-import type { BBox } from '@sakuzu/geo-shapes/coordinates';
+import type { BBox } from '../geometry/coordinates.js';
 import type { Rotation, Scaling, Translation } from '../shared/types/model.js';
 import type { Draw } from './draw.js';
 import type { UpdateSource } from './extension/store.js';

@@ -18,9 +18,9 @@ License version 3 (AGPL-3.0-only) で配布しています (リポジトリー�
    連結
 4. earcut (ISC) — 三角形分割の移植
 
-npm の `dependencies` として取得する @types/geojson、earcut、rbush、ulid と、
-`@sakuzu/geo-shapes` が依存する polygon-clipping と、その推移的な依存
-(robust-predicates、splaytree、quickselect) には、それぞれのパッケージに同梱されている
+npm の `dependencies` として取得する @types/geojson、earcut、
+polygon-clipping、rbush、ulid と、その推移的な依存 (robust-predicates、
+splaytree、quickselect) には、それぞれのパッケージに同梱されている
 ライセンス表示が適用されます。
 
 ---

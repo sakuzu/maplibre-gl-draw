@@ -261,8 +261,9 @@ GNU Affero General Public License version 3 (`AGPL-3.0-only`) で提供して
 AGPL が製品に合わない場合は、Kasika, Inc. (可視化技研株式会社) から商用
 ライセンスを受けられます。連絡先は <https://www.kasika.xyz/> です。
 
-図形の計算のパッケージ `@sakuzu/geo-shapes` ([shapes/](shapes/)) だけは、
-Apache License 2.0 で提供しています。
+`@sakuzu/maplibre-gl-draw/geometry` の図形の計算だけは、Apache License 2.0 で
+提供しています。このリポジトリーでは `src/geometry/`、パッケージの中では
+`dist/geometry/` のファイルです。
 
 このパッケージに含まれる第三者のコードの表示は
 [THIRD_PARTY_NOTICES.ja.md](THIRD_PARTY_NOTICES.ja.md) にあります。

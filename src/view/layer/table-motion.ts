@@ -51,7 +51,7 @@
  * @internal
  */
 
-import type { BBox } from '@sakuzu/geo-shapes/coordinates';
+import type { BBox } from '../../geometry/coordinates.js';
 import type { TransformOperation } from '../../shared/types/model.js';
 import {
   type DrawnRows,

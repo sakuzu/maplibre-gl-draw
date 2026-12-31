@@ -17,9 +17,9 @@ describe('the gate of the dependencies', () => {
   it('passes on the dependencies of the published version', () => {
     const root = pkg({
       dependencies: {
-        '@sakuzu/geo-shapes': '1',
         '@types/geojson': '1',
         earcut: '1',
+        'polygon-clipping': '1',
         rbush: '1',
         ulid: '1',
       },
@@ -32,18 +32,6 @@ describe('the gate of the dependencies', () => {
     const root = pkg({ dependencies: { earcut: '1', 'left-pad': '1' } });
     expect(check({ root }).errors.join('\n')).toContain(
       'dependencies of package.json has left-pad',
-    );
-  });
-
-  it('fails on a dependency of the package of the geometry that is not listed', () => {
-    const files = (dependencies) => ({
-      'package.json': { dependencies: {} },
-      'shapes/package.json': { dependencies },
-      'scripts/gates/deps-allowed.json': realList('deps-allowed.json'),
-    });
-    expect(check({ root: tree(files({ 'polygon-clipping': '1' })) }).errors).toEqual([]);
-    expect(check({ root: tree(files({ earcut: '1' })) }).errors.join('\n')).toContain(
-      'dependencies of shapes/package.json has earcut',
     );
   });
 

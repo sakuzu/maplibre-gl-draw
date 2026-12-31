@@ -23,8 +23,8 @@
  * of the Circle moved, not turned (`rowMotionOffset`, `row-motion-ring.ts`).
  */
 
-import { generateCirclePolygon } from '@sakuzu/geo-shapes/coordinates';
 import { describe, expect, it } from 'vitest';
+import { generateCirclePolygon } from '../../geometry/coordinates.js';
 import { applyBuiltInTransform } from '../../shared/math/enu-transform.js';
 import type { TransformInput, TransformOperation } from '../../shared/types/model.js';
 import { MotionUniformValues, motionSlotOf, moveOffsetFloat32 } from './row-motion.js';

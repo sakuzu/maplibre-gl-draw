@@ -5,7 +5,7 @@
  * `draw.highlights`: sets of features, each feature in a frame of the color of its set
  */
 
-import type { BBox } from '@sakuzu/geo-shapes/coordinates';
+import type { BBox } from '../geometry/coordinates.js';
 import type { FeatureTarget } from './features.js';
 
 /**

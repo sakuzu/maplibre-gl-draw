@@ -5,13 +5,13 @@
  * Distance computation utilities
  */
 
-import { toRadians } from '@sakuzu/geo-shapes/coordinates';
+import { toRadians } from '../../geometry/coordinates.js';
 import type { Coordinate } from '../types/model.js';
 import { DEFAULT_TILE_SIZE, EARTH } from './constants.js';
 
 // The actual angle conversion and geodesic distance live in the package of the geometry (single
 // implementation)
-export { haversineDistanceMeters, toDegrees, toRadians } from '@sakuzu/geo-shapes/coordinates';
+export { haversineDistanceMeters, toDegrees, toRadians } from '../../geometry/coordinates.js';
 
 /**
  * Distance between two points (a simple version that returns a distance in degrees from

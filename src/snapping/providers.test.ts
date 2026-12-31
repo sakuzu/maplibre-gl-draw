@@ -11,8 +11,8 @@
  * getSnapTargets for a custom type, and the generation of guides while drawing.
  */
 
-import { initialBearingDegrees } from '@sakuzu/geo-shapes/coordinates';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { initialBearingDegrees } from '../geometry/coordinates.js';
 import { coordinatesOf, geometryFromCoordinates } from '../shared/utils/coordinates.js';
 import type { InstanceDocument } from '../store/document-access.js';
 import { RBushSpatialIndex } from '../store/spatial/spatial-index.js';

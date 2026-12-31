@@ -6,8 +6,8 @@
  * moved by a set, those of rows without a region, and their order; and those of the whole view
  */
 
-import type { BBox } from '@sakuzu/geo-shapes/coordinates';
 import { describe, expect, it } from 'vitest';
+import type { BBox } from '../../geometry/coordinates.js';
 import type { TransformOperation } from '../../shared/types/model.js';
 import { lngShiftOf } from '../renderers/row-motion.js';
 import { inverseRegion, movedFeatures } from '../sketch/drawn-inverse.js';

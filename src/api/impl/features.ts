@@ -11,7 +11,7 @@ import {
   intersectionAll,
   type MultiPolygonCoordinates,
   unionAll,
-} from '@sakuzu/geo-shapes/coordinates';
+} from '../../geometry/coordinates.js';
 import { startFeatureDeletion } from '../../operations/bulk-deletion.js';
 import { createDuplicateWork } from '../../operations/bulk-duplicate.js';
 import {

@@ -35,7 +35,7 @@ export type GeometryOperation = 'union' | 'difference' | 'intersection';
  * @example
  * ```ts
  * import type { Polygon } from 'geojson';
- * import { GeometryError, union } from '@sakuzu/geo-shapes';
+ * import { GeometryError, union } from '@sakuzu/maplibre-gl-draw/geometry';
  *
  * function tryMerge(a: Polygon, b: Polygon) {
  *   try {

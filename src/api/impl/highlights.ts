@@ -12,7 +12,7 @@
  * nothing is saved.
  */
 
-import type { BBox } from '@sakuzu/geo-shapes/coordinates';
+import type { BBox } from '../../geometry/coordinates.js';
 import { DRAW_PROPERTY_PREFIX } from '../../shared/properties.js';
 import type { HighlightSets } from '../../view/highlight-sets.js';
 import { DrawError } from '../errors.js';

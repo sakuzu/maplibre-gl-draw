@@ -6,7 +6,7 @@
  * row group or a part of the delta of it, and what the frames of a selection read of a group
  */
 
-import type { BBox } from '@sakuzu/geo-shapes/coordinates';
+import type { BBox } from '../../geometry/coordinates.js';
 import { layerCreatedZoom } from '../../shared/utils/property.js';
 import type {
   DeltaPart,

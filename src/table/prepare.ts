@@ -12,7 +12,7 @@
  * A pure module: it depends on neither maplibre nor WebGL nor the DOM.
  */
 
-import type { BBox } from '@sakuzu/geo-shapes/coordinates';
+import type { BBox } from '../geometry/coordinates.js';
 import { buildPackedRTree } from './packed-rtree.js';
 import { partitionRows } from './partition.js';
 import { isDictionaryColumn, TableReader } from './table.js';

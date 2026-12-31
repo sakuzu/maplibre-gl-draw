@@ -6,6 +6,21 @@ the project follows semantic versioning.
 
 ## [Unreleased]
 
+The geometry is part of the library again. Code written for 3.2 works as it
+is.
+
+### Changed since 3.2.0
+
+- The functions of `@sakuzu/maplibre-gl-draw/geometry` are in the library
+  again, which depends on `polygon-clipping` instead of `@sakuzu/geo-shapes`.
+  Their files, in `dist/geometry/`, stay under the Apache License 2.0. The
+  package `@sakuzu/geo-shapes` gets no new versions: a program that imports it
+  takes the same functions from `@sakuzu/maplibre-gl-draw/geometry`. The
+  `GeometryError` of `@sakuzu/geo-shapes` is another class than the one of the
+  library now. A page that names its modules in an import map, or a project
+  that lists the packages it allows, puts `polygon-clipping` in the place of
+  `@sakuzu/geo-shapes`.
+
 ## [3.2.0] - 2026-12-31
 
 An extension draws the points of the layers with pictures in batches, and a

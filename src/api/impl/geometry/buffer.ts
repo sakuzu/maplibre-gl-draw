@@ -10,7 +10,7 @@
  * store.transact, and all the results are selected at the end.
  */
 
-import { bufferCoordinates } from '@sakuzu/geo-shapes/coordinates';
+import { bufferCoordinates } from '../../../geometry/coordinates.js';
 import { drawProperties } from '../../../shared/properties.js';
 import { coordinatesOf } from '../../../shared/utils/coordinates.js';
 import { getCircleRadius } from '../../../shared/utils/property.js';

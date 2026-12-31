@@ -8,8 +8,8 @@
  * type a context holds is part of the public API and follows semver.
  */
 
-import type { BBox } from '@sakuzu/geo-shapes/coordinates';
 import type { Position } from 'geojson';
+import type { BBox } from '../../geometry/coordinates.js';
 import type { Store } from '../../store/built-in/types.js';
 import type { DatasetRow } from '../datasets.js';
 import type { Draw } from '../draw.js';

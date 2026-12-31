@@ -87,7 +87,7 @@ function testNamesByLine(text) {
 }
 
 /** The folders of the other packages of the repository, whose sources are read too */
-const OTHER_SOURCES = ['shapes', 'bench', 'playground', 'ui'];
+const OTHER_SOURCES = ['bench', 'playground', 'ui'];
 const CODE = /\.(ts|mts|js|mjs)$/;
 const LINES = /\.(svelte|html|css)$/;
 

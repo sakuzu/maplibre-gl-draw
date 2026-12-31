@@ -22,7 +22,7 @@
  * not use it.
  */
 
-import type { BBox } from '@sakuzu/geo-shapes/coordinates';
+import type { BBox } from '../../geometry/coordinates.js';
 import type { BoundingBox } from '../../store/types.js';
 import { boundsCenter, type PackedExtent, rangeRebasedOrigin } from '../shaders/retained-origin.js';
 import { onceRangeOf, type ViewRange } from '../viewport.js';

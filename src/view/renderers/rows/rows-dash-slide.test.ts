@@ -16,8 +16,8 @@
  * line.
  */
 
-import { generateCirclePolygon } from '@sakuzu/geo-shapes/coordinates';
 import { describe, expect, it } from 'vitest';
+import { generateCirclePolygon } from '../../../geometry/coordinates.js';
 import { applyBuiltInTransform } from '../../../shared/math/enu-transform.js';
 import type { TransformOperation } from '../../../shared/types/model.js';
 import { dashSegmentLength } from '../../layer/table-collect-circle.js';

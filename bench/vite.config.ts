@@ -36,8 +36,6 @@ export default defineConfig({
       '@sakuzu/maplibre-gl-draw/store': resolve(root, '../src/store/index.ts'),
       '@sakuzu/maplibre-gl-draw/table': resolve(root, '../src/table/index.ts'),
       '@sakuzu/maplibre-gl-draw': resolve(root, '../src/index.ts'),
-      '@sakuzu/geo-shapes/coordinates': resolve(root, '../shapes/src/coordinates.ts'),
-      '@sakuzu/geo-shapes': resolve(root, '../shapes/src/index.ts'),
     },
   },
 });

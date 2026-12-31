@@ -19,14 +19,7 @@ const localTerms = existsSync(localTermsFile)
 
 /** The Markdown files that are documents: linted, link-checked and checked for terms */
 const markdown = {
-  include: [
-    '*.md',
-    'docs/**/*.md',
-    'shapes/*.md',
-    'examples/**/*.md',
-    'playground/**/*.md',
-    'bench/**/*.md',
-  ],
+  include: ['*.md', 'docs/**/*.md', 'examples/**/*.md', 'playground/**/*.md', 'bench/**/*.md'],
   exclude: ['docs/reference/api/**', '**/node_modules/**', '**/dist/**'],
 };
 
@@ -35,7 +28,6 @@ const everywhere = {
   include: [
     ...markdown.include,
     'src/**/*.ts',
-    'shapes/src/**/*.ts',
     'examples/**/*.{ts,html,css}',
     'playground/**/*.{ts,html,css}',
     'bench/**/*.{ts,html,css}',
@@ -49,7 +41,6 @@ const prose = {
   exclude: [
     ...markdown.exclude,
     'CHANGELOG.md',
-    'shapes/CHANGELOG.md',
     'CONTRIBUTING.md',
     'CONTRIBUTING.ja.md',
     'THIRD_PARTY_NOTICES.md',
@@ -63,13 +54,7 @@ export default {
   typedoc: { config: 'typedoc.site.json' },
 
   snippets: {
-    include: [
-      'README.md',
-      'README.ja.md',
-      'shapes/README.md',
-      'docs/getting-started*.md',
-      'docs/guides/**/*.md',
-    ],
+    include: ['README.md', 'README.ja.md', 'docs/getting-started*.md', 'docs/guides/**/*.md'],
     exclude: [],
     // Declared for every block: the map, the instance and the ids a guide takes as given.
     // A block that declares the same name shadows it.

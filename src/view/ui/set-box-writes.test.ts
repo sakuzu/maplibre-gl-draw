@@ -12,8 +12,8 @@
  *   once, and its box holds the features come in
  */
 
-import type { BBox } from '@sakuzu/geo-shapes/coordinates';
 import { afterEach, describe, expect, it } from 'vitest';
+import type { BBox } from '../../geometry/coordinates.js';
 import { DRAW_PROPERTY_PREFIX } from '../../shared/properties.js';
 import { FEATURES_KEPT } from '../../store/document-access.js';
 import { createCountedInstance, gridPoints } from '../../test-utils.js';

@@ -105,10 +105,10 @@ the world and the bounding-box margin helper.
 
 ### 8. Geometry module
 
-`shapes/src/` (`npm run shapes:test`). Pure functions checked from inputs
-and outputs alone: the boolean operations and buffer, including empty
-results; robustness against self-intersection, duplicate vertices and zero
-area; determinism; and the dependency rule that the module touches neither
+`src/geometry/`. Pure functions checked from inputs and outputs alone:
+the boolean operations and buffer, including empty results; robustness
+against self-intersection, duplicate vertices and zero area;
+determinism; and the dependency rule that the module touches neither
 maplibre, the DOM nor the Store.
 
 ### 9. Style rules

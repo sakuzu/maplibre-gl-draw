@@ -17,8 +17,8 @@
  * packed there without its geometry), and otherwise makes a run of its own, which no chunk draws.
  */
 
-import { type BBox, circleBoundingBox } from '@sakuzu/geo-shapes/coordinates';
 import type { FeatureTypeRenderer } from '../../extension/renderers.js';
+import { type BBox, circleBoundingBox } from '../../geometry/coordinates.js';
 import { type FeatureSample, sampleOf } from '../../shared/feature-sample.js';
 import type { RowGroup } from '../../store/built-in/drawn-rows.js';
 import type { Feature, Layer } from '../../store/types.js';

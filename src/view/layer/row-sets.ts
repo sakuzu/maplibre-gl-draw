@@ -6,7 +6,7 @@
  * two (`row-chunks.ts`), what they were cut for, and the frames that drew them
  */
 
-import type { BBox } from '@sakuzu/geo-shapes/coordinates';
+import type { BBox } from '../../geometry/coordinates.js';
 import type { RowsChunk } from '../renderers/rows/rows-renderer.js';
 import type { RetainedChunkState } from '../retained/chunk-scheduler.js';
 import type { TableLayerSurface } from './row-chunk-cuts.js';

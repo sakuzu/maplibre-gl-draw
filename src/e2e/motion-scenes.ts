@@ -8,7 +8,7 @@
  * show the color of the frames
  */
 
-import { generateCirclePolygon } from '@sakuzu/geo-shapes/coordinates';
+import { generateCirclePolygon } from '../geometry/coordinates.js';
 import type { DrawDocument, Feature, TransformOperation } from '../index.js';
 import { applyBuiltInTransform } from '../shared/math/enu-transform.js';
 import type { Picture } from './compare-pictures.js';

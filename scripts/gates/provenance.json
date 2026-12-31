@@ -75,56 +75,56 @@
       "branch": "rebuild/text-draw",
       "commit": "8ad338c2abaa5e57273abcabb249ca19416d17c7",
       "from": "src/geometry/errors.test.ts",
-      "to": "shapes/src/errors.test.ts",
+      "to": "src/geometry/errors.test.ts",
       "note": "not brought: the same renames of the string values (scripts/term-map.json) run on main give the content that branch had"
     },
     {
       "branch": "rebuild/text-draw",
       "commit": "8ad338c2abaa5e57273abcabb249ca19416d17c7",
       "from": "src/geometry/errors.ts",
-      "to": "shapes/src/errors.ts",
+      "to": "src/geometry/errors.ts",
       "note": "not brought: the same renames of the string values (scripts/term-map.json) run on main give the content that branch had"
     },
     {
       "branch": "rebuild/text-draw",
       "commit": "8ad338c2abaa5e57273abcabb249ca19416d17c7",
       "from": "src/geometry/geojson.ts",
-      "to": "shapes/src/geojson.ts",
+      "to": "src/geometry/geojson.ts",
       "note": "not brought: the same renames of the string values (scripts/term-map.json) run on main give the content that branch had"
     },
     {
       "branch": "rebuild/text-draw",
       "commit": "8ad338c2abaa5e57273abcabb249ca19416d17c7",
       "from": "src/geometry/public-bounds.ts",
-      "to": "shapes/src/public-bounds.ts",
+      "to": "src/geometry/public-bounds.ts",
       "note": "not brought: the same renames of the string values (scripts/term-map.json) run on main give the content that branch had"
     },
     {
       "branch": "rebuild/text-draw",
       "commit": "8ad338c2abaa5e57273abcabb249ca19416d17c7",
       "from": "src/geometry/public-combine.ts",
-      "to": "shapes/src/public-combine.ts",
+      "to": "src/geometry/public-combine.ts",
       "note": "not brought: the same renames of the string values (scripts/term-map.json) run on main give the content that branch had"
     },
     {
       "branch": "rebuild/text-draw",
       "commit": "8ad338c2abaa5e57273abcabb249ca19416d17c7",
       "from": "src/geometry/public-create.ts",
-      "to": "shapes/src/public-create.ts",
+      "to": "src/geometry/public-create.ts",
       "note": "not brought: the same renames of the string values (scripts/term-map.json) run on main give the content that branch had"
     },
     {
       "branch": "rebuild/text-draw",
       "commit": "8ad338c2abaa5e57273abcabb249ca19416d17c7",
       "from": "src/geometry/public-predicates.ts",
-      "to": "shapes/src/public-predicates.ts",
+      "to": "src/geometry/public-predicates.ts",
       "note": "not brought: the same renames of the string values (scripts/term-map.json) run on main give the content that branch had"
     },
     {
       "branch": "rebuild/text-draw",
       "commit": "8ad338c2abaa5e57273abcabb249ca19416d17c7",
       "from": "src/geometry/public-repair.ts",
-      "to": "shapes/src/public-repair.ts",
+      "to": "src/geometry/public-repair.ts",
       "note": "not brought: the same renames of the string values (scripts/term-map.json) run on main give the content that branch had"
     },
     {

@@ -10,7 +10,7 @@
  * near one origin, and as finely.
  */
 
-import type { BBox } from '@sakuzu/geo-shapes/coordinates';
+import type { BBox } from '../../geometry/coordinates.js';
 import { turnOf } from '../../shared/math/longitude.js';
 import type { Coordinate } from '../../store/types.js';
 import type { RowsDraft } from './rows-draft.js';

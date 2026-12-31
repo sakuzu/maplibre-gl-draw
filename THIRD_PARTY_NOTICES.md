@@ -16,10 +16,9 @@ There are four items.
    concatenation of the prelude
 4. earcut (ISC) — port of the triangulation
 
-For @types/geojson, earcut, rbush and ulid, which are obtained as npm
-`dependencies`, and for polygon-clipping, which `@sakuzu/geo-shapes` depends
-on, together with their transitive dependencies (robust-predicates,
-splaytree, quickselect), the license notices bundled
+For @types/geojson, earcut, polygon-clipping, rbush and ulid, which are
+obtained as npm `dependencies`, together with their transitive dependencies
+(robust-predicates, splaytree, quickselect), the license notices bundled
 with each package apply.
 
 ---

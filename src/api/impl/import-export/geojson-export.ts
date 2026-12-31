@@ -30,7 +30,7 @@
 import {
   normalizeMultiPolygonOrientation,
   normalizePolygonOrientation,
-} from '@sakuzu/geo-shapes/coordinates';
+} from '../../../geometry/coordinates.js';
 import { DRAW_PROPERTY_PREFIX, getDrawProperty } from '../../../shared/properties.js';
 import { documentFeatureOf } from '../../../shared/utils/no-geometry.js';
 import { setOwnProperty } from '../../../shared/utils/own-property.js';

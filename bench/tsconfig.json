@@ -17,8 +17,6 @@
     "esModuleInterop": true,
     "forceConsistentCasingInFileNames": true,
     "paths": {
-      "@sakuzu/geo-shapes": ["../shapes/src/index.ts"],
-      "@sakuzu/geo-shapes/coordinates": ["../shapes/src/coordinates.ts"],
       "@sakuzu/maplibre-gl-draw": ["../src/index.ts"],
       "@sakuzu/maplibre-gl-draw/store": ["../src/store/index.ts"],
       "@sakuzu/maplibre-gl-draw/table": ["../src/table/index.ts"]

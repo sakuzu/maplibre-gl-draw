@@ -5,7 +5,7 @@
  * `draw.selection` and `draw.vertexSelection`: what this client has selected
  */
 
-import type { BBox } from '@sakuzu/geo-shapes/coordinates';
+import type { BBox } from '../geometry/coordinates.js';
 import type { EditCounts, FeatureTarget } from './features.js';
 import type { Feature, Group, IdSet, MoveTarget } from './model.js';
 import type { Selection, SelectionType, VertexRef, VertexSelection } from './state.js';

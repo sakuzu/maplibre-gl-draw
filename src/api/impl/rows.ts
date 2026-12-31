@@ -6,7 +6,7 @@
  * API gives them: GeoJSON features, `BBox` arrays and `Position` arrays
  */
 
-import type { BBox } from '@sakuzu/geo-shapes/coordinates';
+import type { BBox } from '../../geometry/coordinates.js';
 import type { BoundingBox, Feature as StoredFeature } from '../../store/types.js';
 import type { DatasetRow } from '../datasets.js';
 

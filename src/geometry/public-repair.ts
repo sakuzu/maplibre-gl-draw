@@ -106,7 +106,7 @@ function simplifyInMeters(
  *
  * @example
  * ```ts
- * import { simplify } from '@sakuzu/geo-shapes';
+ * import { simplify } from '@sakuzu/maplibre-gl-draw/geometry';
  *
  * // The middle vertex lies about 1 m off the line, within the 5 m tolerance
  * simplify({ type: 'LineString', coordinates: [[0, 0], [0.001, 0.00001], [0.002, 0]] }, 5);

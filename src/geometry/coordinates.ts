@@ -4,18 +4,11 @@
 /**
  * The calculations underneath the functions of GeoJSON, on arrays of coordinates.
  *
- * They are for programs that hold coordinates and calculate often, as while something is
- * dragged: nothing is wrapped into GeoJSON and back. The inputs are not checked as those of
- * `@sakuzu/geo-shapes` are. Lengths are in meters, and bearings and coordinates in degrees.
- *
- * ```ts
- * import { destinationPoint, haversineDistanceMeters } from '@sakuzu/geo-shapes/coordinates';
- *
- * const east = destinationPoint([139.7, 35.7], 500, 90);
- * console.log(haversineDistanceMeters([139.7, 35.7], east)); // 500, but for rounding
- * ```
- *
- * @module coordinates
+ * They are for the parts of the library, which hold coordinates and calculate often, as while
+ * something is dragged: nothing is wrapped into GeoJSON and back. The inputs are not checked as
+ * those of the entry (`index.ts`) are. Lengths are in meters, and bearings and coordinates in
+ * degrees. The library imports the geometry from here and from the entry, and from no other file of
+ * this directory. It is no entry of the package.
  */
 
 // biome-ignore-all assist/source/organizeImports: the exports are grouped by section

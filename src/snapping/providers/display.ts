@@ -22,9 +22,9 @@
  * providers/intersection.ts).
  */
 
-import { segmentIntersection } from '@sakuzu/geo-shapes/coordinates';
 import type { DatasetManager } from '../../dataset/manager.js';
 import type { Dataset } from '../../dataset/types.js';
+import { segmentIntersection } from '../../geometry/coordinates.js';
 import { MESSAGES_EN, type Messages } from '../../messages.js';
 import type { DocumentAccess } from '../../store/document-access.js';
 import type { SpatialIndex } from '../../store/spatial/spatial-index.js';

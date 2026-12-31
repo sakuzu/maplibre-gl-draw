@@ -25,14 +25,6 @@ export default defineConfig({
     // (npm run ui:build), which imports core by its name and gets the same sources
     alias: [
       {
-        find: /^@sakuzu\/geo-shapes$/,
-        replacement: resolve(root, '../shapes/src/index.ts'),
-      },
-      {
-        find: /^@sakuzu\/geo-shapes\/coordinates$/,
-        replacement: resolve(root, '../shapes/src/coordinates.ts'),
-      },
-      {
         find: /^@sakuzu\/maplibre-gl-draw\/geometry$/,
         replacement: resolve(root, '../src/geometry/index.ts'),
       },

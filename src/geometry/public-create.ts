@@ -74,7 +74,7 @@ function bufferOf(
  *
  * @example
  * ```ts
- * import { buffer } from '@sakuzu/geo-shapes';
+ * import { buffer } from '@sakuzu/maplibre-gl-draw/geometry';
  *
  * // The area within 100 m of a road
  * const corridor = buffer(

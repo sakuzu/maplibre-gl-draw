@@ -22,7 +22,7 @@ import { loadTypeScript } from './lib/ts.mjs';
 
 export const name = 'skips';
 
-const FOLDERS = ['src', 'shapes', 'ui', 'scripts', 'examples', 'playground', 'bench'];
+const FOLDERS = ['src', 'ui', 'scripts', 'examples', 'playground', 'bench'];
 
 const MARKS = [
   /\b(?:it|test|describe|suite|bench)(?:\.(?:concurrent|sequential|shuffle|each|for))*\.(?:skip|todo|fails|only|skipIf|runIf)\b/g,

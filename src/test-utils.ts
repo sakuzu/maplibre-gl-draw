@@ -6,7 +6,6 @@
  */
 
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { circleBoundingBox } from '@sakuzu/geo-shapes/coordinates';
 import type { Geometry } from 'geojson';
 import type { CustomRenderMethodInput, Map as MapLibreMap } from 'maplibre-gl';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
@@ -69,6 +68,7 @@ import type {
   ModifierKeys,
   MouseNormalizedEvent,
 } from './dispatcher/types.js';
+import { circleBoundingBox } from './geometry/coordinates.js';
 import type { EngineModeContext } from './modes/handler.js';
 import type { ModeManager } from './modes/manager.js';
 import { SelectModeDragHandler } from './modes/select/drag-handler.js';

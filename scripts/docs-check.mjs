@@ -387,23 +387,18 @@ function newestMtime(files) {
   return t;
 }
 
-/** Maps the names and subpaths of the packages here to the built types, building them when stale */
+/** Maps the name and subpaths of the package to the built types, building them when stale */
 function packagePaths() {
+  const pkg = JSON.parse(readText('package.json'));
   const paths = {};
   const typeFiles = [];
-  // The library, and the package of the geometry it depends on
-  for (const folder of ['.', 'shapes']) {
-    const pkg = JSON.parse(readText(`${folder}/package.json`));
-    for (const [key, value] of Object.entries(pkg.exports ?? {})) {
-      const types = typeof value === 'object' ? value.types : null;
-      if (!types) continue;
-      paths[pkg.name + key.slice(1)] = [join(ROOT, folder, types)];
-      typeFiles.push(join(folder, types));
-    }
+  for (const [key, value] of Object.entries(pkg.exports ?? {})) {
+    const types = typeof value === 'object' ? value.types : null;
+    if (!types) continue;
+    paths[pkg.name + key.slice(1)] = [join(ROOT, types)];
+    typeFiles.push(types);
   }
-  const sources = FILES.filter(
-    (f) => /^(shapes\/)?src\//.test(f) && !/\.test\.ts$|\/e2e\//.test(f),
-  );
+  const sources = FILES.filter((f) => f.startsWith('src/') && !/\.test\.ts$|\/e2e\//.test(f));
   const stale = typeFiles.some(
     (t) => !existsSync(join(ROOT, t)) || statSync(join(ROOT, t)).mtimeMs < newestMtime(sources),
   );

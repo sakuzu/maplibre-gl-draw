@@ -133,11 +133,14 @@ function planarArea(coordinates: AreaCoordinates): number {
   return total;
 }
 
+/** The time of the machine (ms): the unit tests stop `performance.now` */
+const machineTime = (): number => Performance.prototype.now.call(performance);
+
 /** Measures the elapsed time and returns it together with the result */
 function measure<T>(label: string, run: () => T): { value: T; elapsedMs: number } {
-  const started = performance.now();
+  const started = machineTime();
   const value = run();
-  const elapsedMs = performance.now() - started;
+  const elapsedMs = machineTime() - started;
   console.log(`[performance] ${label}: ${elapsedMs.toFixed(0)} ms`);
   return { value, elapsedMs };
 }

@@ -23,7 +23,7 @@ import type { BBox } from './types.js';
  *
  * @example
  * ```ts
- * import { bbox } from '@sakuzu/geo-shapes';
+ * import { bbox } from '@sakuzu/maplibre-gl-draw/geometry';
  *
  * bbox({ type: 'LineString', coordinates: [[139.7, 35.6], [139.8, 35.7]] });
  * // [139.7, 35.6, 139.8, 35.7]

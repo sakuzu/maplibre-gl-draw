@@ -10,8 +10,8 @@
  * parts of rows (their first and last longitude), packed on turns about the origin or as stored.
  */
 
-import type { BBox } from '@sakuzu/geo-shapes/coordinates';
 import { describe, expect, it } from 'vitest';
+import type { BBox } from '../../geometry/coordinates.js';
 import { turnOf } from '../../shared/math/longitude.js';
 import {
   type PackedExtent,

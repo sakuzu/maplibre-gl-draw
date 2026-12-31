@@ -7,7 +7,6 @@
     "maxSize": 10485760,
     "includes": [
       "src/**",
-      "shapes/**",
       "scripts/**",
       "examples/**",
       "playground/**",

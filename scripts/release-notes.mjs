@@ -6,7 +6,6 @@
 // Usage:
 //   node scripts/release-notes.mjs vX.Y.Z                       core (CHANGELOG.md, tags vX.Y.Z)
 //   node scripts/release-notes.mjs ui-vX.Y.Z --changelog ui/CHANGELOG.md --prefix ui-v
-//   node scripts/release-notes.mjs shapes-vX.Y.Z --changelog shapes/CHANGELOG.md --prefix shapes-v
 //
 // --changelog names the changelog, relative to the root of the repository (CHANGELOG.md by
 // default); the version is read from the package.json next to it. --prefix is what the tag puts

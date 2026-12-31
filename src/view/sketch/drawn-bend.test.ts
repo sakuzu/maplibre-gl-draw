@@ -28,8 +28,8 @@
  * hundred kilometers), over the same operations, latitudes and centers.
  */
 
-import { circleBoundingBox, destinationPoint } from '@sakuzu/geo-shapes/coordinates';
 import { describe, expect, it } from 'vitest';
+import { circleBoundingBox, destinationPoint } from '../../geometry/coordinates.js';
 import { pixelsToDegreesLng } from '../../shared/math/distance.js';
 import {
   getMetersPerPixel,

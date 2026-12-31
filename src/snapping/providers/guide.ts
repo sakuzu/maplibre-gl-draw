@@ -32,7 +32,7 @@ import {
   getPointAtAngle,
   initialBearingDegrees,
   toRadians,
-} from '@sakuzu/geo-shapes/coordinates';
+} from '../../geometry/coordinates.js';
 import { type Messages, resolveMessages } from '../../messages.js';
 import { DEFAULT_TILE_SIZE } from '../../shared/math/index.js';
 import type { DocumentAccess } from '../../store/document-access.js';

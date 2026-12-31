@@ -41,7 +41,7 @@
  * before drawn until the new ones are built in view.
  */
 
-import type { BBox } from '@sakuzu/geo-shapes/coordinates';
+import type { BBox } from '../../geometry/coordinates.js';
 import type { Feature } from '../../store/types.js';
 import type { PolygonTriangulator } from '../renderers/polygon/triangulator.js';
 import type { RetainedRendererSet } from '../renderers/retained.js';

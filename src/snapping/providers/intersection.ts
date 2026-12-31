@@ -19,7 +19,7 @@
  * not used in the computation of the intersections.
  */
 
-import { segmentIntersection } from '@sakuzu/geo-shapes/coordinates';
+import { segmentIntersection } from '../../geometry/coordinates.js';
 import { MESSAGES_EN, type Messages } from '../../messages.js';
 import type { BoundingBox, Coordinate } from '../../store/types.js';
 import type {
