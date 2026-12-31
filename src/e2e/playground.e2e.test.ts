@@ -63,12 +63,13 @@ afterAll(async () => {
 });
 
 /** The sizes of the page: the frame of docs/examples/playground.md, also at its lowest, a wide
- * window and a phone */
+ * window, a phone, and a window where the width beside the layer panel limits the drawing */
 const SIZES = [
   { width: 688, height: 560 },
   { width: 688, height: 420 },
   { width: 1440, height: 860 },
   { width: 390, height: 760 },
+  { width: 1100, height: 1000 },
 ];
 
 /**
@@ -305,7 +306,7 @@ describe('the playground', () => {
     }
   });
 
-  it('has the drawing, its place on the map and the tools before the basemap comes', {
+  it('has the document, its place on the map and the tools before the basemap comes', {
     timeout: testTimeout(60_000),
   }, async () => {
     const { page, context, errors } = await open('', SIZES[2], { withoutStyle: true });

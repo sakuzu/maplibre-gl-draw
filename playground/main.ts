@@ -41,14 +41,14 @@ const draw = createDraw(map, {
 });
 
 // 2. The standard UI: the tools, the layers and the features selected. None over a scene that
-// shows the map alone
+// shows the map alone. The layer panel starts open where there is room for it beside the drawing
+const layersOpen = map.getContainer().clientWidth >= 1024;
 const ui = scene?.mapOnly
   ? null
   : createDrawUI(draw, {
       locale: ja ? 'ja' : 'en',
       legend: false,
-      // Beside the drawing where there is room for both, else behind its button
-      layersOpen: map.getContainer().clientWidth >= 1024,
+      layersOpen,
       basemaps: BASEMAPS,
       basemap: initialBasemapId(),
     });
@@ -82,11 +82,11 @@ container.addEventListener('drop', async (e) => {
   }
 });
 
-// 5. The drawing. A visitor has it at once, with the line that says what to try first: neither
-// the drawing nor the tools wait for the basemap. The other scenes change the map too, once its
-// style is in
+// 5. The drawing. For a visitor it is loaded at once, with the line that says what to try first:
+// the tools work before the basemap comes, and the shapes show as soon as its style is in, before
+// its tiles. The other scenes change the map too, once it has loaded
 if (scene) {
-  fitScene(scene, map);
+  fitScene(scene, map, layersOpen);
   const show = () => void runShowcase(scene, draw, map);
   if (isForVisitor()) {
     addHint(draw, container, ja);

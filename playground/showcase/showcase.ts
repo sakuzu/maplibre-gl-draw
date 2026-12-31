@@ -53,16 +53,26 @@ export function getShowcaseScene(): ShowcaseScene | null {
 /**
  * Fits the map to the box of the scene, if it has one, clear of the interface
  *
- * Called once the standard UI is on the map. The UI tells the map the room of its panels a moment
- * later, by a move of the map no one made by hand, and the map is fitted again then.
+ * Called once the standard UI is on the map. Where its layer panel starts open, the UI tells the
+ * map the room of the panel a moment later, as the padding at the left, and the map is fitted
+ * again then, unless the visitor has moved it by hand.
  */
-export function fitScene({ bounds }: ShowcaseScene, map: maplibregl.Map): void {
+export function fitScene(
+  { bounds }: ShowcaseScene,
+  map: maplibregl.Map,
+  panelStartsOpen: boolean,
+): void {
   if (!bounds) return;
   const fit = () => map.fitBounds(bounds, { padding: FIT_PADDING, animate: false });
   fit();
-  map.once('moveend', ({ originalEvent }) => {
+  if (!panelStartsOpen) return;
+  // Setting the padding is a move of the map; the first ones the UI makes set none yet
+  const refit = ({ originalEvent }: { originalEvent?: unknown }) => {
+    if (!originalEvent && !map.getPadding().left) return;
+    map.off('moveend', refit);
     if (!originalEvent) fit();
-  });
+  };
+  map.on('moveend', refit);
 }
 
 /**
