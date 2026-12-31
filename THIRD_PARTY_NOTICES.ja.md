@@ -5,7 +5,9 @@
 
 このパッケージ (`@sakuzu/maplibre-gl-draw`) は GNU Affero General Public
 License version 3 (AGPL-3.0-only) で配布しています (リポジトリー直下の
-`LICENSE` を参照)。このファイルには、ソースコードに移植した第三者の
+`LICENSE` を参照)。ただし、`src/geometry/` と `dist/geometry/` のファイルは
+Apache License 2.0 です (それぞれのディレクトリーの `LICENSE` を参照)。
+このファイルには、ソースコードに移植した第三者の
 ソフトウェアと、実行時に第三者の文字列を連結して使っている箇所について、
 元の著作権表示とライセンスの条文を載せています。いずれも AGPL-3.0 と
 両立するライセンスです。

@@ -6,13 +6,10 @@ the project follows semantic versioning.
 
 ## [Unreleased]
 
-The geometry is part of the library again. Code written for 3.2 works as it
-is.
+These changes will be released as 3.3.0. Code written for 3.2 works as it is.
 
-### Changed since 3.2.0
-
-- The functions of `@sakuzu/maplibre-gl-draw/geometry` are in the library
-  again, which depends on `polygon-clipping` instead of `@sakuzu/geo-shapes`.
+- Changed: the functions of `@sakuzu/maplibre-gl-draw/geometry` are in the
+  library again, which depends on `polygon-clipping` instead of `@sakuzu/geo-shapes`.
   Their files, in `dist/geometry/`, stay under the Apache License 2.0. The
   package `@sakuzu/geo-shapes` gets no new versions: a program that imports it
   takes the same functions from `@sakuzu/maplibre-gl-draw/geometry`. The

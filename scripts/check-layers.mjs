@@ -9,6 +9,8 @@
  * - A runtime import cycle between files is an error (exit code 1)
  * - An import of the layer 2 entry (src/webgl/) from outside it is an error, even a type-only
  *   one: the layer 1 declarations do not refer to layer 2 (rule 10)
+ * - An import of a file of src/geometry/ other than its index.ts and coordinates.ts from
+ *   outside it is an error, even a type-only one (rule 7)
  * - A type-only import that points the wrong way (`import type`, `export type`, or an
  *   import whose specifiers are all `type X`, and `import('...')` in a type position) is
  *   listed but does not fail the check. Those are the known deviations of the document
@@ -43,6 +45,9 @@ const RANK = {
   // The layer 2 entry: an entry like src/index.ts, and imported by nothing (rule 10)
   webgl: 9,
 };
+
+/** The files of src/geometry/ that the other areas import */
+const GEOMETRY_DOORS = new Set([join('geometry', 'index.ts'), join('geometry', 'coordinates.ts')]);
 
 /** Files at the root of src/ belong to the area given here */
 const ROOT_FILES = {
@@ -81,6 +86,8 @@ function brokenRule(from, to, typeOnly) {
   if (a === b) return null;
   // Rule 10: nothing outside src/webgl/ imports it, not even a type
   if (b === 'webgl') return `rule 10 (${a} -> webgl)`;
+  // Rule 7: geometry/ is imported from its index.ts and coordinates.ts, and from no other file
+  if (b === 'geometry' && !GEOMETRY_DOORS.has(to)) return `rule 7 (${a} -> ${to})`;
   // Rule 9: extension/ may refer to the types of the areas that consume it, never to api/
   if (a === 'extension' && typeOnly && b !== 'api' && b !== 'entry') return null;
   // Rule 4: dispatcher/ does not call operations/
@@ -217,7 +224,7 @@ for (const file of files) {
     const rule = brokenRule(file, imp.to, imp.typeOnly);
     if (!rule) continue;
     const line = `${rule}: src/${file} -> src/${imp.to}${imp.names ? `  ${imp.names}` : ''}`;
-    const soft = imp.typeOnly && !rule.startsWith('rule 10 ');
+    const soft = imp.typeOnly && !/^rule (7|10) /.test(rule);
     (soft ? typeDeviations : violations).push(line);
   }
 }

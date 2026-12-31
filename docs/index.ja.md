@@ -67,6 +67,7 @@ maplibre-gl を使います。まだ入っていなければ、npm 7 以降は�
 
 ## ライセンス
 
-AGPL-3.0-only です。製品に AGPL が合わない場合は、可視化技研株式会社
+AGPL-3.0-only です。`@sakuzu/maplibre-gl-draw/geometry` の図形の計算だけは
+Apache License 2.0 です。製品に AGPL が合わない場合は、可視化技研株式会社
 (Kasika, Inc.) から商用ライセンスを受けられます
 ([kasika.xyz](https://www.kasika.xyz/))。

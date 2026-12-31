@@ -68,6 +68,8 @@ editable features.
 
 ## License
 
-AGPL-3.0-only. If the AGPL does not fit your product, a commercial
+AGPL-3.0-only. The geometry functions of
+`@sakuzu/maplibre-gl-draw/geometry` alone are under the Apache License 2.0.
+If the AGPL does not fit your product, a commercial
 license is available from Kasika, Inc.
 ([kasika.xyz](https://www.kasika.xyz/)).
