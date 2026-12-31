@@ -67,21 +67,22 @@ export function handleSelectClick(
 /**
  * The main logic of onDoubleClick
  *
- * A double click on a feature is consumed (its default action is prevented, so MapLibre does
- * not zoom); a double click on the empty map is left to MapLibre.
+ * A double click on a feature is consumed, so MapLibre does not zoom; a double click on the
+ * empty map is left to MapLibre.
  *
  * It is consumed while a plugin is interacting too, and does nothing else then: its second click
  * may have started the interaction (a text field opened on the feature the first click selected).
+ *
+ * @returns Whether the double click is consumed
  */
 export function handleSelectDoubleClick(
   event: MouseNormalizedEvent,
   context: EngineModeContext,
-): void {
+): boolean {
   // Store features are not grabbed when a dataset is in the foreground
   const top = context.hitTestTopmost(event.point);
-  if (top?.kind !== 'store') return;
-  event.originalEvent.preventDefault();
-  if (context.plugins?.isPluginInteracting()) return;
+  if (top?.kind !== 'store') return false;
+  if (context.plugins?.isPluginInteracting()) return true;
 
   const { store } = context;
 
@@ -90,6 +91,7 @@ export function handleSelectDoubleClick(
     store.setSelection('feature', filtered);
   }
   context.plugins?.handleFeatureDoubleClick(top.feature.id, event);
+  return true;
 }
 
 /**

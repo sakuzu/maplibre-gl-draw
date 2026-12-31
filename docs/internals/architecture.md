@@ -498,9 +498,10 @@ long press, double tap) are closed inside the normalizer. Further rules:
 - The canvas is focused on a mouse press, because a mode that consumes
   `mousedown` also prevents the browser's focus change. Keys are read on
   the canvas.
-- A mode consumes a `dblclick` or a key with
+- A mode consumes a `dblclick` by returning `true` and a key with
   `originalEvent.preventDefault()`; the normalizer then also keeps
-  maplibre's double click zoom or keyboard handler from acting on it.
+  maplibre's double click zoom, its double tap zoom or its keyboard handler
+  from acting on it.
 
 How maplibre's own handlers are kept intact is described in
 [maplibre-coupling.md](./maplibre-coupling.md).

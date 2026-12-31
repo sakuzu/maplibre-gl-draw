@@ -294,8 +294,11 @@ export interface EngineModeHandler {
   /** Called on a click */
   onClick?(event: MouseNormalizedEvent): void;
 
-  /** Called on a double click */
-  onDoubleClick?(event: MouseNormalizedEvent): void;
+  /**
+   * Called on a double click
+   * @returns returning true consumes the event (MapLibre does not zoom)
+   */
+  onDoubleClick?(event: MouseNormalizedEvent): boolean;
 
   /** Called on a mouse move */
   onMouseMove?(event: MouseNormalizedEvent): void;

@@ -421,7 +421,9 @@ export function createInputRouter(deps: InputRouterDeps): InputRouter {
         const taken = engineOr(
           toExtensions(handler, event, event, null),
           handler.onDoubleClick,
-          () => handler.onDoubleClick?.(event),
+          () => {
+            if (handler.onDoubleClick?.(event)) stopConsumed(event);
+          },
         );
         // A double click never zooms the map while a drawing mode is active, whether or not
         // anything took it: its clicks were meant for the drawing

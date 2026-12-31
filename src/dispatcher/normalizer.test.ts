@@ -53,6 +53,16 @@ function createCanvas(): FakeCanvas {
 
 class FakeMap {
   readonly canvas = createCanvas();
+  zoomsOnDoubleTap = true;
+  readonly doubleClickZoom = {
+    isEnabled: () => this.zoomsOnDoubleTap,
+    enable: () => {
+      this.zoomsOnDoubleTap = true;
+    },
+    disable: () => {
+      this.zoomsOnDoubleTap = false;
+    },
+  };
   private handlers = new Map<string, Set<Handler>>();
 
   getCanvas(): FakeCanvas {
@@ -100,6 +110,7 @@ describe('InputNormalizer', () => {
       changed?: Array<{ x: number; y: number }>;
       touchType?: string;
       timeStamp?: number;
+      defaultPrevented?: boolean;
     } = {},
   ): void {
     const changed = options.changed ?? touches;
@@ -121,6 +132,7 @@ describe('InputNormalizer', () => {
         touches: touchList(touches, options.touchType),
         changedTouches: touchList(changed, options.touchType),
         timeStamp: options.timeStamp,
+        defaultPrevented: options.defaultPrevented ?? false,
         ...modifiers,
         preventDefault() {},
         stopPropagation() {},
@@ -300,6 +312,34 @@ describe('InputNormalizer', () => {
       touch('touchend', [], { changed: [finger], timeStamp: at + 200 });
 
       expect(types().slice(-2)).toEqual(['click', 'dblclick']);
+    });
+
+    describe('the zoom of MapLibre on a double tap', () => {
+      const finger = { x: 100, y: 100 };
+
+      /** Whether MapLibre, which reads the touchend after the normalizer, zooms on it */
+      function zoomsAfter(consumed: boolean): boolean {
+        touch('touchstart', [finger]);
+        touch('touchend', [], { changed: [finger] });
+        touch('touchstart', [finger]);
+        touch('touchend', [], { changed: [finger], defaultPrevented: consumed });
+        return map.zoomsOnDoubleTap;
+      }
+
+      it('is off for a consumed one only, and on again after its touchend', async () => {
+        expect(zoomsAfter(false)).toBe(true);
+        vi.advanceTimersByTime(1000);
+        expect(zoomsAfter(true)).toBe(false);
+        await Promise.resolve();
+        expect(map.zoomsOnDoubleTap).toBe(true);
+      });
+
+      it('stays off when the application turned it off', async () => {
+        map.doubleClickZoom.disable();
+        zoomsAfter(true);
+        await Promise.resolve();
+        expect(map.zoomsOnDoubleTap).toBe(false);
+      });
     });
 
     it('reports a stylus on the touch events as pointerType pen', () => {

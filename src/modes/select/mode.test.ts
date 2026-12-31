@@ -543,18 +543,12 @@ describe('SelectMode: arrow keys and double clicks', () => {
 
   it('consumes a double click on a feature (no zoom) and leaves one on the empty map', () => {
     const onFeature = { ...mouseEvent(), type: 'dblclick' as const };
-    const preventOnFeature = vi.fn();
-    onFeature.originalEvent = { preventDefault: preventOnFeature } as unknown as MouseEvent;
     hit = { feature: store.getFeature('f1')!, distance: 0 };
-    mode.onDoubleClick(onFeature);
-    expect(preventOnFeature).toHaveBeenCalled();
+    expect(mode.onDoubleClick(onFeature)).toBe(true);
 
     const onMap = { ...mouseEvent(), type: 'dblclick' as const };
-    const preventOnMap = vi.fn();
-    onMap.originalEvent = { preventDefault: preventOnMap } as unknown as MouseEvent;
     hit = null;
-    mode.onDoubleClick(onMap);
-    expect(preventOnMap).not.toHaveBeenCalled();
+    expect(mode.onDoubleClick(onMap)).toBe(false);
   });
 });
 

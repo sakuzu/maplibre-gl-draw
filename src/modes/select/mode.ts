@@ -286,8 +286,8 @@ export class SelectMode implements EngineModeHandler {
     handleSelectClick(event, this.#context, this.#config);
   }
 
-  onDoubleClick(event: MouseNormalizedEvent): void {
-    handleSelectDoubleClick(event, this.#context);
+  onDoubleClick(event: MouseNormalizedEvent): boolean {
+    return handleSelectDoubleClick(event, this.#context);
   }
 
   // ============================================================================

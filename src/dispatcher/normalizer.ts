@@ -670,9 +670,25 @@ export function createInputNormalizer(
     ) {
       lastTap = null;
       emit(mouseEvent('dblclick', point, lngLat, e.originalEvent, current.pointerType));
+      // As for the mouse, a consumed one does not zoom the map
+      if (e.originalEvent.defaultPrevented) skipDoubleTapZoom();
     } else {
       lastTap = { point, time: now };
     }
+  }
+
+  /**
+   * Keeps MapLibre from zooming on the double tap whose touchend is being handled
+   *
+   * Its tap handler reads the same touchend after the listeners of the map, and no flag of the
+   * event stops it: it is passed over only while it is off. It is on again once the touchend has
+   * been handled. An application that turned the zoom off keeps it off.
+   */
+  function skipDoubleTapZoom(): void {
+    const zoom = map.doubleClickZoom;
+    if (!zoom.isEnabled()) return;
+    zoom.disable();
+    queueMicrotask(() => zoom.enable());
   }
 
   function handleTouchCancel(e: MapTouchEvent): void {

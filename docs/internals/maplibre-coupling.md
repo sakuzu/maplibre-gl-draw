@@ -515,6 +515,13 @@ Each item has the same five parts.
   `src/dispatcher/normalizer.ts` calls `MapMouseEvent.preventDefault()`
   when a mode consumed the dblclick, so finishing a line or double-clicking
   a feature does not zoom.
+- Upstream behavior (double tap) — `TapZoomHandler` reads the `touchend`
+  itself, after the listeners of the map event, and no flag of the event
+  stops it. A handler that is off is skipped, checked per event.
+- What we rely on (double tap) — `skipDoubleTapZoom` in
+  `src/dispatcher/normalizer.ts` turns `map.doubleClickZoom` off inside the
+  `touchend` of a consumed double tap, and on again in a microtask, which
+  runs once maplibre has handled the event.
 - Upstream behavior (keyboard) — maplibre's keyboard handler (arrow keys,
   `+`, `-`) listens for keydown on the map container, the canvas's parent.
 - What we rely on (keyboard) — the normalizer listens on the canvas and
@@ -543,13 +550,14 @@ Each item has the same five parts.
   that takes over a one-finger press calls `dragPan.disable()`; maplibre
   checks `isEnabled()` per event, so disabling it inside the `touchstart`
   listener applies to that touch.
-- Symptoms when it breaks — the map stops panning in editing modes; a
-  double click that finishes a line also zooms; an arrow key both moves the
-  selection and pans. On touch screens pinch zoom stops working, a tap is
-  delivered twice, or the host's click handlers never fire.
+- Symptoms when it breaks — the map stops panning in editing modes; a double
+  click or a double tap that finishes a line also zooms; an arrow key both
+  moves the selection and pans. On touch screens pinch zoom stops working, a
+  tap is delivered twice, or the host's click handlers never fire.
 - Check when upgrading — `npm run test:e2e` drives the real mouse and
   keyboard. By hand on a touch screen, see that one finger drags a feature,
-  two fingers pinch the map, and a tap adds one vertex.
+  two fingers pinch the map, a tap adds one vertex, and a double tap zooms
+  on the empty map but not on a feature.
 - Conditions for removal — none.
 
 ## 18. `EXTENT` Is 8192

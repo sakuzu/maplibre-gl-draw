@@ -13,7 +13,7 @@
  */
 
 import type { Map as MapLibreMap } from 'maplibre-gl';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DisplayInteractions } from '../dataset/interaction.js';
 import type { EngineModeContext, EngineModeHandler, SnapInputKind } from '../modes/handler.js';
 import type { ModeManager } from '../modes/manager.js';
@@ -668,6 +668,23 @@ describe('notification of a click in select mode (the source of draw.map.click)'
     emit(makeMouseEvent('click', TARGET[0], TARGET[1]));
 
     expect(notified).toHaveLength(0);
+  });
+});
+
+describe('a double click', () => {
+  it('is kept from MapLibre only when the mode consumed it', () => {
+    startRouter();
+    const handler: EngineModeHandler = mode;
+    const isPrevented = (consumed: boolean): boolean => {
+      handler.onDoubleClick = () => consumed;
+      const preventDefault = vi.fn();
+      const originalEvent = { preventDefault } as unknown as MouseEvent;
+      emit(makeMouseEvent('dblclick', TARGET[0], TARGET[1], { originalEvent }));
+      return preventDefault.mock.calls.length > 0;
+    };
+
+    expect(isPrevented(true)).toBe(true);
+    expect(isPrevented(false)).toBe(false);
   });
 });
 

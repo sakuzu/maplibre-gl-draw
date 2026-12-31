@@ -261,18 +261,14 @@ describe('a click while a plugin is busy', () => {
       ...context,
       plugins: { ...context.plugins, handleFeatureDoubleClick },
     } as unknown as EngineModeContext;
-    const doubleClick = (): ReturnType<typeof vi.fn> => {
-      const preventDefault = vi.fn();
-      const originalEvent = { target: {}, preventDefault } as unknown as MouseEvent;
-      handleSelectDoubleClick({ ...clickEvent(), type: 'dblclick', originalEvent }, context);
-      return preventDefault;
-    };
+    const isConsumed = () =>
+      handleSelectDoubleClick({ ...clickEvent(), type: 'dblclick' }, context);
 
     top = { kind: 'store', feature: store.getFeature('f1') as Feature };
-    expect(doubleClick()).toHaveBeenCalledTimes(1);
+    expect(isConsumed()).toBe(true);
     // The empty map is left to MapLibre
     top = null;
-    expect(doubleClick()).not.toHaveBeenCalled();
+    expect(isConsumed()).toBe(false);
 
     // Nothing else happens while the plugin is busy
     expect(setSelection).not.toHaveBeenCalled();
