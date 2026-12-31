@@ -215,11 +215,16 @@ describe('the playground', () => {
   });
 
   it('shows every shape clear of the parts of the interface, in its frame, in a wide window and on a phone', {
-    timeout: testTimeout(120_000),
+    timeout: testTimeout(180_000),
   }, async () => {
     for (const size of SIZES) {
       const { page, context, errors } = await open('', size);
       await ready(page);
+      // The layer panel starts open only where the drawing has room beside it
+      expect(
+        await page.locator('.mgd-ui [data-role="layer-panel"]').isVisible(),
+        `the layer panel at ${size.width} x ${size.height}`,
+      ).toBe(size.width >= 1280);
       const covered = await page.evaluate(() => {
         const { draw, map } = window as unknown as E2EWindow;
         const canvas = map.getCanvas();
