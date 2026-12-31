@@ -1518,6 +1518,9 @@ describe('the examples', () => {
     );
     await page.keyboard.up('Shift');
     expect((await state()).selected).toEqual([hill.id]);
+    // The hill route reaches under the right pane that opens for it, so the map pans it out, and a
+    // click before the map is still would miss it
+    await still(page);
 
     // Registered again with the key, they come back as they were
     await press('u');
