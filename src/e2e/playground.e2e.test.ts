@@ -73,18 +73,23 @@ const SIZES = [
 
 /**
  * Opens the playground at the given query (after the replaced basemap), in a page of the given
- * size, and waits for its map
+ * size, and waits for its map; with `withoutStyle`, for a page whose basemap never comes, only
+ * for the draw instance
  */
 async function open(
   query = '',
   viewport = { width: 1024, height: 720 },
+  { withoutStyle = false } = {},
 ): Promise<{ page: Page; context: BrowserContext; errors: string[] }> {
   const context = await browser.newContext({ viewport });
   await context.route('**/*', (route) => {
     const url = new URL(route.request().url());
     if (url.origin !== ORIGIN) return route.abort();
     const path = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
-    if (path === 'e2e/style.json') return route.fulfill({ json: EMPTY_STYLE });
+    // Left without an answer, the request of the style waits until the page closes
+    if (path === 'e2e/style.json') {
+      return withoutStyle ? undefined : route.fulfill({ json: EMPTY_STYLE });
+    }
     const built = files.get(path);
     if (built === undefined) return route.fulfill({ status: 404, body: 'not found' });
     return route.fulfill({
@@ -97,8 +102,11 @@ async function open(
   page.on('pageerror', (error) => errors.push(String(error)));
   await page.goto(`${ORIGIN}/?style=${encodeURIComponent(`${ORIGIN}/e2e/style.json`)}${query}`);
   await page.waitForFunction(
-    () => (window as unknown as Partial<E2EWindow>).map?.isStyleLoaded() === true,
-    undefined,
+    (styled) => {
+      const { draw, map } = window as unknown as Partial<E2EWindow>;
+      return draw !== undefined && (!styled || map?.isStyleLoaded() === true);
+    },
+    !withoutStyle,
     { timeout: testTimeout(30_000) },
   );
   await settle(page);
@@ -128,6 +136,9 @@ const selected = (page: Page) =>
 
 /** A point inside the market away from the star that stands in it */
 const IN_THE_MARKET: [number, number] = [139.7758, 35.6783];
+
+/** A point of the map with no shape near it */
+const BESIDE_THE_SHAPES: [number, number] = [139.773, 35.6755];
 
 const HINT = '.pg-hint';
 
@@ -270,6 +281,11 @@ describe('the playground', () => {
       const { page, context, errors } = await open();
       await ready(page);
       expect(await page.locator(HINT).innerText(), name).toContain('Click a shape');
+      // A press beside the shapes selects nothing: the line stays
+      const beside = await pointOf(page, BESIDE_THE_SHAPES);
+      await page.mouse.click(beside.x, beside.y);
+      await settle(page);
+      expect(await page.locator(HINT).count(), name).toBe(1);
       await act(page);
       await expect
         .poll(() => page.locator(HINT).count(), { message: name, timeout: testTimeout(5_000) })
@@ -277,16 +293,49 @@ describe('the playground', () => {
       // Not again, after the selection and the mode change once more
       await page.evaluate(() => {
         const { draw } = window as unknown as E2EWindow;
-        draw.setMode('line');
-        draw.setMode('select');
+        const changed = [draw.setMode('drawLine'), draw.setMode('select')];
         draw.selection.set('feature', ['garden']);
         draw.selection.clear();
+        if (changed.includes(false)) throw new Error('the mode did not change');
       });
       await settle(page);
       expect(await page.locator(HINT).count(), name).toBe(0);
       await context.close();
       expect(errors).toEqual([]);
     }
+  });
+
+  it('has the drawing, its place on the map and the tools before the basemap comes', {
+    timeout: testTimeout(60_000),
+  }, async () => {
+    const { page, context, errors } = await open('', SIZES[2], { withoutStyle: true });
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as E2EWindow).draw.features.count()), {
+        timeout: testTimeout(10_000),
+      })
+      .toBe(10);
+    // The room of the layer panel is told to the map a moment after the page opens
+    await page.waitForFunction(
+      () => (window as unknown as E2EWindow).map.getPadding().left > 0,
+      undefined,
+      { timeout: testTimeout(10_000) },
+    );
+    await settle(page);
+    const early = await pointOf(page, IN_THE_MARKET);
+    await page.getByRole('button', { name: 'Polygon', exact: true }).click();
+    const state = await page.evaluate(() => {
+      const { draw, map } = window as unknown as E2EWindow;
+      return { mode: draw.getMode(), styled: map.isStyleLoaded() === true };
+    });
+    expect(state).toEqual({ mode: 'drawPolygon', styled: false });
+    await context.close();
+    // Where the drawing is once the basemap is in too: the map does not jump when it comes
+    const later = await open('', SIZES[2]);
+    await ready(later.page);
+    const there = await pointOf(later.page, IN_THE_MARKET);
+    expect(Math.hypot(there.x - early.x, there.y - early.y)).toBeLessThan(1);
+    await later.context.close();
+    expect([...errors, ...later.errors]).toEqual([]);
   });
 
   it('?showcase=overview opens as its picture is taken: the market selected and no line over the map', {

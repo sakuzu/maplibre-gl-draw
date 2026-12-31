@@ -255,7 +255,7 @@ GeoJSON は地物ごとの属性とスタイルを保ちますが、レイヤー
 すべての手引き、リファレンス、内部の文書は
 [ドキュメントの索引](README.ja.md) にあります。
 
-何もインストールせずにすべての機能を試すなら、
+何もインストールせずにライブラリーを試すなら、
 [playground](https://sakuzu.github.io/maplibre-gl-draw/playground/) か
 [例](https://sakuzu.github.io/maplibre-gl-draw/examples/) を開いてください。
 [API リファレンス](https://sakuzu.github.io/maplibre-gl-draw/api/) も

@@ -128,7 +128,7 @@ returns ([plugins](docs/guides/plugins.md),
 Try them in the browser, with nothing to install.
 
 - [Playground][demo]
-  - Every feature in one editor, with the standard UI
+  - A small drawing to click, move and restyle, with the standard UI
 - [Examples][examples]
   - Twenty examples, each on a page that runs it beside its code
 

@@ -19,13 +19,17 @@ export function addHint(draw: Draw, container: HTMLElement, ja: boolean): void {
   close.textContent = '×';
   hint.append(close);
 
+  // A press beside the shapes writes an empty selection: the visitor has selected nothing yet
+  const onselection = () => {
+    if (draw.selection.get().ids.count() > 0) remove();
+  };
   const remove = () => {
     hint.remove();
-    draw.off('selection.changed', remove);
+    draw.off('selection.changed', onselection);
     draw.off('mode.changed', remove);
   };
   close.addEventListener('click', remove);
-  draw.on('selection.changed', remove);
+  draw.on('selection.changed', onselection);
   draw.on('mode.changed', remove);
   container.append(hint);
 }

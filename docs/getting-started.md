@@ -257,7 +257,7 @@ restored. From here, read the guide for what you need next.
 The [documentation index](README.md) lists all guides, the reference and
 the internals.
 
-To try every feature without installing anything, open the
+To try the library without installing anything, open the
 [playground](https://sakuzu.github.io/maplibre-gl-draw/playground/) or
 the [examples](https://sakuzu.github.io/maplibre-gl-draw/examples/); the
 [API reference](https://sakuzu.github.io/maplibre-gl-draw/api/) is

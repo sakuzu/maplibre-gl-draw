@@ -13,15 +13,17 @@ playground
 
 ## Things to try
 
-- Click a shape. Drag it to move it, drag a round handle to reshape it,
-  and drag a corner of the frame to resize it. The dot above the frame
-  turns it.
+- Click a shape, and drag it to move it.
+- Click an area, such as the violet one. Drag a round handle to reshape
+  it, a corner of the frame to resize it, and the dot above the frame to
+  turn it.
 - Change its colors, its lines and its name in the panel that opens.
 - Draw your own with the tools at the bottom: points, lines, areas,
   circles, freehand lines and images.
 - Open the layers with the button at the top left. Drag a row to change
   what lies in front, or hide it with the eye.
-- Turn the map into a globe with the button at the right.
+- On a wide enough map, turn it into a globe with the button at the
+  right, and zoom out.
 - Drop a GeoJSON file or an image of your own on the map.
 
 Press `?` for the keys. Nothing is saved: load the page again to start

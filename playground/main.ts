@@ -17,7 +17,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import './maplibre-setup.ts';
 import { BASEMAPS, basemapStyle, initialBasemapId } from '../examples/basemap.ts';
 import { addHint } from './hint.ts';
-import { getShowcaseScene, isForVisitor, runShowcase } from './showcase/showcase.ts';
+import { fitScene, getShowcaseScene, isForVisitor, runShowcase } from './showcase/showcase.ts';
 import './showcase/showcase.css';
 import './style.css';
 
@@ -82,10 +82,19 @@ container.addEventListener('drop', async (e) => {
   }
 });
 
-// 5. The line that says what to try first, there before the visitor can do anything, and the
-// drawing of the scene once the style is in
-if (isForVisitor()) addHint(draw, container, ja);
-if (scene) map.on('load', () => void runShowcase(scene, draw, map));
+// 5. The drawing. A visitor has it at once, with the line that says what to try first: neither
+// the drawing nor the tools wait for the basemap. The other scenes change the map too, once its
+// style is in
+if (scene) {
+  fitScene(scene, map);
+  const show = () => void runShowcase(scene, draw, map);
+  if (isForVisitor()) {
+    addHint(draw, container, ja);
+    show();
+  } else {
+    map.on('load', show);
+  }
+}
 
 // For the browser console and the end-to-end tests
 Object.assign(window, { map, draw, ui });

@@ -51,6 +51,21 @@ export function getShowcaseScene(): ShowcaseScene | null {
 }
 
 /**
+ * Fits the map to the box of the scene, if it has one, clear of the interface
+ *
+ * Called once the standard UI is on the map. The UI tells the map the room of its panels a moment
+ * later, by a move of the map no one made by hand, and the map is fitted again then.
+ */
+export function fitScene({ bounds }: ShowcaseScene, map: maplibregl.Map): void {
+  if (!bounds) return;
+  const fit = () => map.fitBounds(bounds, { padding: FIT_PADDING, animate: false });
+  fit();
+  map.once('moveend', ({ originalEvent }) => {
+    if (!originalEvent) fit();
+  });
+}
+
+/**
  * Whether the page is opened for a visitor: on the overview, and not on a scene named for its
  * picture or on the empty page
  */
@@ -63,14 +78,13 @@ export function isForVisitor(): boolean {
  * Loads the drawing of the scene and finishes it as its picture, then marks the page ready once the map has
  * settled
  *
- * Called on the map's load.
+ * Called on the map's load; for a visitor, as soon as the page opens.
  */
 export async function runShowcase(
   scene: ShowcaseScene,
   draw: Draw,
   map: maplibregl.Map,
 ): Promise<void> {
-  if (scene.bounds) map.fitBounds(scene.bounds, { padding: FIT_PADDING, animate: false });
   await scene.load({ draw, map });
   if (!isForVisitor()) await scene.finish?.({ draw, map });
 
