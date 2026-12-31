@@ -28,7 +28,11 @@ export const overviewScene: ShowcaseScene = {
   camera: { center: [139.7735, 35.68], zoom: 14 },
   bounds: OVERVIEW_BOUNDS,
   load: loadDocument,
-  async finish({ draw }) {
+  async finish({ draw, map }) {
+    // The whole drawing between the two panels: the room of the inspector is not in the padding
+    // of the map, and with the area in view there the UI does not move the map to it
+    const padding = { top: 32, right: 344, bottom: 72, left: 16 };
+    map.fitBounds(OVERVIEW_BOUNDS, { padding, animate: false });
     draw.selection.set('feature', [SELECTED_FEATURE]);
   },
 };
