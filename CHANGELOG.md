@@ -6,7 +6,12 @@ the project follows semantic versioning.
 
 ## [Unreleased]
 
-### Fixed in Unreleased
+## [3.3.1] - 2027-01-01
+
+The layer that stands in for an active layer that is gone, locked or hidden is
+the one at the back, as the guide says. Nothing of the API changes.
+
+### Fixed in 3.3.1
 
 - When the active layer is deleted, the layer at the back becomes active, the
   first of `layers.list()`, as the guide says. It was the first layer created,
@@ -1930,7 +1935,8 @@ available from Kasika, Inc.
 - A read-only mode and an interaction lock.
 - Plugins, custom modes and custom feature types.
 
-[Unreleased]: https://github.com/sakuzu/maplibre-gl-draw/compare/v3.3.0...HEAD
+[Unreleased]: https://github.com/sakuzu/maplibre-gl-draw/compare/v3.3.1...HEAD
+[3.3.1]: https://github.com/sakuzu/maplibre-gl-draw/compare/v3.3.0...v3.3.1
 [3.3.0]: https://github.com/sakuzu/maplibre-gl-draw/compare/v3.2.0...v3.3.0
 [3.2.0]: https://github.com/sakuzu/maplibre-gl-draw/compare/v3.1.1...v3.2.0
 [3.1.1]: https://github.com/sakuzu/maplibre-gl-draw/compare/v3.1.0...v3.1.1
