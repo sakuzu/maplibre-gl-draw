@@ -166,6 +166,11 @@ export interface Draw {
    * throws `DrawError` with the code `invalidState` at once (the call throws, rather than its
    * promise rejecting), so that `fn` stops instead of making two operations silently.
    *
+   * None of this holds for `document.load` and `document.loadMany`, which read their sources
+   * first: a load called in `fn` is no part of the transaction. It is written after `fn` returns,
+   * as an operation of its own with the source `'load'`, also when `fn` throws, and it does not
+   * count as the one bulk edit of `fn`.
+   *
    * The transactions of this instance are transactions of its Store, so the same rule holds
    * between this one and the transaction of the Store (`store.transact`), whichever is inside
    * the other: a write made to the Store directly, with another source, inside an edit of the

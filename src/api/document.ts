@@ -40,7 +40,10 @@ export interface DocumentResource {
    *   its format, an embedded image that is broken, an image without `coordinate`, `layer`
    *   with `layerId`, `layer` or `group` with a document of the library), `notFound` for a
    *   `layerId` the document does not have, or `alreadyExists` for an ID of `layer` or
-   *   `group` that is taken
+   *   `group` that is taken, or `invalidState` when the document has no layer for the features
+   *   of a GeoJSON or an image loaded without `layer` and `layerId`, when the `acceptsId` option
+   *   throws (its error is the `cause`), or when the instance is destroyed before the load ends
+   *   (the parts written before then stay)
    */
   load(source: LoadSource, options?: LoadOptions): Promise<LoadResult | null>;
   /**
@@ -123,8 +126,12 @@ export interface DocumentResource {
    *   gives something else, with a `DrawError` (`invalidInput`, or `unsupportedFormat` for a
    *   `Blob` of another format)
    * @returns An iterator of the parts of the text
-   * @throws `DrawError` with the code `invalidInput` when the format or the options have the
-   *   wrong value
+   * @throws `DrawError` with the code `invalidInput`, at the call, when the format or the options
+   *   have the wrong value. The iterator fails with the code `invalidState` when the instance is
+   *   destroyed before the text ends and, with `native`, when a feature it reaches has moved into
+   *   a layer or a group created after the writing started, or is in a group that has moved to
+   *   another layer since: a load would refuse the text, so the parts given before are not to be
+   *   kept. No other change of the document makes it fail
    */
   stringify(
     format: 'native' | 'geojson',
