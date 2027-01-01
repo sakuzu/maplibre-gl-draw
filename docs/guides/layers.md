@@ -77,15 +77,15 @@ Changes emit `layer.created`, `layer.updated`, `layer.deleted` and
 New features go into the active layer. `layers.setActive(id)` sets it and
 `layers.getActive()` returns it. A locked layer cannot become active:
 `setActive` returns `false` for it. When the active layer is deleted, the
-first layer becomes active.
+layer at the back, the first of `layers.list()`, becomes active.
 
 User drawing writes only into a layer that exists, is not locked and is
 visible (neither hidden for everyone nor hidden on this client). When the
-active layer is not writable, a drawing goes into the first writable layer,
-and the active layer comes back once it is writable again. While no layer
-is writable, `setMode` refuses the drawing modes. This rule is for user
-drawing only: `features.create` and `document.load` accept any existing
-layer.
+active layer is not writable, a drawing goes into the first writable layer
+from the back, and the active layer comes back once it is writable again.
+While no layer is writable, `setMode` refuses the drawing modes. This rule
+is for user drawing only: `features.create` and `document.load` accept any
+existing layer.
 
 ## Stacking order
 

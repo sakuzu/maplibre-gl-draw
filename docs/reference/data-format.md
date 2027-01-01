@@ -743,10 +743,12 @@ checked and converted before anything is written.
   when it names a layer of the document, or else the active layer. With
   the `group` option, every feature goes into one layer: the given or
   created one, else the active layer. When a document of the library
-  earlier in `loadMany` removed the active layer, the first layer it
-  creates stands for it (the `default-layer` it keeps, or else the first
-  of its `layers`), and becomes the active layer, as when the items are
-  loaded one by one. The layer is decided as the document will be when
+  earlier in `loadMany` removed the active layer, the layer at the back of
+  that document becomes the active layer (the `default-layer` it keeps
+  when the document does not list one, or else the first layer of its
+  `layerOrder`), as when the items are loaded one by one. An item that a
+  later document of the library replaces is not written, and no layer of
+  it becomes the active layer. The layer is decided as the document will be when
   the item is written, a layer an earlier item keeps or writes again
   included
 - `groupId`, `visible`, `locked` and `style` are restored from their

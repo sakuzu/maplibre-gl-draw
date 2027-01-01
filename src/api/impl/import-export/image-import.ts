@@ -53,11 +53,11 @@ export async function prepareImage(
     replace: load.replace === true,
     tally,
     keeps: keepsOfDocument,
-    head(document, _writes, currentLayerId) {
+    head(document) {
       layerId =
         options.layerId && document.getLayer(options.layerId)
           ? options.layerId
-          : (currentLayerId ?? getCurrentLayerId());
+          : getCurrentLayerId();
     },
     targetLayerId: () => layerId,
     fileCount: 1,

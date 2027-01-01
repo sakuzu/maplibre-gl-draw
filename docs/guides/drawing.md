@@ -137,7 +137,8 @@ one ([Styles](styles.md#the-reference-zoom-of-a-layer)).
 
 When automatic names are on, every drawn feature also gets
 `properties.name`. The new feature goes into the active layer, or into the
-first writable layer when the active one is locked or hidden.
+first writable layer from the back when the active one is locked or
+hidden.
 
 ### Images
 

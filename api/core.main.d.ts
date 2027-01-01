@@ -1818,7 +1818,8 @@ export interface LayersCollection {
      */
     getOrder(): readonly string[];
     /**
-     * The layer that drawn features go into.
+     * The layer that drawn features go into. Once it is deleted, the layer at the back takes its
+     * place: the first of {@link LayersCollection.list}.
      *
      * @returns The active layer, or `null` when there is no layer
      */
@@ -5309,7 +5310,7 @@ export interface ModeContext extends ExtensionContext {
     /**
      * The layer a new feature goes into: the active layer when it can be written (it exists,
      * is visible, is not locked and not hidden on this client), otherwise the first layer that
-     * can.
+     * can, from the back.
      *
      * @returns The layer, or `null` when no layer can be written
      */

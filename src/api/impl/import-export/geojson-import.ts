@@ -927,8 +927,8 @@ export async function prepareGeoJSON(
     replace: options?.replace === true,
     tally,
     keeps: keepsOfDocument,
-    head(document, _writes, currentLayerId) {
-      const current = currentLayerId ?? getCurrentLayerId();
+    head(document) {
+      const current = getCurrentLayerId();
       // A layer given to the load wins over the one a feature names; one an earlier item of the
       // operation removed falls back to the current layer, as do all the features of a group
       if (forcedLayerId !== undefined && document.getLayer(forcedLayerId)) {

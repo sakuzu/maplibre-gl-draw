@@ -10,6 +10,7 @@ import type { BulkEditStarter } from '../../operations/bulk-work.js';
 import type { DocumentAccess, DocumentPlaces } from '../../store/document-access.js';
 import { isStyleRule } from '../../store/style-validation.js';
 import type { Layer as StoredLayer, StyleRule } from '../../store/types.js';
+import { layersInOrder } from '../../store/writable-layer.js';
 import { DrawError } from '../errors.js';
 import type { EditOptions } from '../features.js';
 import type { LayersCollection } from '../layers.js';
@@ -161,23 +162,9 @@ export function createLayers(
     return layer;
   };
 
-  /** Every layer in stacking order, from the back; a layer off the order comes last */
-  const inOrder = (): StoredLayer[] => {
-    const result: StoredLayer[] = [];
-    for (const id of store.getLayerOrder()) {
-      const layer = store.getLayer(id);
-      if (layer) result.push(layer);
-    }
-    if (result.length < store.listLayers().length) {
-      const listed = new Set(result.map((layer) => layer.id));
-      result.push(...store.listLayers().filter((layer) => !listed.has(layer.id)));
-    }
-    return result;
-  };
-
   const list = (filter?: LayerFilter): Layer[] => {
     const entries = filterEntries(filter, FILTER_KEYS);
-    return inOrder().filter((layer) => matches(layer, entries));
+    return layersInOrder(store).filter((layer) => matches(layer, entries));
   };
 
   /** Creates prepared layers and puts each at its index of the stacking order */

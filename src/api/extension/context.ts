@@ -236,7 +236,7 @@ export interface ModeContext extends ExtensionContext {
   /**
    * The layer a new feature goes into: the active layer when it can be written (it exists,
    * is visible, is not locked and not hidden on this client), otherwise the first layer that
-   * can.
+   * can, from the back.
    *
    * @returns The layer, or `null` when no layer can be written
    */

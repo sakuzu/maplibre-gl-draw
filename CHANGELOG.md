@@ -6,6 +6,19 @@ the project follows semantic versioning.
 
 ## [Unreleased]
 
+### Fixed in Unreleased
+
+- When the active layer is deleted, the layer at the back becomes active, the
+  first of `layers.list()`, as the guide says. It was the first layer created,
+  which is another one once the layers are reordered. A drawing that cannot go
+  into the active layer, as it is locked or hidden, goes into the first
+  writable layer from the back in the same way, and so do the features of a
+  load when an earlier document of the same `loadMany` removed the active
+  layer. Where the layers keep the order they were created in, nothing changes.
+- The declarations of `document.load` and `document.stringify` name the cases
+  that fail with `invalidState`, and that of `draw.transact` says that a load
+  called inside it is an operation of its own.
+
 ## [3.3.0] - 2026-12-31
 
 The geometry is part of the library again, and the library no longer depends on

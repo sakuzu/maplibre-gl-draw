@@ -908,8 +908,9 @@ derivation for display.
 User drawing writes new features only into a writable layer: one that
 exists, is not locked, is visible in the document and is not locally hidden
 (`isWritableLayer`). `resolveWritableLayerId` returns the active layer when
-it is writable, otherwise the first writable layer, otherwise an empty
-string; it never changes the active layer.
+it is writable, otherwise the first writable layer from the back
+(`layersInOrder`), otherwise an empty string; it never changes the active
+layer.
 `EngineModeContext.getCurrentLayerId` and `ModeContext.getWritableLayer()`
 expose it. This is a rule for user drawing, not a write gate: the Store's
 write methods and the public API still accept any existing layer.

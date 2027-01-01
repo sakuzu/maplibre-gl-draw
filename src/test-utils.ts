@@ -104,6 +104,7 @@ import type {
   Layer as StoreLayer,
   SelectionType as StoreSelectionType,
 } from './store/types.js';
+import { layersInOrder, resolveWritableLayerId } from './store/writable-layer.js';
 import { boxedBySelection } from './view/layer/table-row-state.js';
 import type {
   ExtentReadback,
@@ -505,7 +506,7 @@ export function testDrawnShapes(
 
 /**
  * The dependencies of the resources of the draw instance over the layer over a Store, with IDs
- * `id-1`, `id-2` and so on, and the first layer as the active layer until another is set
+ * `id-1`, `id-2` and so on, and the layer at the back as the active layer until another is set
  */
 export function createResourceDeps(
   store: InstanceDocument,
@@ -517,7 +518,7 @@ export function createResourceDeps(
     store,
     generateId: () => `id-${++seq}`,
     autoNameGenerator: new AutoNameGenerator(store),
-    getActiveLayerId: () => (store.getLayer(active) ? active : (store.listLayers()[0]?.id ?? '')),
+    getActiveLayerId: () => (store.getLayer(active) ? active : (layersInOrder(store)[0]?.id ?? '')),
     setActiveLayerId: (id) => {
       if (store.getLayer(id)) active = id;
     },
@@ -536,7 +537,7 @@ export function createModeHarness(options: {
   map: MapLibreMap;
   /** The mode manager the modes run in (a context only needs its setMode) */
   modeManager: ModeManager;
-  /** The writable layer (the first layer of the Store when omitted) */
+  /** The writable layer (the one at the back that can be written when omitted) */
   getWritableLayerId?: () => string;
   /** Whether new features get their created zoom */
   scaleWithZoom?: boolean;
@@ -597,9 +598,7 @@ export function createModeHarness(options: {
     distanceToFeaturePx: () => 0,
     snapPoint: options.snapPoint ?? ((point) => ({ lngLat: map.unproject([point.x, point.y]) })),
     listTraceRows: () => [],
-    getWritableLayerId:
-      options.getWritableLayerId ??
-      (() => store.listLayers().find((l) => l.visible && !l.locked)?.id ?? ''),
+    getWritableLayerId: options.getWritableLayerId ?? (() => resolveWritableLayerId(store, '')),
     generateId: deps.generateId,
     notifyDrawCommit: () => {},
     scaleWithZoom: options.scaleWithZoom ?? false,

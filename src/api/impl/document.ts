@@ -72,12 +72,7 @@ export interface DocumentOptions {
 export function createDocument(
   deps: Pick<
     ResourceDeps,
-    | 'store'
-    | 'autoNameGenerator'
-    | 'generateId'
-    | 'getActiveLayerId'
-    | 'setActiveLayerId'
-    | 'acceptedIds'
+    'store' | 'autoNameGenerator' | 'generateId' | 'getActiveLayerId' | 'acceptedIds'
   >,
   { edits, onLoaded, subscribe }: DocumentOptions,
 ): DocumentResource {
@@ -115,7 +110,7 @@ export function createDocument(
       slot.abandon();
       throw error;
     }
-    const written = loadWork(store, prepared, edits, deps, deps.autoNameGenerator);
+    const written = loadWork(store, prepared, edits, deps.getActiveLayerId, deps.autoNameGenerator);
     const counts = await slot.begin(written.work, LOAD_SOURCE);
     if (!counts) return null;
     const results = prepared.map((item) => resultOf(store, item, counts));
@@ -324,15 +319,15 @@ interface Segment {
  * writes the head of each load: the layer of `LoadOptions.layer`, the head of the load, and the
  * group of `LoadOptions.group`. What the checks before it refuse (`prepare`) writes nothing.
  *
- * @param current - The current layer of the instance, read by the checks, and set by the head
- *   of an item to the layer that stands for it once it is gone
+ * @param getActiveLayerId - The active layer of the instance; a layer takes its place when it is
+ *   asked for and gone
  * @param names - The automatic names, whose count starts again once the document is cleared
  */
 function loadWork(
   document: DocumentAccess & Parameters<PreparedLoad['head']>[0],
   prepared: readonly PreparedItem[],
   clock: Pick<BulkEdits, 'now' | 'budgetMs'>,
-  current: Pick<ResourceDeps, 'getActiveLayerId' | 'setActiveLayerId'>,
+  getActiveLayerId: ResourceDeps['getActiveLayerId'],
   names: Pick<ResourceDeps['autoNameGenerator'], 'restart'>,
 ): { work: BulkItemWork } {
   let firstReplace = -1;
@@ -382,8 +377,6 @@ function loadWork(
     },
   };
   let segment = 0;
-  /** The current layer of each item, decided by the check before the head */
-  let currents: readonly (CurrentLayer | undefined)[] = [];
 
   /** Writes the head of the operation; nothing more once the Store refused a write */
   const writeHead = (): void => {
@@ -415,12 +408,11 @@ function loadWork(
         }
       }
       if (refused) return;
-      load.head(document, writes, currents[i]?.id);
+      load.head(document, writes);
       if (refused) return;
-      // The layer that stands for the current layer of the instance, gone, becomes it, as it
-      // does when a load written alone asks for the current layer
-      const decided = currents[i];
-      if (decided?.standsIn) current.setActiveLayerId(decided.id);
+      // Asked for after every item, so that the layer that stands for an active layer the item
+      // removed is one of the layers there now, and not one a later item creates
+      getActiveLayerId();
       const layerId = load.targetLayerId();
       // No group is created when nothing is read, or the features are not written
       if (group && layerId !== undefined && load.featureCount > 0 && !writesNoFeatures(i)) {
@@ -463,13 +455,10 @@ function loadWork(
     itemCount,
     appliesFirst: false,
     prepare: () => {
-      currents = checkBeforeHead(
-        document,
-        prepared,
-        writesNothing,
-        writesNoFeatures,
-        current.getActiveLayerId(),
-      );
+      // An active layer gone before the load is replaced with a layer there now, before the head
+      // creates others
+      getActiveLayerId();
+      checkBeforeHead(document, prepared, writesNothing, writesNoFeatures);
     },
     writeItems(from, count) {
       // Once the Store refused a write, the load writes nothing more and goes to its end
@@ -515,13 +504,6 @@ function loadWork(
   return { work };
 }
 
-/** The current layer the check of a load decided for an item */
-interface CurrentLayer {
-  readonly id: string;
-  /** Whether it stands for the current layer of the instance, gone */
-  readonly standsIn: boolean;
-}
-
 /**
  * The checks of a load just before its head is written, the items in their order: what they
  * refuse writes nothing
@@ -532,34 +514,13 @@ interface CurrentLayer {
  * - Features of a GeoJSON or an image with no layer to go into, when no layer is expected in the
  *   document as the item is written (those an earlier item creates and those a document of the
  *   library leaves counted): `invalidState`
- *
- * The current layer each item's head takes is decided here, and handed to the head, so that the
- * check and the head cannot disagree: the current layer of the instance while it is there. Once
- * it is gone, a layer stands for it, which the head makes the current layer of the instance: the
- * first layer the head of a replacement by a document of the library creates (the
- * `default-layer` it keeps, or else the first of its `layers`), or else the first layer an item
- * creates. That is the first layer the built-in Store lists, the one the instance takes when a
- * load written alone finds its current layer gone
- *
- * @param currentLayerId - The current layer of the instance now
- * @returns The current layer of each item, undefined when none is decided
  */
 function checkBeforeHead(
   document: InstanceDocument,
   prepared: readonly PreparedItem[],
   writesNothing: (i: number) => boolean,
   writesNoFeatures: (i: number) => boolean,
-  currentLayerId: string,
-): (CurrentLayer | undefined)[] {
-  const currents: (CurrentLayer | undefined)[] = prepared.map(() => undefined);
-  /** The layer that stands for the current layer of the instance once it is gone */
-  let fallback: string | undefined;
-  /** The layers of the document there after the replacements so far; all of them when undefined */
-  let surviving: ReadonlySet<string> | undefined;
-  /** The layers the items so far create or bring */
-  const newLayers = new Set<string>();
-  const isThere = (id: string): boolean =>
-    newLayers.has(id) || (surviving ? surviving.has(id) : document.getLayer(id) !== undefined);
+): void {
   let layers = document.listLayers().length;
   let hasDefault = document.getLayer(DEFAULT_LAYER_ID) !== undefined;
   const createdLayers = new Set<string>();
@@ -582,9 +543,6 @@ function checkBeforeHead(
     }
     if (load.brings) {
       // A document of the library leaves its layers, and the default-layer it keeps
-      surviving = new Set(load.keeps(document).layers.map((kept) => kept.id));
-      for (const id of load.brings.layerIds) newLayers.add(id);
-      fallback = surviving.has(DEFAULT_LAYER_ID) ? DEFAULT_LAYER_ID : load.brings.layerIds[0];
       const own = load.brings.layerIds.includes(DEFAULT_LAYER_ID);
       layers = load.brings.layerIds.length + (hasDefault && !own ? 1 : 0);
       hasDefault ||= own;
@@ -593,8 +551,6 @@ function checkBeforeHead(
     if (layer) {
       layers += 1;
       createdLayers.add(layer.layer.id);
-      newLayers.add(layer.layer.id);
-      fallback ??= layer.layer.id;
       if (layer.layer.id === DEFAULT_LAYER_ID) hasDefault = true;
     }
     const needsLayer =
@@ -606,11 +562,7 @@ function checkBeforeHead(
     if (needsLayer && layers === 0) {
       throw new DrawError('invalidState', 'There is no layer to put the feature in');
     }
-    const there = isThere(currentLayerId);
-    const current = there ? currentLayerId : fallback;
-    if (current !== undefined) currents[i] = { id: current, standsIn: !there };
   });
-  return currents;
 }
 
 /** The result of one item of a load, from what it wrote and the counts of the operation */

@@ -64,6 +64,24 @@ describe('resolveWritableLayerId', () => {
     expect(resolveWritableLayerId(store, 'a')).toBe('c');
   });
 
+  it('takes the one at the back, whatever order the layers were created in', () => {
+    store.createLayer(layer('a', { locked: true }));
+    store.createLayer(layer('b'));
+    store.createLayer(layer('c'));
+    store.createLayer(layer('d', { visible: false }));
+    store.setLayerOrder(['outside', 'd', 'c', 'b', 'a']);
+    expect(resolveWritableLayerId(store, 'a')).toBe('c');
+  });
+
+  it('takes a layer the stacking order does not name last', () => {
+    store.createLayer(layer('a'));
+    store.createLayer(layer('b'));
+    store.setLayerOrder(['b']);
+    expect(resolveWritableLayerId(store, 'gone')).toBe('b');
+    store.setLocallyHidden('b', true);
+    expect(resolveWritableLayerId(store, 'gone')).toBe('a');
+  });
+
   it('is an empty string when no layer can be written', () => {
     expect(resolveWritableLayerId(store, 'a')).toBe('');
     store.createLayer(layer('a', { visible: false }));

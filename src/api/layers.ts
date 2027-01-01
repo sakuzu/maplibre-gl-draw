@@ -183,7 +183,8 @@ export interface LayersCollection {
    */
   getOrder(): readonly string[];
   /**
-   * The layer that drawn features go into.
+   * The layer that drawn features go into. Once it is deleted, the layer at the back takes its
+   * place: the first of {@link LayersCollection.list}.
    *
    * @returns The active layer, or `null` when there is no layer
    */

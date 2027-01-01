@@ -2015,6 +2015,11 @@
       "path": "shapes/src/split.test.ts",
       "change": "moved to src/geometry/ with what it tests",
       "unit": "the geometry back in the library"
+    },
+    {
+      "path": "src/api/impl/load-target-layer.test.ts",
+      "change": "the layer that stands for an active layer that is gone is the one at the back, the first of layers.list(), as the guide says, and no longer the first one created (the user accepted the change of these tests)",
+      "unit": "what was left of the loads and the writing out of a document (core-load-leftovers)"
     }
   ]
 }

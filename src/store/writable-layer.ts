@@ -22,10 +22,34 @@ import type { Layer } from './types.js';
 /** The minimal interface that isWritableLayer requires. */
 export type WritableLayerCheckStore = LocalHiddenStore;
 
-/** The minimal interface that resolveWritableLayerId requires. */
-export interface WritableLayerStore extends WritableLayerCheckStore {
+/** The minimal interface that layersInOrder requires. */
+export interface LayerOrderStore {
   getLayer(id: string): Layer | undefined;
   listLayers(): Layer[];
+  getLayerOrder(): readonly string[];
+}
+
+/** The minimal interface that resolveWritableLayerId requires. */
+export interface WritableLayerStore extends WritableLayerCheckStore, LayerOrderStore {}
+
+/**
+ * Every layer in stacking order, from the back; a layer off the order comes last
+ *
+ * `listLayers` of a Store promises no order: whoever needs the first layer takes it from here.
+ */
+export function layersInOrder(store: LayerOrderStore): Layer[] {
+  const result: Layer[] = [];
+  for (const id of store.getLayerOrder()) {
+    // The order also names entries that are not layers
+    const layer = store.getLayer(id);
+    if (layer) result.push(layer);
+  }
+  const all = store.listLayers();
+  if (result.length < all.length) {
+    const listed = new Set(result.map((layer) => layer.id));
+    result.push(...all.filter((layer) => !listed.has(layer.id)));
+  }
+  return result;
 }
 
 /**
@@ -41,11 +65,11 @@ export function isWritableLayer(
 /**
  * Resolves the layer that user drawing writes new features into
  *
- * The preferred layer (the active layer) when it can be written, otherwise the first layer
- * that can be written, otherwise an empty string. It never changes the active layer, so the
+ * The preferred layer (the active layer) when it can be written, otherwise the first layer from
+ * the back that can be written, otherwise an empty string. It never changes the active layer, so the
  * active layer comes back once it is unlocked or shown again.
  */
 export function resolveWritableLayerId(store: WritableLayerStore, preferredId: string): string {
   if (isWritableLayer(store.getLayer(preferredId), store)) return preferredId;
-  return store.listLayers().find((layer) => isWritableLayer(layer, store))?.id ?? '';
+  return layersInOrder(store).find((layer) => isWritableLayer(layer, store))?.id ?? '';
 }

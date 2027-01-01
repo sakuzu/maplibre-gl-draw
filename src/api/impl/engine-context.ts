@@ -60,7 +60,7 @@ import type { InstanceDocument } from '../../store/document-access.js';
 import { isFeatureLocked } from '../../store/lock.js';
 import { StoreSpatialIndex } from '../../store/spatial/store-spatial-index.js';
 import type { Feature, Layer, Mode } from '../../store/types.js';
-import { resolveWritableLayerId } from '../../store/writable-layer.js';
+import { layersInOrder, resolveWritableLayerId } from '../../store/writable-layer.js';
 import { pointMarkerReachPx } from '../../view/renderers/point/point-style.js';
 import { createDrawnIndex, type DrawnIndex } from '../../view/sketch/drawn-hits.js';
 import { createDrawnShapes, type DrawnShapes } from '../../view/sketch/drawn-shapes.js';
@@ -518,12 +518,10 @@ export function createContext(
   };
 
   const getActiveLayerId = (): string => {
-    // If the active layer was deleted, make the first layer active
+    // If the active layer was deleted, make the layer at the back active
     if (!store.getLayer(activeLayerId)) {
-      const layers = store.listLayers();
-      if (layers.length > 0) {
-        activeLayerId = layers[0].id;
-      }
+      const [back] = layersInOrder(store);
+      if (back) activeLayerId = back.id;
     }
     return activeLayerId;
   };

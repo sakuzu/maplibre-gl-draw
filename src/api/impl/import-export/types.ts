@@ -92,12 +92,8 @@ export interface PreparedLoad {
    * Writes the head of the load, in the first part of the operation: the layers, the stacking
    * order and the metadata of a document of the library; the layer the features go into, decided
    * once, for a GeoJSON and an image. It clears nothing
-   *
-   * @param currentLayerId - The current layer the check of the load decided for this item, which
-   *   a feature goes into when it has no layer of its own there; the current layer of the
-   *   instance when left out
    */
-  head(document: InstanceDocument, writes: LoadWrites, currentLayerId?: string): void;
+  head(document: InstanceDocument, writes: LoadWrites): void;
   /**
    * The layer every feature of the load goes into, once the head is written (where the group of
    * `LoadOptions.group` is created); undefined when the features name their layers
