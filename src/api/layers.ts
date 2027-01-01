@@ -183,8 +183,9 @@ export interface LayersCollection {
    */
   getOrder(): readonly string[];
   /**
-   * The layer that drawn features go into. Once it is deleted, or while none was set yet, it is
-   * the layer at the back: the first of {@link LayersCollection.list}.
+   * The layer that drawn features go into. Once it is deleted, or when none was set yet, the
+   * layer at the back becomes the active one, and stays it: the first of
+   * {@link LayersCollection.list} at that time.
    *
    * @returns The active layer, or `null` when there is no layer
    */
