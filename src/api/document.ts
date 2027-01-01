@@ -22,8 +22,8 @@ export interface DocumentResource {
    * `replace` for a document of the library and `merge` for GeoJSON when it is left out.
    *
    * The source is read (and an image decoded) first, and checked whole: a load that fails
-   * writes nothing; a `File` or a `Blob` is read whole first, as any other source. An object
-   * given is not to be changed until the promise settles. Then it is
+   * before it is written writes nothing; a `File` or a `Blob` is read whole first, as any other
+   * source. An object given is not to be changed until the promise settles. Then it is
    * written as one bulk edit with the source `load`, whatever the
    * format: one operation, in parts for many features, each part a `document.changed` with the
    * `operationId` of the load and the last one without `hasMoreParts` (see

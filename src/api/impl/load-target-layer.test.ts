@@ -271,6 +271,25 @@ describe('the layer that stands for an active layer a load removed', () => {
     expect(many).toEqual(alone);
   });
 
+  it('is the default-layer the replacement keeps, at the back, when the document does not list it', async () => {
+    const { many, alone } = await bothWays(
+      ['x', DEFAULT],
+      [{ source: reordered }, { source: geojson() }],
+    );
+    expect(many).toEqual({ features: [DEFAULT], groups: [], active: DEFAULT });
+    expect(many).toEqual(alone);
+  });
+
+  it('is the layer behind the default-layer when the document lists it in front', async () => {
+    const listed = { ...reordered, layerOrder: ['b', DEFAULT, 'c', 'a'] } as DrawDocument;
+    const { many, alone } = await bothWays(
+      ['x', DEFAULT],
+      [{ source: listed }, { source: geojson() }],
+    );
+    expect(many).toEqual({ features: ['b'], groups: [], active: 'b' });
+    expect(many).toEqual(alone);
+  });
+
   it('is not a layer a later item creates at the back of the replacement', async () => {
     const { many, alone } = await bothWays(
       ['x'],
