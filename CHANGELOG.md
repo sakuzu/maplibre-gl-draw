@@ -8,8 +8,9 @@ the project follows semantic versioning.
 
 ## [3.3.1] - 2027-01-01
 
-The layer that stands in for an active layer that is gone, locked or hidden is
-the one at the back, as the guide says. Nothing of the API changes.
+The layer that stands in for an active layer that is gone, locked or hidden, or
+that was never set, is the one at the back of the stacking order. Nothing of
+the API changes.
 
 ### Fixed in 3.3.1
 
@@ -19,7 +20,9 @@ the one at the back, as the guide says. Nothing of the API changes.
   into the active layer, as it is locked or hidden, goes into the first
   writable layer from the back in the same way, and so do the features of a
   load when an earlier document of the same `loadMany` removed the active
-  layer. Where the layers keep the order they were created in, nothing changes.
+  layer. The same holds while no layer was made active yet: over a Store that
+  already holds layers, or with `initDefaultLayer: false`. With the built-in
+  Store, where the layers keep the order they were created in, nothing changes.
 - The declarations of `document.load` and `document.stringify` name the cases
   that fail with `invalidState`, and that of `draw.transact` says that a load
   called inside it is an operation of its own.

@@ -748,9 +748,9 @@ checked and converted before anything is written.
   when the document does not list one, or else the first layer of its
   `layerOrder`), as when the items are loaded one by one. An item that a
   later document of the library replaces is not written, and no layer of
-  it becomes the active layer. The layer is decided as the document will be when
-  the item is written, a layer an earlier item keeps or writes again
-  included
+  it becomes the active layer. The layer is decided as the document will
+  be when the item is written, a layer an earlier item keeps or writes
+  again included
 - `groupId`, `visible`, `locked` and `style` are restored from their
   prefixed keys. A `groupId` naming a group the document does not have, or
   a group of another layer, is dropped, and so is every `groupId` with

@@ -76,8 +76,10 @@ Changes emit `layer.created`, `layer.updated`, `layer.deleted` and
 
 New features go into the active layer. `layers.setActive(id)` sets it and
 `layers.getActive()` returns it. A locked layer cannot become active:
-`setActive` returns `false` for it. When the active layer is deleted, the
-layer at the back, the first of `layers.list()`, becomes active.
+`setActive` returns `false` for it. When the active layer is deleted, or
+none was set yet (a Store that already holds layers, or
+`initDefaultLayer: false`), the layer at the back, the first of
+`layers.list()`, becomes active.
 
 User drawing writes only into a layer that exists, is not locked and is
 visible (neither hidden for everyone nor hidden on this client). When the

@@ -42,7 +42,7 @@ export interface DocumentResource {
    *   `layerId` the document does not have, or `alreadyExists` for an ID of `layer` or
    *   `group` that is taken, or `invalidState` when the document has no layer for the features
    *   of a GeoJSON or an image loaded without `layer` and `layerId`, when the `acceptsId` option
-   *   throws (its error is the `cause`), or when the instance is destroyed before the load ends
+   *   throws (its error is `details.cause`), or when the instance is destroyed before the load ends
    *   (the parts written before then stay)
    */
   load(source: LoadSource, options?: LoadOptions): Promise<LoadResult | null>;

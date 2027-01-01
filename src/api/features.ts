@@ -50,8 +50,9 @@ import type {
  *   arrived. Every change of the operation after the first holds what the edit wrote and
  *   nothing else. The first one does too, unless the edit was started inside `draw.transact`:
  *   it is then the change of that transaction, with the other writes of it (see
- *   {@link Draw.transact}); a load never is, as it is an operation of its own there too. A transaction made on the Store directly with the number of an
- *   operation of the instance (`StoreTransactOptions.operationId`) is outside this promise.
+ *   {@link Draw.transact}); a load never is, as it is an operation of its own there too. A
+ *   transaction made on the Store directly with the number of an operation of the instance
+ *   (`StoreTransactOptions.operationId`) is outside this promise.
  *
  * What a bulk edit does with the features of its target that are not there, or change while it
  * writes, is the same for every bulk edit, and written here only:

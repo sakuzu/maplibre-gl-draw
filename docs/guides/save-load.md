@@ -510,7 +510,7 @@ a feature, the layer of a group, the items of a layer, the members of a
 group, the stacking order and the file of an Image) name the new ID; an
 ID written in the values of the properties is left as it is. When it
 throws, a creation throws that error, and a load rejects with
-`invalidState`, the error as its cause. Neither writes anything.
+`invalidState`, the error in its `details.cause`. Neither writes anything.
 
 ```ts
 import { createDraw } from '@sakuzu/maplibre-gl-draw';

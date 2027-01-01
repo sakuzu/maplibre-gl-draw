@@ -499,7 +499,7 @@ console.log(app.features.count(), parsed.features.length);
 レイヤー、レイヤーの並び、グループの中の地物、重ね順、画像のファイル)
 も新しい ID に替えます。プロパティーの値に書かれた ID はそのままです。
 この関数が投げたときは、作成はその誤りを投げ、読み込みは
-`invalidState` で断ります (投げた誤りを cause に持ちます)。どちらも
+`invalidState` で断ります (投げた誤りは `details.cause` にあります)。どちらも
 何も書きません。
 
 ```ts

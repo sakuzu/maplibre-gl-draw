@@ -1090,8 +1090,9 @@ export interface LayerStackEntry {
  *   arrived. Every change of the operation after the first holds what the edit wrote and
  *   nothing else. The first one does too, unless the edit was started inside `draw.transact`:
  *   it is then the change of that transaction, with the other writes of it (see
- *   {@link Draw.transact}); a load never is, as it is an operation of its own there too. A transaction made on the Store directly with the number of an
- *   operation of the instance (`StoreTransactOptions.operationId`) is outside this promise.
+ *   {@link Draw.transact}); a load never is, as it is an operation of its own there too. A
+ *   transaction made on the Store directly with the number of an operation of the instance
+ *   (`StoreTransactOptions.operationId`) is outside this promise.
  *
  * What a bulk edit does with the features of its target that are not there, or change while it
  * writes, is the same for every bulk edit, and written here only:
@@ -1818,8 +1819,8 @@ export interface LayersCollection {
      */
     getOrder(): readonly string[];
     /**
-     * The layer that drawn features go into. Once it is deleted, the layer at the back takes its
-     * place: the first of {@link LayersCollection.list}.
+     * The layer that drawn features go into. Once it is deleted, or while none was set yet, it is
+     * the layer at the back: the first of {@link LayersCollection.list}.
      *
      * @returns The active layer, or `null` when there is no layer
      */
@@ -3450,7 +3451,7 @@ export interface DocumentResource {
      *   `layerId` the document does not have, or `alreadyExists` for an ID of `layer` or
      *   `group` that is taken, or `invalidState` when the document has no layer for the features
      *   of a GeoJSON or an image loaded without `layer` and `layerId`, when the `acceptsId` option
-     *   throws (its error is the `cause`), or when the instance is destroyed before the load ends
+     *   throws (its error is `details.cause`), or when the instance is destroyed before the load ends
      *   (the parts written before then stay)
      */
     load(source: LoadSource, options?: LoadOptions): Promise<LoadResult | null>;
